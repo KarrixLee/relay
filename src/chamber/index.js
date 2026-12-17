@@ -8,6 +8,7 @@ import { createProps, PAD_SOCKET, DOOR_SLOT } from './props.js';
 import { dressingPlacements, loadDressing, HDRI } from './dressing.js';
 import { buildGlass } from './glass.js';
 import { createSignage } from './signage.js';
+import { createDecals } from './decals.js';
 
 // Visual shell rules. Every panel front face sits exactly on a solid face; seams are recesses.
 export const PANEL_DEPTH = 0.05; // panel thickness; the dark backing box sits this far behind
@@ -393,6 +394,9 @@ export function createChamber(scene, level, opts = {}) {
   const signage = createSignage(level, { low, materials: mats });
   root.add(signage.group);
   const signFrame = { events: null, dt: 0, time: 0 };
+  const decals = createDecals(level);
+  root.add(decals);
+  disposables.push(decals.material.map);
   scene.add(root);
 
   const prevEnv = scene.environment;
