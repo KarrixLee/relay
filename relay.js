@@ -3,6 +3,7 @@ import { createTool } from "./src/tool.js";
 import { AgXToneMapping, Color, PCFSoftShadowMap, PerspectiveCamera, Scene, WebGLRenderer } from 'three';
 import { level } from './src/level.js';
 import { createChamber } from './src/chamber/index.js';
+import { createDispenser } from './src/chamber/dispenser.js';
 import { createSimulation } from './src/sim/index.js';
 import { createViews } from './src/views/index.js';
 import { createHUD } from './src/hud.js';
@@ -20,6 +21,8 @@ const scene = new Scene();
 scene.background = new Color(0x121b21);
 const camera = new PerspectiveCamera(70, 1, 0.025, 100);
 const chamber = createChamber(scene, level, { renderer });
+const dispenser = createDispenser(level, { low, materials: chamber.materials });
+scene.add(dispenser.group);
 const updateAccents = addAccents(chamber, level);
 const sim = createSimulation(level);
 const views = createViews(renderer, scene, camera, { low });
@@ -148,6 +151,7 @@ function frame(now) {
   }
   const frameInfo = { events: frameEvents, dt: active ? elapsed : 0, time: now / 1000 };
   chamber.update(state, frameInfo.dt);
+  dispenser.update(state, frameInfo);
   updateAccents(state, frameInfo.dt);
   camera.position.fromArray(state.eye.position);
   camera.quaternion.fromArray(state.eye.quaternion);
