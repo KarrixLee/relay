@@ -1,7 +1,5 @@
 import * as THREE from 'three';
 
-// Paths are relative to game/index.html. tile = metres covered by one texture repeat.
-// Sources and licences: docs/asset-ledger.md. Base colour is sRGB, everything else linear.
 const M = 'assets/relay/materials/';
 const set = (dir, name, ...extra) => Object.fromEntries([['map', 'baseColor'], ['normalMap', 'normal'], ['roughnessMap', 'roughness'], ...extra]
   .map(([slot, suffix]) => [slot, `${M}${dir}/${name}_${suffix}.jpg`]));
@@ -12,15 +10,18 @@ const METAL = ['metalnessMap', 'metalness'], AO = ['aoMap', 'ao'];
 // roughness/metalness scalars multiply their maps; detail = strength of the scuff normal.
 export const MATERIAL_SPECS = {
   // pale matte concrete composite: the only shootable finish
-  host: { maps: set('concrete034', 'concrete034'), tile: 2, color: 0xf4f4f2, roughness: 1, metalness: 0, detail: 0.15 },
-  // dark painted concrete: about 5x lower albedo than host, reads as non-shootable in grayscale
-  wall: { maps: set('paintedConcrete02', 'painted_concrete_02'), tile: 4, color: 0xa8a8a8, roughness: 1, metalness: 0, detail: 0.15 },
+  host: { maps: set('concrete034', 'concrete034'), tile: 2, color: 0xfafaf8, roughness: 1, metalness: 0, detail: 0.15 },
+  // cool grey mottled concrete on a tighter panel grid: lighter room, still clearly greyer and busier than host
+  wall: { maps: set('concrete016', 'concrete016'), tile: 3, color: 0xe6eaf0, roughness: 1, metalness: 0, detail: 0.15 },
   trim: { maps: set('metalPlates004', 'metalplates004', METAL), tile: 2, color: 0xffffff, roughness: 1, metalness: 1, detail: 0.15 },
   machine: { maps: set('metalPlates004', 'metalplates004', METAL), tile: 2, color: 0xd8dade, roughness: 1, metalness: 1, detail: 0.15 },
   deck: { maps: set('diamondPlate008A', 'diamondplate008a', METAL, AO), tile: 0.5, color: 0xffffff, roughness: 1, metalness: 1, detail: 0 },
   // wet look from parameters (no wet concrete on Patch): darker, glossier
   trench: { maps: set('concrete033', 'concrete033', AO), tile: 3, color: 0xb3b3b3, roughness: 0.42, metalness: 0, detail: 0 },
   ceiling: { maps: set('metalWalkway013', 'metalwalkway013', METAL), tile: 1, color: 0xffffff, roughness: 1, metalness: 1, detail: 0 },
+  // drop-in acoustic tiles; UVs pick one 6x6 texture cell per tile (index.js buildCeiling).
+  // They face away from the key, so a faint emissive stands in for bounce off the diffusers.
+  ceilingTile: { maps: set('officeCeiling001', 'officeceiling001'), tile: 3.6, color: 0xf0f2f5, roughness: 1, metalness: 0, detail: 0, emissive: 0x3a3e44 },
   // smooth coated metal for small props (plate texture reads as a grid at 0.6 m)
   coated: { maps: {}, tile: 1, color: 0x30343a, roughness: 0.42, metalness: 0.7, detail: 0 },
   seam: { maps: {}, tile: 1, color: 0x0d0f12, roughness: 0.9, metalness: 0.3, detail: 0 },
@@ -73,6 +74,7 @@ export function createMaterials(loadTexture = defaultLoader()) {
     const m = new THREE.MeshStandardMaterial({ color: spec.color, roughness: spec.roughness, metalness: spec.metalness });
     // tile size is baked into UVs (boxUV), so textures carry no repeat and are shared
     for (const [slot, url] of Object.entries(spec.maps)) m[slot] = tex(url, LINEAR[slot]);
+    if (spec.emissive) m.emissive.setHex(spec.emissive);
     if (spec.detail && m.normalMap) addDetailNormal(m, detail, spec.detail, 2);
     m.name = role;
     out[role] = m;

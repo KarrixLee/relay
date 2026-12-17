@@ -14,7 +14,7 @@ export const PANEL_DEPTH = 0.05; // panel thickness; the dark backing box sits t
 const SEAM = 0.014; // joint width between panels
 const BEVEL = 0.008;
 const TRIM_BAND = 0.1; // contrasting border around every host
-const PANEL_SIZE = { host: 2, wall: 2, trim: 1, deck: 1, trench: 2, ceiling: 2.5 };
+const PANEL_SIZE = { host: 2, wall: 1, trim: 1, deck: 1, trench: 2, ceiling: 2.5 };
 const EPS = 1e-6;
 
 // ---------- pure helpers (exported for tests) ----------
@@ -131,7 +131,8 @@ function buildShell(level, mats, root, disposables) {
   for (const region of shellRegions(level)) {
     for (const p of tilePanels(region)) {
       const r = Math.min(BEVEL, ...p.size.map((s) => s / 2.5));
-      const g = new RoundedBoxGeometry(...p.size, 1, r).translate(...p.center);
+      // the 1 m wall grid has ~4x the panels: plain boxes keep its triangle count flat
+      const g = (p.role === 'wall' ? new THREE.BoxGeometry(...p.size) : new RoundedBoxGeometry(...p.size, 1, r)).translate(...p.center);
       if (!byRole.has(p.role)) byRole.set(p.role, []);
       byRole.get(p.role).push(g);
     }
@@ -173,38 +174,119 @@ function decor(root, mesh, name) {
   return mesh;
 }
 
-// Overhead luminous bay broken by ribs, sized from the room's ceiling solid.
+// Seeded failing-tube schedule on the effect clock: step(dt) → level (1 = healthy). dt 0 freezes it.
+// Bursts every 4–12 s, 80–600 ms long: a double blink, a brown-out dip or a buzzing flutter.
+export function createFlicker(seed = 7) {
+  let s = seed >>> 0;
+  const rand = () => { // mulberry32
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(s ^ (s >>> 15), s | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const f = { time: 0, level: 1, start: 0, duration: 0, kind: 0 };
+  const plan = (after) => {
+    f.start = after + 4 + 8 * rand();
+    f.duration = 0.08 + 0.52 * rand();
+    f.kind = Math.floor(rand() * 3);
+  };
+  plan(0);
+  f.step = (dt = 0) => {
+    f.time += dt;
+    while (f.time > f.start + f.duration) plan(f.start + f.duration);
+    const p = (f.time - f.start) / f.duration;
+    if (p < 0) f.level = 1;
+    else if (f.kind === 0) f.level = p < 0.3 || (p > 0.55 && p < 0.8) ? 0.15 : 1;
+    else if (f.kind === 1) f.level = 1 - 0.5 * Math.sin(Math.PI * p);
+    else f.level = 0.55 + 0.45 * Math.abs(Math.cos(f.time * 41));
+    return f.level;
+  };
+  return f;
+}
+
+const CEILING_TILE = 0.6; // nominal drop-in tile pitch (m)
+const FLICKER_AT = [-6, 9.2]; // south-west corner: away from the hosts and the plate-to-door path
+const AGING_AT = [6.5, 9]; // south-east corner: one tired, warmer tube with a dark end
+
+// Ribbed ceiling with a grid of small acoustic tiles in each bay; a sparse pattern of the tiles
+// are diffuser panels. Three merged meshes: tiles, lit panels, and the one failing panel.
+// → { flickerTile, flickerAt: [x, y, z] }
 function buildCeiling(level, mats, root, disposables) {
   const c = level.solids.find((s) => s.id === 'ceiling');
-  if (!c) return;
+  if (!c) return null;
   const y = c.min[1], x0 = -7.9, x1 = 7.9, z0 = -9.9, z1 = 10.9;
   const ribGeo = boxUV(new RoundedBoxGeometry(x1 - x0, 0.6, 0.3, 2, 0.02), 1);
-  const lightMat = new THREE.MeshBasicMaterial({ name: 'ceilingLight', color: 0xf4f7ff, vertexColors: true });
-  disposables.push(ribGeo, lightMat);
-  const step = 3;
-  const n = Math.floor((z1 - z0) / step);
+  const litMat = new THREE.MeshBasicMaterial({ name: 'ceilingLight', color: 0xf2f6ff, vertexColors: true });
+  litMat.color.multiplyScalar(2.2);
+  const flickerMat = new THREE.MeshBasicMaterial({ name: 'ceilingLightFailing', color: litMat.color.clone() });
+  flickerMat.userData.base = litMat.color.clone();
+  disposables.push(ribGeo, litMat, flickerMat);
+  const tiles = [], lit = [], failing = [];
+  const trunk = level.dispenser.position;
+  const n = Math.floor((z1 - z0) / 3);
+  const nx = Math.round((x1 - x0) / CEILING_TILE), px = (x1 - x0) / nx;
+  const best = { flicker: [Infinity], aging: [Infinity] };
+  const cells = [];
   for (let i = 0; i <= n; i++) {
     const z = z0 + 0.15 + ((z1 - z0 - 0.3) * i) / n;
     decor(root, new THREE.Mesh(ribGeo, mats.machine), `ceiling.rib${i}`).position.set(0, y - 0.3, z);
-    if (i < n) {
-      const gap = (z1 - z0 - 0.3) / n - 0.3;
-      // Let the diffuser fall off near the housing and towards the entry.
-      // These linear intensities only affect the visible fixture, not the key.
-      const w = x1 - x0 - 1.2, d = gap - 0.5;
-      const geo = new THREE.BoxGeometry(w, 0.04, d, 16, 1, 6);
-      const pos = geo.attributes.position, colors = [];
-      for (let j = 0; j < pos.count; j++) {
-        const u = 2 * pos.getX(j) / w, v = 2 * pos.getZ(j) / d;
-        const intensity = (2.5 - 1.2 * i / n) * (1 - 0.64 * u ** 4) * (1 - 0.45 * v ** 4);
-        colors.push(intensity, intensity, intensity);
+    if (i === n) break;
+    const b0 = z + 0.15, b1 = z0 + 0.15 + ((z1 - z0 - 0.3) * (i + 1)) / n - 0.15;
+    const nz = Math.round((b1 - b0) / CEILING_TILE), pz = (b1 - b0) / nz;
+    for (let a = 0; a < nx; a++) {
+      for (let b = 0; b < nz; b++) {
+        const cx = x0 + px * (a + 0.5), cz = b0 + pz * (b + 0.5);
+        // diffusers: two staggered rows per bay, clear of the dispenser trunk
+        const isLit = (b === 1 || b === nz - 2) && (a + 2 * b + i) % 4 === 1 && Math.hypot(cx - trunk[0], cz - trunk[2]) > 0.9;
+        const cell = { cx, cz, w: px - 0.03, d: pz - 0.03, isLit };
+        cells.push(cell);
+        if (!isLit) continue;
+        for (const [k, at] of [['flicker', FLICKER_AT], ['aging', AGING_AT]]) {
+          const dist = Math.hypot(cx - at[0], cz - at[1]);
+          if (dist < best[k][0]) best[k] = [dist, cell];
+        }
       }
-      geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-      disposables.push(geo);
-      const l = decor(root, new THREE.Mesh(geo, lightMat), `ceiling.light${i}`);
-      l.castShadow = false;
-      l.position.set(0, y - 0.03, z + 0.15 + gap / 2);
     }
   }
+  let seed = 1;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (const cell of cells) {
+    const { cx, cz, w, d } = cell;
+    if (cell.isLit) {
+      // diffuser sits 2 cm recessed in its own grid cell
+      const g = new THREE.BoxGeometry(w, 0.02, d, 6, 1, 6).translate(cx, y - 0.02, cz);
+      const pos = g.attributes.position, col = new Float32Array(pos.count * 3);
+      const aging = cell === best.aging[1];
+      for (let j = 0; j < pos.count; j++) {
+        const u = (pos.getX(j) - cx) / w + 0.5, v = (pos.getZ(j) - cz) / d + 0.5; // 0..1 across the diffuser
+        const edge = (1 - (2 * u - 1) ** 6) * (1 - (2 * v - 1) ** 6); // soft fall-off into the frame
+        const k = (aging ? 0.25 + 0.4 * u : 1) * (0.55 + 0.45 * edge);
+        col.set(aging ? [k * 1.05, k * 0.93, k * 0.74] : [k, k, k], j * 3);
+      }
+      g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      (cell === best.flicker[1] ? failing : lit).push(g);
+    } else {
+      // acoustic tile: one random cell of the 6x6 texture so the speckle never repeats in step
+      const g = new THREE.BoxGeometry(w, 0.05, d).translate(cx, y - 0.025, cz);
+      const uv = g.attributes.uv, cu = Math.floor(rnd() * 6), cv = Math.floor(rnd() * 6);
+      for (let j = 0; j < uv.count; j++) uv.setXY(j, (cu + 0.04 + uv.getX(j) * 0.92) / 6, (cv + 0.04 + uv.getY(j) * 0.92) / 6);
+      tiles.push(g);
+    }
+  }
+  const merged = (parts, mat, name) => {
+    const geo = mergeGeometries(parts);
+    parts.forEach((g) => g.dispose());
+    disposables.push(geo);
+    const m = decor(root, new THREE.Mesh(geo, mat), name);
+    m.castShadow = false;
+    return m;
+  };
+  merged(tiles, mats.ceilingTile, 'ceiling.tiles');
+  merged(lit, litMat, 'ceiling.lights');
+  const flickerTile = merged(failing, flickerMat, 'ceiling.failing');
+  flickerTile.geometry.deleteAttribute('color');
+  const f = best.flicker[1];
+  return { flickerTile, flickerAt: [f.cx, y - 0.1, f.cz] };
 }
 
 // Water surface over the trench hazard. Pipes and lights come from the sourced kits (dressing.js).
@@ -228,10 +310,11 @@ function buildTrench(level, root, disposables) {
   return water;
 }
 
-function buildLights(level, root) {
+function buildLights(level, root, ceiling) {
   const lights = [];
   const add = (l, name) => { l.name = name; root.add(l); lights.push(l); return l; };
-  add(new THREE.HemisphereLight(0xe6edf5, 0x555457, 1.35), 'light.bounce');
+  // cool sky, and a brighter ground term for the bounce off the pale walls onto the tiled ceiling
+  add(new THREE.HemisphereLight(0xe2ebf6, 0x7c8188, 1.45), 'light.bounce');
   const key = add(new THREE.DirectionalLight(0xf6f8ff, 3.6), 'light.overhead');
   key.position.set(3, 24, 7);
   key.target.position.set(0, 0, -1);
@@ -252,6 +335,13 @@ function buildLights(level, root) {
   const p = level.pad.position, d = level.door.position;
   spot([p[0], 8.4, p[2] + 1], p, 'light.pad');
   spot([d[0], 8.4, d[2] + 3], [d[0], d[1] + 1.5, d[2]], 'light.door');
+  // the failing ceiling panel's own throw; only its intensity changes at runtime
+  if (ceiling) {
+    const f = add(new THREE.SpotLight(0xe8f0ff, 160, 16, 0.55, 0.9, 2), 'light.failing');
+    f.position.set(...ceiling.flickerAt);
+    f.target.position.set(ceiling.flickerAt[0], 0, ceiling.flickerAt[2]);
+    root.add(f.target);
+  }
   return lights;
 }
 
@@ -278,8 +368,9 @@ export function cameraBookmarks(level) {
  * opts.loadTexture(url) → THREE.Texture (default TextureLoader).
  * opts.loadModel(url) → Promise<gltf> (default GLTFLoader); pass null to skip sourced dressing (tests).
  * opts.renderer enables the HDRI environment (PMREM). Paths are relative to game/index.html.
- * Returns { root, ready, update(snapshot, dt), cellMesh, doorMeshes, padMesh, water, glass, signage, bookmarks, materials, dispose() }.
+ * Returns { root, ready, update(snapshot, dt), cellMesh, doorMeshes, padMesh, water, glass, signage, bookmarks, materials, flicker, dispose() }.
  * opts.low skips the signage halo, light and extra glitch taps.
+ * update's dt drives cosmetic motion (signage, trail sequence, failing ceiling panel); dt 0 freezes it.
  * `ready` resolves once kits and the HDRI are in; the room is usable before that.
  */
 export function createChamber(scene, level, opts = {}) {
@@ -288,10 +379,13 @@ export function createChamber(scene, level, opts = {}) {
   const mats = createMaterials(opts.loadTexture);
   const disposables = [];
   buildShell(level, mats, root, disposables);
-  buildCeiling(level, mats, root, disposables);
+  const ceiling = buildCeiling(level, mats, root, disposables);
   const water = buildTrench(level, root, disposables);
   const glass = buildGlass(level, mats, root, disposables);
-  buildLights(level, root);
+  const lights = buildLights(level, root, ceiling);
+  const flicker = createFlicker();
+  const failingLight = lights.find((l) => l.name === 'light.failing');
+  const failingBase = failingLight?.intensity;
   const props = createProps(level, mats);
   root.add(...props.groups);
   // relay.js sets shadowMap.enabled = !low before building the chamber; use that unless told
@@ -314,7 +408,7 @@ export function createChamber(scene, level, opts = {}) {
       pmrem.dispose();
       hdr.dispose();
       scene.environment = envTarget.texture;
-      scene.environmentIntensity = 0.5;
+      scene.environmentIntensity = 0.6;
     }),
   ]);
 
@@ -329,12 +423,18 @@ export function createChamber(scene, level, opts = {}) {
     signage,
     bookmarks: cameraBookmarks(level),
     materials: mats,
+    flicker, // exposed for tests and capture tools
     update(snapshot, dt = 0) {
-      props.update(snapshot);
       signFrame.dt = dt;
       signFrame.time += dt;
       signFrame.events = snapshot?.events ?? null;
       signage.update(snapshot, signFrame);
+      props.update(snapshot, dt);
+      if (!ceiling) return;
+      const k = flicker.step(dt);
+      const m = ceiling.flickerTile.material;
+      m.color.copy(m.userData.base).multiplyScalar(k);
+      failingLight.intensity = failingBase * k;
     },
     dispose() {
       disposed = true;
