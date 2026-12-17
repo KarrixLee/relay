@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { createChamber, shellRegions, splitRect, tilePanels, PANEL_DEPTH } from '../../src/chamber/index.js';
 import { level } from '../../src/level.js';
 import { dressingPlacements, MODELS } from '../../src/chamber/dressing.js';
+import { glassFixtures, createGlassMaterial } from '../../src/chamber/glass.js';
 import fs from 'node:fs';
 
 const build = () => {
@@ -97,6 +98,64 @@ test('decor stays out of walkable air', () => {
   const { chamber } = build();
   for (const { name, box } of boxes(chamber.root, (o) => o.userData.decor)) {
     assert.ok(!intrudes(box), `${name} intrudes into walkable space`);
+  }
+  // glass fixings may sit in walkable air only inside a solid (flush with the rail glass)
+  const solids = level.solids.map((s) => solidBox(s).expandByScalar(1e-3));
+  const fixtures = glassFixtures(level);
+  assert.ok(fixtures.length > 40);
+  for (const f of fixtures) {
+    const box = new THREE.Box3(new THREE.Vector3(...f.min), new THREE.Vector3(...f.max));
+    assert.ok(!intrudes(box) || solids.some((s) => s.containsBox(box)), `${f.name} intrudes into walkable space`);
+  }
+});
+
+test('glass renders exactly at every glass solid, transparent and after the water', () => {
+  const { chamber } = build();
+  const glass = level.solids.filter((s) => s.surface === 'glass');
+  assert.ok(glass.length >= 2);
+  for (const s of glass) {
+    const meshes = boxes(chamber.root, (o) => o.userData.glass === s.id);
+    assert.equal(meshes.length, 1, `one mesh for ${s.id}`);
+    const { box } = meshes[0];
+    assert.ok(box.min.distanceTo(new THREE.Vector3(...s.min)) < 1e-6 && box.max.distanceTo(new THREE.Vector3(...s.max)) < 1e-6, `${s.id} mesh ${box.min.toArray()} ${box.max.toArray()}`);
+  }
+  chamber.root.traverse((o) => {
+    if (!o.userData.glass) return;
+    assert.ok(o.renderOrder > chamber.water.renderOrder, `${o.name} renders before the water`);
+    assert.equal(o.castShadow, false);
+    for (const m of [o.material].flat()) {
+      assert.equal(m.transparent, true, `${o.name} ${m.name}`);
+      assert.equal(m.depthWrite, false, `${o.name} ${m.name}`);
+      assert.ok(m.opacity < 1);
+    }
+  });
+});
+
+test('glass shader patch hooks into the current three.js chunks', () => {
+  const m = createGlassMaterial();
+  const shader = { uniforms: {}, fragmentShader: THREE.ShaderLib.standard.fragmentShader, vertexShader: '' };
+  m.onBeforeCompile(shader);
+  assert.ok(shader.fragmentShader.includes('glassF') && !shader.fragmentShader.includes('#include <opaque_fragment>'));
+  assert.ok(!shader.fragmentShader.includes('#include <premultiplied_alpha_fragment>'));
+  assert.ok(m.premultipliedAlpha && shader.uniforms.fresnelAlpha && shader.uniforms.specBoost);
+});
+
+test('host finish stays off glass, fixings and the booth', () => {
+  const { chamber } = build();
+  const host = chamber.materials.host;
+  let n = 0;
+  chamber.root.traverse((o) => {
+    if (!o.isMesh || !(o.userData.glass || o.userData.fixture)) return;
+    for (const m of [o.material].flat()) {
+      n++;
+      assert.notEqual(m, host, `${o.name} uses the host material`);
+      assert.ok(!m.map || m.map !== host.map, `${o.name} uses the host texture`);
+    }
+  });
+  assert.ok(n >= 6);
+  const booth = new THREE.Box3(new THREE.Vector3(8.5, 4.2, -3), new THREE.Vector3(11, 6.6, 3)).expandByScalar(1e-3);
+  for (const f of glassFixtures(level).filter((f) => f.name.startsWith('booth.'))) {
+    assert.ok(booth.containsBox(new THREE.Box3(new THREE.Vector3(...f.min), new THREE.Vector3(...f.max))), `${f.name} leaves the booth`);
   }
 });
 
