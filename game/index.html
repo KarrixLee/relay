@@ -23,11 +23,12 @@ header,.label,.enter{font:600 12px var(--mono);letter-spacing:.14em;text-transfo
 .number{border-left:1px solid #ffffff78;padding-left:14px;color:#e8f4f5}
 #goal{position:absolute;left:var(--edge);top:calc(6% + 31px);font-size:14px}
 #aim,#notice{position:absolute;left:50%;transform:translate(-50%,-50%)}
-#aim{top:50%;display:flex;align-items:center;gap:9px;filter:drop-shadow(0 1px 2px #00131c)}
-#aim i{width:5px;height:15px;border:1.5px solid currentColor;transform:skewY(-30deg);color:var(--teal);background:#03111765}
-#aim i:last-child{color:var(--amber)}
-#aim i.on{background:currentColor;box-shadow:0 0 7px currentColor}
-#aim b{background:white;border-radius:50%;width:4px;height:4px}
+#aim{top:50%;width:30px;height:40px;filter:drop-shadow(0 1px 2px #00131c)}
+#aim i{position:absolute;inset:0;border:2.5px solid transparent;border-radius:50%;color:var(--teal);opacity:.38;transition:opacity .12s}
+#aim i:first-child{border-left-color:currentColor}
+#aim i:last-child{border-right-color:currentColor;color:var(--amber)}
+#aim i.on{opacity:1;filter:drop-shadow(0 0 3px currentColor)}
+#aim b{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:white;border-radius:50%;width:4px;height:4px}
 #notice{top:calc(50% + 52px);font-size:14px;padding:6px 12px;background:#031117c9;max-width:90%;text-align:center}
 #notice:empty,.running #intro,.running .controls,#hud:not(.running) #goal,#hud.done #aim{display:none}
 #intro{position:absolute;left:var(--edge);bottom:calc(6% + 65px)}
