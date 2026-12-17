@@ -1,87 +1,78 @@
 import * as THREE from 'three';
 import { mapPose } from '../sim/frames.js';
+import { createCapMaterial, createFaceMaterial, createRimMaterial, createSparkGeometry, createSparkMaterial, AXES } from './materials.js';
+import { createSlotTimeline, trackSlot, sample, LINK } from './timeline.js';
 
 const colors = [0x29e8f1, 0xffac38];
+// Offsets off the host plane (metres). The face covers the wall; effects sit just above it.
+const FACE_Z = 0.008, RIM_Z = 0.012, CLIP_Z = 0.002;
 
 export function createViews(renderer, scene, camera, opts = {}) {
+  const low = !!opts.low;
   const root = new THREE.Group();
   root.name = 'Portal views';
   scene.add(root);
-  const diskGeometry = new THREE.CircleGeometry(1, 96);
-  const ringGeometry = new THREE.RingGeometry(1, 1.035, 96);
-  const lineGeometry = new THREE.RingGeometry(1.055, 1.062, 96);
+  const faceGeometry = new THREE.CircleGeometry(1, 128).scale(AXES[0], AXES[1], 1);
+  // Reaches 0.5 m past the edge so the replacement shock ring has room on the wall.
+  const rimGeometry = new THREE.CircleGeometry(1.5, 128).scale(AXES[0], AXES[1], 1);
+  const sparkGeometry = createSparkGeometry(low ? 32 : 96);
+  const capGeometry = new THREE.PlaneGeometry(2, 2);
+  const disposables = [faceGeometry, rimGeometry, sparkGeometry, capGeometry];
+
   const slots = colors.map((color, i) => {
     const group = new THREE.Group();
+    group.name = `portal.${i}`;
     root.add(group);
     const target = new THREE.WebGLRenderTarget(1, 1, {
-      minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
+      // Mipmapped: the face's edge blur samples raised LODs.
+      minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: true,
+      // Keep >1 highlights for the face's tone mapping so both sides share one exposure.
+      type: low ? THREE.UnsignedByteType : THREE.HalfFloatType,
       depthBuffer: true,
     });
-    const faceMaterial = new THREE.ShaderMaterial({
-      uniforms: {
-        image: { value: target.texture },
-        tint: { value: new THREE.Color(color) },
-        linked: { value: 0 },
-      },
-      vertexShader: `
-        varying vec4 screenPosition;
-        varying vec2 localUV;
-        void main() {
-          localUV = uv;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-          screenPosition = gl_Position;
-        }
-      `,
-      fragmentShader: `
-        uniform sampler2D image;
-        uniform vec3 tint;
-        uniform float linked;
-        varying vec4 screenPosition;
-        varying vec2 localUV;
-        void main() {
-          vec2 p = localUV * 2.0 - 1.0;
-          float edge = smoothstep(0.72, 1.0, length(p));
-          vec3 closed = vec3(0.009, 0.015, 0.022) + tint * (0.035 + 0.12 * edge);
-          vec2 screenUV = screenPosition.xy / screenPosition.w * 0.5 + 0.5;
-          vec3 view = texture2D(image, clamp(screenUV, 0.0, 1.0)).rgb;
-          gl_FragColor = vec4(mix(closed, view, linked), 1.0);
-          #include <tonemapping_fragment>
-          #include <colorspace_fragment>
-        }
-      `,
-      side: THREE.FrontSide,
-    });
-    const face = new THREE.Mesh(diskGeometry, faceMaterial);
-    face.scale.y = 1.4;
-    face.position.z = 0.008;
-    group.add(face);
-    const rimMaterial = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(color),
-      toneMapped: false,
-      side: THREE.FrontSide,
-    });
-    const rim = new THREE.Mesh(ringGeometry, rimMaterial);
-    rim.scale.y = 1.4;
-    rim.position.z = 0.012;
-    group.add(rim);
-    const lineMaterial = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(color).multiplyScalar(0.65),
-      toneMapped: false,
-      side: THREE.FrontSide,
-    });
-    const line = new THREE.Mesh(lineGeometry, lineMaterial);
-    line.scale.y = 1.4;
-    line.position.z = 0.01;
-    group.add(line);
+    const faceMaterial = createFaceMaterial(target.texture, color, low);
+    const face = new THREE.Mesh(faceGeometry, faceMaterial);
+    face.position.z = FACE_Z;
+    const rimMaterial = createRimMaterial(color, low, i * 0.37);
+    const rim = new THREE.Mesh(rimGeometry, rimMaterial);
+    rim.position.z = RIM_Z;
+    const sparkMaterial = createSparkMaterial(color);
+    const sparks = new THREE.Points(sparkGeometry, sparkMaterial);
+    group.add(face, rim, sparks);
     group.visible = false;
-    return { group, target, faceMaterial, rimMaterial, lineMaterial };
+    const capMaterial = createCapMaterial(target.texture);
+    const cap = new THREE.Mesh(capGeometry, capMaterial);
+    cap.name = `portal.${i}.cap`;
+    cap.frustumCulled = false;
+    cap.visible = false;
+    root.add(cap);
+    // Pooled ghost: the previous opening collapsing at its old pose.
+    const ghost = new THREE.Group();
+    ghost.name = `portal.${i}.ghost`;
+    const ghostMaterial = createRimMaterial(color, low, i * 0.37 + 0.5);
+    const ghostRim = new THREE.Mesh(rimGeometry, ghostMaterial);
+    ghostRim.position.z = RIM_Z;
+    ghost.add(ghostRim);
+    ghost.visible = false;
+    root.add(ghost);
+    disposables.push(target, faceMaterial, rimMaterial, sparkMaterial, ghostMaterial, capMaterial);
+    return {
+      group, ghost, cap, target, face, faceMaterial, rimMaterial, sparkMaterial, ghostMaterial, capMaterial,
+      timeline: createSlotTimeline(), link: 0,
+    };
   });
+
   const virtual = camera.clone();
   const size = new THREE.Vector2();
   function resize(width, height) {
     const w = Math.max(1, Math.round(width));
     const h = Math.max(1, Math.round(height));
-    for (const slot of slots) slot.target.setSize(w, h);
+    for (const slot of slots) {
+      slot.target.setSize(w, h);
+      slot.faceMaterial.uniforms.texel.value.set(1 / w, 1 / h);
+      slot.capMaterial.uniforms.texel.value.set(1 / w, 1 / h);
+      slot.sparkMaterial.uniforms.viewportHeight.value = h;
+    }
   }
   renderer.getDrawingBufferSize(size);
   resize(size.x, size.y);
@@ -94,6 +85,7 @@ export function createViews(renderer, scene, camera, opts = {}) {
   const warmScene = new THREE.Scene();
   const warmPlanes = [new THREE.Plane(new THREE.Vector3(0, 0, 1), 0)];
   const unculled = [];
+  const savedViewport = new THREE.Vector4(), savedScissor = new THREE.Vector4();
   let warmedPrograms = -1, warmPending = false, warmToken = 0;
   function warm() {
     const programs = renderer.info.programs?.length ?? 0;
@@ -102,14 +94,15 @@ export function createViews(renderer, scene, camera, opts = {}) {
     const token = ++warmToken;
     const planesBefore = renderer.clippingPlanes;
     const main = renderer.compileAsync(scene, camera); // main-pass variants of the hidden portal materials
+    let portal;
     scene.remove(root);
     try {
       renderer.clippingPlanes = warmPlanes;
-      renderer.setRenderTarget(slots[0].target);
-      renderer.render(warmScene, camera); // latches clipping state = 1 plane, allocates the target
-      renderer.setRenderTarget(slots[1].target);
-      renderer.render(warmScene, camera);
-      var portal = renderer.compileAsync(scene, camera); // programs are created synchronously in here
+      for (const slot of slots) {
+        renderer.setRenderTarget(slot.target);
+        renderer.render(warmScene, camera); // latches clipping state = 1 plane, allocates the target
+      }
+      portal = renderer.compileAsync(scene, camera); // programs are created synchronously in here
     } finally {
       scene.add(root);
       renderer.clippingPlanes = planesBefore;
@@ -123,12 +116,11 @@ export function createViews(renderer, scene, camera, opts = {}) {
     warmPending = false;
     const planesBefore = renderer.clippingPlanes;
     const scissorTest = renderer.getScissorTest();
-    const viewport = renderer.getViewport(new THREE.Vector4());
-    const scissor = renderer.getScissor(new THREE.Vector4());
-    const shown = slots.map((s) => s.group.visible);
+    renderer.getViewport(savedViewport);
+    renderer.getScissor(savedScissor);
     scene.traverse((o) => { if (o.frustumCulled) { o.frustumCulled = false; unculled.push(o); } });
     try {
-      for (const s of slots) s.group.visible = true;
+      for (const s of slots) s.group.visible = s.ghost.visible = s.cap.visible = true;
       renderer.setScissorTest(true);
       renderer.setScissor(0, 0, 1, 1);
       renderer.setViewport(0, 0, 1, 1);
@@ -139,55 +131,123 @@ export function createViews(renderer, scene, camera, opts = {}) {
       renderer.render(scene, camera);
     } finally {
       scene.add(root);
-      slots.forEach((s, i) => { s.group.visible = shown[i]; });
+      for (const s of slots) s.group.visible = s.ghost.visible = s.cap.visible = false; // render() sets them next
       for (const o of unculled) o.frustumCulled = true;
       unculled.length = 0;
       renderer.clippingPlanes = planesBefore;
       renderer.setRenderTarget(null);
       renderer.setScissorTest(scissorTest);
-      renderer.setScissor(scissor);
-      renderer.setViewport(viewport);
+      renderer.setScissor(savedScissor);
+      renderer.setViewport(savedViewport);
     }
     warmedPrograms = renderer.info.programs.length;
+  }
+
+  // Per-frame scratch; render() allocates nothing of its own.
+  const eyePosition = [0, 0, 0], eyeQuaternion = [0, 0, 0, 1];
+  const eyePose = { position: eyePosition, quaternion: eyeQuaternion };
+  const v3 = new THREE.Vector3(), q4 = new THREE.Quaternion(), normal = new THREE.Vector3();
+  const plane = new THREE.Plane(), planes = [plane];
+  const frustum = new THREE.Frustum(), viewProjection = new THREE.Matrix4();
+  const bounds = new THREE.Sphere();
+  let lastTime = null;
+
+  // Is the entry face worth a pass: in front of the eye's side and inside the main frustum?
+  function needsPass(pose) {
+    normal.set(0, 0, 1).applyQuaternion(q4.fromArray(pose.quaternion));
+    v3.fromArray(pose.position);
+    camera.getWorldPosition(bounds.center);
+    if (normal.dot(bounds.center.sub(v3)) < -0.05) return false;
+    bounds.center.copy(v3);
+    bounds.radius = AXES[1] * 1.08;
+    return frustum.intersectsSphere(bounds);
+  }
+
+  // The near cap is only needed while the eye is within a few centimetres of the face plane.
+  function updateCap(slot, pose, open) {
+    const u = slot.capMaterial.uniforms;
+    q4.fromArray(pose.quaternion);
+    u.normal.value.set(0, 0, 1).applyQuaternion(q4);
+    u.right.value.set(1, 0, 0).applyQuaternion(q4);
+    u.up.value.set(0, 1, 0).applyQuaternion(q4);
+    u.center.value.fromArray(pose.position).addScaledVector(u.normal.value, FACE_Z);
+    u.reach.value = camera.near * 1.5;
+    u.open.value = open;
+    camera.getWorldPosition(v3).sub(u.center.value);
+    const d = v3.dot(u.normal.value);
+    slot.cap.visible = d > -0.01 && d < camera.near * 2 + 0.01;
+    if (slot.cap.visible) u.inverseViewProjection.value.multiplyMatrices(camera.matrixWorld, camera.projectionMatrixInverse);
   }
 
   function render(snapshot, frame = { events: [], dt: 0, time: 0 }) {
     if (warmPending) warmDraw();
     const portals = snapshot.slots || [];
+    const time = frame.time ?? 0;
+    const step = lastTime === null ? 0 : Math.min(Math.max(time - lastTime, 0), 0.1);
+    lastTime = time;
     for (let i = 0; i < 2; i++) {
       const slot = slots[i], portal = portals[i];
-      slot.group.visible = !!portal?.pose;
-      if (!portal?.pose) continue;
+      const change = trackSlot(slot.timeline, portal, time);
+      const s = sample(slot.timeline, time);
+      const present = !!portal?.pose;
+      slot.group.visible = present && s.open > 0;
+      slot.ghost.visible = s.ghostActive && s.ghostScale > 0;
+      if (slot.ghost.visible) {
+        slot.ghost.position.fromArray(slot.timeline.ghost.position);
+        slot.ghost.quaternion.fromArray(slot.timeline.ghost.quaternion);
+        slot.ghost.scale.set(s.ghostScale, s.ghostScale, 1);
+        const u = slot.ghostMaterial.uniforms;
+        u.time.value = time;
+        u.fill.value = Math.sin(Math.PI * s.ghostProgress);
+        u.surge.value = 0.6 * s.ghostProgress;
+        u.intensity.value = 1 - s.ghostProgress * s.ghostProgress;
+      }
+      const linked = present && !!portals[1 - i]?.pose;
+      slot.cap.visible = false;
+      // A new opening is live from its first pixel; an existing one fades in when its partner lands.
+      slot.link = !linked ? 0 : change === 'none' ? Math.min(1, slot.link + step / LINK) : 1;
+      if (!present) continue;
       slot.group.position.fromArray(portal.pose.position);
       slot.group.quaternion.fromArray(portal.pose.quaternion);
-      slot.faceMaterial.uniforms.linked.value = portals[1-i]?.pose ? 1 : 0;
+      slot.group.scale.set(s.open, s.open, 1);
+      const f = slot.faceMaterial.uniforms, r = slot.rimMaterial.uniforms, p = slot.sparkMaterial.uniforms;
+      f.linked.value = slot.link; // a fresh link fades in from the closed face
+      f.time.value = r.time.value = p.time.value = time;
+      f.surge.value = r.surge.value = s.surge;
+      r.burst.value = p.burst.value = s.burst;
+      r.intensity.value = p.intensity.value = linked ? 1 : 0.8;
     }
     root.visible = false;
     const targetBefore = renderer.getRenderTarget();
     const planesBefore = renderer.clippingPlanes;
     const xrBefore = renderer.xr.enabled;
+    const shadowAuto = renderer.shadowMap.autoUpdate;
     try {
       renderer.xr.enabled = false;
       if (portals[0]?.pose && portals[1]?.pose) {
         camera.updateMatrixWorld(true);
-        const worldPosition = camera.getWorldPosition(new THREE.Vector3()).toArray();
-        const worldQuaternion = camera.getWorldQuaternion(new THREE.Quaternion()).toArray();
+        viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+        frustum.setFromProjectionMatrix(viewProjection);
+        camera.getWorldPosition(v3).toArray(eyePosition);
+        camera.getWorldQuaternion(q4).toArray(eyeQuaternion);
         for (let i = 0; i < 2; i++) {
-          const exit = portals[1-i].pose;
-          const mapped = mapPose(portals[i].pose, exit, {
-            position: worldPosition, quaternion: worldQuaternion,
-          });
+          if (!slots[i].group.visible || !needsPass(portals[i].pose)) continue;
+          updateCap(slots[i], portals[i].pose, slots[i].group.scale.x);
+          const exit = portals[1 - i].pose;
+          const mapped = mapPose(portals[i].pose, exit, eyePose);
           virtual.position.fromArray(mapped.position);
           virtual.quaternion.fromArray(mapped.quaternion);
           virtual.projectionMatrix.copy(camera.projectionMatrix);
           virtual.projectionMatrixInverse.copy(camera.projectionMatrixInverse);
           virtual.updateMatrixWorld(true);
-          const normal = new THREE.Vector3(0, 0, 1).applyQuaternion(
-            new THREE.Quaternion().fromArray(exit.quaternion));
-          const point = new THREE.Vector3().fromArray(exit.position).addScaledVector(normal, 0.002);
-          renderer.clippingPlanes = [new THREE.Plane().setFromNormalAndCoplanarPoint(normal, point)];
+          normal.set(0, 0, 1).applyQuaternion(q4.fromArray(exit.quaternion));
+          v3.fromArray(exit.position).addScaledVector(normal, CLIP_Z);
+          plane.setFromNormalAndCoplanarPoint(normal, v3);
+          renderer.clippingPlanes = planes;
           renderer.setRenderTarget(slots[i].target);
           renderer.render(scene, virtual);
+          // The shadow maps are view-independent: draw them once per frame, not once per pass.
+          renderer.shadowMap.autoUpdate = false;
         }
       }
     } finally {
@@ -196,20 +256,17 @@ export function createViews(renderer, scene, camera, opts = {}) {
       renderer.xr.enabled = xrBefore;
       root.visible = true;
     }
-    renderer.render(scene, camera);
+    try {
+      renderer.render(scene, camera);
+    } finally {
+      renderer.shadowMap.autoUpdate = shadowAuto;
+    }
     warm();
   }
+
   function dispose() {
     scene.remove(root);
-    for (const slot of slots) {
-      slot.target.dispose();
-      slot.faceMaterial.dispose();
-      slot.rimMaterial.dispose();
-      slot.lineMaterial.dispose();
-    }
-    diskGeometry.dispose();
-    ringGeometry.dispose();
-    lineGeometry.dispose();
+    for (const d of disposables) d.dispose();
   }
   return { render, resize, dispose };
 }
