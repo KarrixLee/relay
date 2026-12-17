@@ -11,7 +11,7 @@ import { createGlassMaterial, GLASS_RENDER_ORDER } from './glass.js';
 // diagonal latch pistons that hold the cell in an open cradle under the head.
 // Every pose comes from the snapshot; the chamber's cell mesh draws the cube itself.
 
-export const STATUS_COLORS = { ready: 0x2bff5e, active: 0xd2e4ff, cooldown: 0xff2d2d };
+export const STATUS_COLORS = { ready: 0x1fff4a, active: 0x9cc4ff, cooldown: 0xff1408 };
 export const statusOf = (state) => (state === 'ready' ? 'ready' : state === 'cooldown' ? 'cooldown' : 'active');
 
 const IDLE = { state: 'ready', elapsed: 0, hatch: 0, blocked: false };
@@ -20,7 +20,7 @@ const TAU = Math.PI * 2;
 
 // Chassis, local to the hatch bottom centre (metres). H = half width of the square chassis.
 const H = 0.44, WALL = 0.03, HOUSING = 0.5, LIP = 0.36;
-const GLASS_OUT = 0.43, GLASS_IN = 0.415, GLASS_Y = [HOUSING, 4.5];
+const GLASS_OUT = 0.43, GLASS_Y = [HOUSING, 4.5];
 const RING_Y = 4.45, RING_H = 0.12, HEAD_Y = [5.22, 5.4]; // head top = ceiling rib bottom (8.4)
 const POST = 0.05, POST_C = H - POST / 2 - 0.01;
 
@@ -145,12 +145,10 @@ export function createDispenser(level, opts = {}) {
   for (let k = 0; k < 4; k++) rails.push(box(0.025, HEAD_Y[0] - HOUSING, 0.04, 0.335, (HEAD_Y[0] + HOUSING) / 2, 0).rotateY((k * Math.PI) / 2));
   mesh(merged(rails), chrome, 'dispenser.rails', disp);
 
-  // glass: outer and inner walls in one mesh, inner normals facing the axis
-  const outer = new THREE.CylinderGeometry(GLASS_OUT, GLASS_OUT, GLASS_Y[1] - GLASS_Y[0], seg, 1, true);
-  const inner = new THREE.CylinderGeometry(GLASS_IN, GLASS_IN, GLASS_Y[1] - GLASS_Y[0], seg, 1, true);
-  const n = inner.attributes.normal; for (let i = 0; i < n.count; i++) n.setXYZ(i, -n.getX(i), -n.getY(i), -n.getZ(i));
-  const idx = inner.index.array; for (let i = 0; i < idx.length; i += 3) [idx[i + 1], idx[i + 2]] = [idx[i + 2], idx[i + 1]];
-  const glassGeo = merged([outer, inner]).translate(0, (GLASS_Y[0] + GLASS_Y[1]) / 2, 0);
+  // glass: one open cylinder; the shared material is DoubleSide, so near and far walls both
+  // render (two layers) and its fresnel term thickens the silhouettes
+  const glassGeo = new THREE.CylinderGeometry(GLASS_OUT, GLASS_OUT, GLASS_Y[1] - GLASS_Y[0], seg, 1, true)
+    .translate(0, (GLASS_Y[0] + GLASS_Y[1]) / 2, 0);
   const tube = mesh(glassGeo, glass, 'dispenser.glass', disp, false);
   tube.renderOrder = GLASS_RENDER_ORDER;
 
@@ -204,9 +202,9 @@ export function createDispenser(level, opts = {}) {
 
   let glow = null;
   if (!low) {
-    glow = new THREE.PointLight(STATUS_COLORS.ready, 4, 5, 2);
+    glow = new THREE.PointLight(STATUS_COLORS.ready, 2, 5, 2);
     glow.name = 'dispenser.lightGlow';
-    glow.position.set(0, -0.15, 0);
+    glow.position.set(0, -1.1, 0); // low enough not to flood the slats
     disp.add(glow);
   }
 
@@ -279,13 +277,14 @@ export function createDispenser(level, opts = {}) {
     const key = d.blocked ? 'cooldown' : statusOf(d.state);
     const elapsed = d.elapsed ?? 0;
     const pulse = key === 'active' ? 0.5 + 0.5 * Math.sin(elapsed * TAU * 2.5) : d.blocked ? 0.5 + 0.5 * Math.sin(elapsed * TAU * 4) : 1;
-    const intensity = key === 'active' ? 1.6 + 2.4 * pulse : 1.2 + 1.2 * pulse;
+    // modest intensities: AgX bleaches strong emissive towards white and red towards salmon
+    const intensity = key === 'active' ? 0.9 + 1.4 * pulse : 0.35 + 0.35 * pulse;
     status.emissive.copy(colors[key]);
     status.emissiveIntensity = intensity;
-    if (glow) { glow.color.copy(colors[key]); glow.intensity = 1.5 * intensity; }
+    if (glow) { glow.color.copy(colors[key]); glow.intensity = 2.5 * intensity; }
     if (buzzT < 0.5) {
       capMat.emissive.copy(colors.cooldown);
-      capMat.emissiveIntensity = Math.floor(buzzT * 14) % 2 ? 0.3 : 4;
+      capMat.emissiveIntensity = Math.floor(buzzT * 14) % 2 ? 0.1 : 1.2;
     } else {
       capMat.emissive.copy(colors[key]);
       capMat.emissiveIntensity = intensity * 1.1;
