@@ -1,7 +1,6 @@
-import { createService } from './src/chamber/service.js';
 import { addAccents } from './src/chamber/accents.js';
 import { createTool } from "./src/tool.js";
-import { AgXToneMapping, Color, PCFSoftShadowMap, PerspectiveCamera, Scene, WebGLRenderer } from 'three';
+import { AgXToneMapping, Color, DefaultLoadingManager, PCFSoftShadowMap, PerspectiveCamera, Scene, WebGLRenderer } from 'three';
 import { level } from './src/level.js';
 import { createChamber } from './src/chamber/index.js';
 import { createDispenser } from './src/chamber/dispenser.js';
@@ -15,6 +14,13 @@ import { createLifts } from './src/chamber/lift.js';
 import { createLiftEffects } from './src/fx/lift.js';
 import { runOver } from './src/sim/lift.js';
 
+// Loading screen (in index.html, so it shows before this bundle runs). Downloads fill 0-80%,
+// shader compilation the rest. Its sweep animates on the compositor, so it keeps moving while
+// the main thread is blocked compiling.
+const loadFill = document.getElementById('loadFill'), loadStatus = document.getElementById('loadStatus');
+let loaded = false;
+const setLoad = (fraction, text) => { loadFill.style.transform = `scaleX(${fraction})`; loadStatus.textContent = text; };
+DefaultLoadingManager.onProgress = (url, done, total) => { if (!loaded) setLoad(0.8 * done / total, `Loading assets ${done} / ${total}`); };
 const renderer = new WebGLRenderer({ antialias: true });
 const low = new URLSearchParams(location.search).has('lowq');
 renderer.shadowMap.enabled = !low;
@@ -38,16 +44,12 @@ const hud = createHUD();
 const tool = createTool(renderer, { low });
 const shots = createShotEffects(scene, camera, { low });
 const tether = createTether(scene, { low });
-const service = createService(chamber, level);
 const lifecycle = createLifecycleEffects(scene, { cellMesh: chamber.cellMesh, level, low });
 const liftFx = createLiftEffects(scene, { level, low });
 function resize() {
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
-  // Both linked views allocate full-size targets. Bound total pixel work on large displays.
-  const pixelBudget = low ? 1_400_000 : 3_200_000;
-  const scale = Math.sqrt(pixelBudget / Math.max(1, innerWidth * innerHeight));
-  renderer.setPixelRatio(Math.min(devicePixelRatio, low ? 0.75 : 1.5, scale));
+  renderer.setPixelRatio(low ? 0.75 : Math.min(devicePixelRatio, 1.5));
   renderer.setSize(innerWidth, innerHeight);
   views.resize(canvas.width, canvas.height);
 }
@@ -82,6 +84,7 @@ function dragFallback() {
   notify('Drag to look · Q / F to place links', 5000);
 }
 function start() {
+  if (!loaded) return;
   clearInput();
   active = true;
   dragMode = false;
@@ -177,7 +180,6 @@ function frame(now) {
   camera.quaternion.fromArray(state.eye.quaternion);
   liftFx.update(state, frameInfo, camera); // adds the ride vibration to the camera
   camera.updateMatrixWorld();
-  service.update(state, frameInfo.dt);
   shots.update(state, frameInfo, camera);
   tether.update(state, frameInfo, camera);
   views.render(state, frameInfo);
@@ -191,3 +193,16 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+
+const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+chamber.ready.catch((error) => console.warn('Some chamber assets failed to load', error)).then(async () => {
+  setLoad(0.85, 'Preparing shaders');
+  await nextFrame(); // let the status paint before the compile blocks
+  await renderer.compileAsync(scene, camera);
+  // The views module re-warms its portal passes when the program count grows; give it a few
+  // frames to compile and draw everything once before the room is shown.
+  for (let i = 0; i < 4; i++) await nextFrame();
+  loaded = true;
+  setLoad(1, 'Ready');
+  document.getElementById('loading').classList.add('done');
+});
