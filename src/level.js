@@ -64,10 +64,12 @@ export const level = {
   ],
   // Lift cabs in floor shafts (src/sim/lift.js). With lifts running the player starts in the
   // arrival cab instead of at spawn. floor = top centre of the cab floor at rest,
-  // size = footprint (x, z), door = side the doors face (-1 min z, +1 max z), solid = cab floor.
+  // size = footprint (x, z), door = side the doors face (-1 min z, +1 max z), solid = cab floor,
+  // throat = depth of the tight shaft through the deck before it opens out, well = clearance
+  // round the cab below it (both render only).
   lifts: {
-    arrival: { id: 'lift.arrival', floor: [2, 0, 9], size: [2, 2], door: -1, solid: 'lift.arrival.floor' },
-    exit: { id: 'lift.exit', floor: [-5, 2, -11.75], size: [2, 2.5], door: 1, solid: 'lift.exit.floor' },
+    arrival: { id: 'lift.arrival', floor: [2, 0, 9], size: [2, 2], door: -1, solid: 'lift.arrival.floor', throat: 3 },
+    exit: { id: 'lift.exit', floor: [-5, 2, -11.75], size: [2, 2.5], door: 1, solid: 'lift.exit.floor', throat: 0.6, well: 0.4 },
   },
   spawn: { id: 'spawn', position: [0, 0, 9], yaw: 0 },
   cell: { id: 'cell', position: [-1, 0.3, 4.5], size: 0.6 },
