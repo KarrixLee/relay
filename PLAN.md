@@ -1,6 +1,6 @@
 # Relay / Spillway — single-chamber production plan
 
-**Current deliverable** · Research, asset intake, build configuration and a parallel implementation plan. No playable build yet. [The HUD study](docs/hud-study.html) is an early layout draft. The entry module and all runtime systems below remain to be implemented.
+**Current status** · First playable local build. See [integration checks and limitations](docs/test-report.md). The milestones below describe the full target.
 
 **Player goal** · Carry a power cell across a flooded service trench, set it on a pressure plate, and walk through the unlocked door. One continuous first-person room, desktop mouse and keyboard, roughly two to five minutes for a new player. The room, tools, visual identity and markings are original. The chosen reference is an operational testing facility with clean, luminous surfaces and deep machinery recesses.
 

@@ -1,12 +1,12 @@
 # Asset ledger · Assignment C (chamber, materials, motion)
 
-Owner: environment art. Reviewer: Codex (lead). Status: M0/M2 groundwork, not yet integrated.
+Owner: environment art. Reviewer: Codex (lead). Status: Integrated in the first playable build.
 
 Relay is an original game. The room, props, tool, markings and palette are our own designs. No Valve or Portal assets, logos, signage or recognisable props (no companion-style cube, no branded emitter) are used or imitated. "Realistic" here means physically plausible PBR materials, panel thickness, seams, bevels and lighting.
 
 ## Sourced assets
 
-All found through `pch assets search` and added with `pch assets add` into a scratch folder. Only the maps we use were copied into `game/assets/relay/`. Every file is CC0-1.0. Credit lines are verbatim from `pch assets view`. **The lead should merge these lines into `game/credits.txt`.** That file is outside my scope.
+All found through `pch assets search` and added with `pch assets add` into a scratch folder. Only the maps we use were copied into `game/assets/relay/`. Every file is CC0-1.0. Credit lines are verbatim from `pch assets view`. These ten credit lines are included in `game/credits.txt`.
 
 ### Materials · `game/assets/relay/materials/` (15 MB, 1K JPEG, OpenGL normals)
 
@@ -69,7 +69,7 @@ Reviewed in the six-view light study (`src/chamber/review.js`, neutral light, Ag
 | `4normal` Surface Imperfections 001 | **Kept** as the detail scuff normal at strength 0.15 or less. **Rejected** as a water normal: grit and droplet rings, with no swell |
 | `1audio.ogg` | Not reviewed: audio is outside this pass |
 
-The chamber no longer references `game/0*`, `2*` or `3*`. The lead may delete them and their credit lines. I left them in place because `game/` root is outside my scope.
+The chamber no longer references `game/0*`, `2*` or `3*`. The rejected sets and their credits were removed.
 
 ## Rejected candidates
 
@@ -145,9 +145,9 @@ Reasons are condensed from the agents' scratch reports, based on about 600 mater
 - **Environment.** If `opts.renderer` is passed, the sourced HDRI is converted by PMREM into `scene.environment` (intensity 0.5) and restored on `dispose()`. The dark metals need it.
 - **Async.** `createChamber` returns synchronously and the room is usable at once. `chamber.ready` resolves when the GLB kits and the HDRI have loaded. Tests pass `loadModel: null`.
 
-## Assumptions to confirm with the lead (schema)
+## Accepted shared schema
 
-`src/level.js` does not exist yet. `src/chamber/fixture-level.js` mirrors PLAN.md §1 and is what the tests use. Replace it when the lead freezes the level.
+The simulation, renderer and tests use `src/level.js`. The vestibule floor extends under the threshold to z −10. The wall is 0.5 m thick and the door leaves are 0.12 m thick.
 
 1. `solids[]`: axis-aligned boxes `{id, surface, min:[x,y,z], max:[x,y,z]}`. `surface` ∈ `deck | wall | ceiling | trench | trim` selects the visual family. Rotated solids are not supported.
 2. `hosts[]`: `{id, solid, center, right, up, normal, width, height}`. `solid` names the box whose face carries the host. Frame axes are axis-aligned.
@@ -161,15 +161,11 @@ Reasons are condensed from the agents' scratch reports, based on about 600 mater
 
 `chamber.bookmarks` → `{spawn, grazingPanel, pairOverTrench, carriedCell, seamCrossing, poweredExit}`, each `{position, target}`, derived from level data.
 
-## Outstanding issues
+## Integration decisions
 
-1. **Not integrated.** No entry module exists yet. `createChamber` has only been exercised by the node tests and the scratch review page (`src/chamber/review.js` bundled ad hoc). `pch check`: no console errors, every path resolved, no remote requests, 60 fps on an M3 Max.
-2. **Download size.** The scratch review fetches about 29 MB: materials 15 MB, models 9.9 MB, HDRI 1.3 MB. The pipe kit is 5.8 MB, of which we use two nodes. If size matters, re-export just those nodes (needs a tool; no Blender credits spent) or revert to procedural pipes.
-3. **Ceiling ribs have no collider.** They sit at y 8.4–9, which is unreachable in normal play. Add solids if a ceiling portal or launch can reach them.
-4. **Tone mapping and exposure** are set only on the review page (AgX, exposure 1). The lead or views (B) owns the final choice. The ceiling light panels clip to white under AgX; check them with the final bloom.
-5. **Concrete034 is 2:1** but UVs are square. Its texel density halves along one axis, which is fine because the map is nearly featureless.
-6. **Kit placement** is checked against bounding boxes from the GLB JSON, not rendered contact. The clamp-to-pipe alignment still needs a close-up visual check.
-7. **Audio (`src/audio/`, `createAudio`)** is deferred by the user's scope for this pass.
-8. **Low-quality comparison** (`?lowq`) and the 4:3 and ultrawide framing checks are not captured yet. Grayscale legibility was judged by eye only, not with a fresh player.
-9. `package.json` lacks `"type": "module"`, so node prints a reparse warning when running the tests. That is the lead's file.
-10. **The run command is `node --test tests/chamber/*.test.js`.** A bare `node --test tests/chamber/` treats the directory as a module and fails on Node 26.
+- The lead owns AgX exposure 1 and the final render. Portal views use the shared camera transfer. The overhead panel gradients and rib shadows were reviewed at normal quality and with shadows disabled.
+- The original kit had 106 nodes. glTF Transform pruned the pipe file to the two used parts, from 5,761,532 to 2,242,280 bytes. The four pipe runs each have eight brackets with the mounting foot against the wall. See tests/chamber/pipes.test.js.
+- Keep the water flat for this first pass. A subtle analytic ripple shader is acceptable in a later visual pass given the unsuccessful library searches. No replacement normal map is needed.
+- Ceiling ribs are decorative for this layout. Before adding a ceiling host or higher launch, give them collision volumes.
+- The original handheld tool is in src/tool.js. Sound design and a first-time player readability test remain separate work.
+- Earlier asset sizes and sourcing decisions above describe the incoming handoff. See docs/test-report.md for the integrated build.
