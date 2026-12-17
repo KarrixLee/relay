@@ -69,15 +69,14 @@ function startGhost(tl, pose, time) {
   for (let i = 0; i < 4; i++) tl.ghost.quaternion[i] = pose.quaternion[i];
 }
 
-// Everything the renderer needs for one slot at `time`.
-export function sample(tl, time) {
+// Everything the renderer needs for one slot at `time`, written into `out` (no allocation).
+export function sample(tl, time, out = {}) {
   const g = time - tl.ghost.at;
-  return {
-    open: tl.current ? openScale(time - tl.formedAt) : 0,
-    surge: tl.current ? decay(time - tl.formedAt, FORM * 1.6) : 0,
-    burst: tl.current ? clamp01((time - tl.burstAt) / BURST) : 1, // progress, 1 = done
-    ghostActive: g >= 0 && g < COLLAPSE,
-    ghostScale: collapseScale(g),
-    ghostProgress: clamp01(g / COLLAPSE),
-  };
+  out.open = tl.current ? openScale(time - tl.formedAt) : 0;
+  out.surge = tl.current ? decay(time - tl.formedAt, FORM * 1.6) : 0;
+  out.burst = tl.current ? clamp01((time - tl.burstAt) / BURST) : 1; // progress, 1 = done
+  out.ghostActive = g >= 0 && g < COLLAPSE;
+  out.ghostScale = collapseScale(g);
+  out.ghostProgress = clamp01(g / COLLAPSE);
+  return out;
 }

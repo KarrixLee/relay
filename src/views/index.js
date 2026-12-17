@@ -58,7 +58,7 @@ export function createViews(renderer, scene, camera, opts = {}) {
     disposables.push(target, faceMaterial, rimMaterial, sparkMaterial, ghostMaterial, capMaterial);
     return {
       group, ghost, cap, target, face, faceMaterial, rimMaterial, sparkMaterial, ghostMaterial, capMaterial,
-      timeline: createSlotTimeline(), link: 0,
+      timeline: createSlotTimeline(), sample: {}, link: 0,
     };
   });
 
@@ -188,7 +188,7 @@ export function createViews(renderer, scene, camera, opts = {}) {
     for (let i = 0; i < 2; i++) {
       const slot = slots[i], portal = portals[i];
       const change = trackSlot(slot.timeline, portal, time);
-      const s = sample(slot.timeline, time);
+      const s = sample(slot.timeline, time, slot.sample);
       const present = !!portal?.pose;
       slot.group.visible = present && s.open > 0;
       slot.ghost.visible = s.ghostActive && s.ghostScale > 0;
