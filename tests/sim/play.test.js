@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {Quaternion,Vector3} from 'three';
 import {level} from '../../src/level.js';
 import {controls} from './rig.js';
 
@@ -99,4 +100,29 @@ test('partially open sliding leaves admit center before either side',()=>{
     const blocked=padFixture(x,-9.6).tick({moveZ:1},56);
     assert.ok(blocked.player.position[2]>=level.door.position[2]+(level.door.leafDepth ?? level.door.depth)/2+.3-1e-6);
   }
+});
+
+test('a shot over the other opening replaces it, and C closes both',()=>{
+  const {aim,tick,events}=controls();
+  aim(level.hosts[0].center,{fireSlot:0});
+  const s=aim(level.hosts[0].center,{fireSlot:1});
+  assert.equal(s.slots[0],null);
+  assert.equal(s.slots[1].hostId,level.hosts[0].id);
+  assert.ok(events.some(e=>e.kind==='closed'&&e.slot===0));
+  aim(level.hosts[1].center,{fireSlot:0});
+  const closed=tick({closePressed:true});
+  assert.deepEqual(closed.slots,[null,null]);
+});
+
+test('a wall-to-floor crossing reports the camera roll it dropped, around the gaze only',()=>{
+  const {aim,walk,events}=controls();
+  aim(level.hosts[0].center,{fireSlot:0});
+  aim(level.hosts[2].center,{fireSlot:1});
+  walk(-4,5.8);
+  walk(-4,1.8);
+  const t=events.find(e=>e.kind==='transfer'&&e.sourceId==='player');
+  assert.ok(t?.roll,'player transfer carries roll');
+  const q=new Quaternion(...t.roll), fwd=new Vector3(0,0,-1).applyQuaternion(q);
+  assert.ok(fwd.distanceTo(new Vector3(0,0,-1))<0.02,'roll keeps the gaze (within the 0.8 degree pitch clamp)');
+  assert.ok(Math.abs(q.w)<0.75,'a 90 degree roll is dropped here');
 });

@@ -548,13 +548,14 @@ void main() {
 }`;
 
 const HALO_VERT = /* glsl */ `
-attribute vec4 aRect; // centre xy, half size xy (world metres on the wall plane)
+attribute vec4 aRect; // centre xy, half size xy (metres on the sign's own wall plane)
+attribute vec2 aPlane; // vertex xy on that plane, before mounting
 attribute float aKind;
 varying vec2 vP;
 varying vec2 vHalf;
 varying float vKind;
 void main() {
-  vP = position.xy - aRect.xy; vHalf = aRect.zw; vKind = aKind;
+  vP = aPlane - aRect.xy; vHalf = aRect.zw; vKind = aKind;
   gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
 }`;
 const HALO_FRAG = /* glsl */ `
@@ -637,7 +638,16 @@ function frame(parts, x, y, w, h, lip) {
 export function createSignage(level, { low = false } = {}) {
   const wall = level.solids.find((s) => s.id === 'wall.north.e');
   const wz = wall.max[2];
-  const board = { x: -0.75, y: 4.5 };
+  // The board hangs on the east wall beside the arrival lift, facing the deck the player steps onto.
+  // Its pieces are built on a local wall plane (x along the wall, +z out) and baked through `mount`.
+  const east = level.solids.find((s) => s.id === 'wall.east.low');
+  const ceiling = level.solids.find((s) => s.id === 'ceiling');
+  const mount = new THREE.Object3D();
+  mount.name = 'signage.mount';
+  mount.position.set(east.min[0], 0, level.spawn.position[2] - 2.5 - wz);
+  mount.rotation.y = -Math.PI / 2;
+  mount.updateMatrix();
+  const board = { x: 0, y: level.spawn.position[1] + 2 };
   const door = level.door;
   const sign = { x: door.position[0] + door.width / 2 + 1.02, y: door.position[1] + 1.75, w: 3 * TILE + 4 * TILE_GAP, h: TILE + 2 * TILE_GAP };
   const group = new THREE.Group();
@@ -647,18 +657,20 @@ export function createSignage(level, { low = false } = {}) {
   const add = (obj, name) => { obj.name = name; group.add(obj); return obj; };
 
   // hardware: housings, frames, screws, brackets, conduit to the overhead duct
-  const parts = [];
-  frame(parts, board.x, board.y, FACE.w, FACE.h, LIP);
+  const parts = [], boardParts = [];
+  frame(boardParts, board.x, board.y, FACE.w, FACE.h, LIP);
   for (const sy of [-1, 1]) for (const sx of [-0.7, 0.7]) {
     const y = board.y + sy * (FACE.h / 2 + LIP + 0.06);
-    slab(parts, board.x + sx, y, 0.16, 0.1, 0, 0.008, FIN.bracket, 0.003);
-    for (const dx of [-0.045, 0.045]) screw(parts, board.x + sx + dx, y + sy * 0.015, 0.008);
+    slab(boardParts, board.x + sx, y, 0.16, 0.1, 0, 0.008, FIN.bracket, 0.003);
+    for (const dx of [-0.045, 0.045]) screw(boardParts, board.x + sx + dx, y + sy * 0.015, 0.008);
   }
-  const cx = board.x + FACE.w / 2 - 0.3, top = board.y + FACE.h / 2 + LIP + 0.01, ductY = 7.05;
-  slab(parts, cx, top + 0.06, 0.16, 0.12, 0, 0.034, FIN.housing, 0.006);
-  screw(parts, cx, top + 0.06, 0.034);
-  parts.push(colored(new THREE.CylinderGeometry(0.017, 0.017, ductY - top - 0.12, 12).translate(cx, (top + 0.12 + ductY) / 2, 0.019), FIN.conduit));
-  for (let y = top + 0.5; y < ductY - 0.1; y += 0.55) slab(parts, cx, y, 0.06, 0.025, 0, 0.038, FIN.bracket, 0.003);
+  // conduit runs up to the ceiling
+  const cx = board.x + FACE.w / 2 - 0.3, top = board.y + FACE.h / 2 + LIP + 0.01, ductY = ceiling.min[1];
+  slab(boardParts, cx, top + 0.06, 0.16, 0.12, 0, 0.034, FIN.housing, 0.006);
+  screw(boardParts, cx, top + 0.06, 0.034);
+  boardParts.push(colored(new THREE.CylinderGeometry(0.017, 0.017, ductY - top - 0.12, 12).translate(cx, (top + 0.12 + ductY) / 2, 0.019), FIN.conduit));
+  for (let y = top + 0.5; y < ductY - 0.1; y += 0.55) slab(boardParts, cx, y, 0.06, 0.025, 0, 0.038, FIN.bracket, 0.003);
+  for (const g of boardParts) parts.push(g.applyMatrix4(mount.matrix));
   slab(parts, sign.x, sign.y, sign.w + 0.04, sign.h + 0.04, 0, 0.012, FIN.housing, 0.005);
   for (let k = 0; k < 3; k++) {
     const tx = sign.x + (k - 1) * (TILE + TILE_GAP);
@@ -696,7 +708,7 @@ export function createSignage(level, { low = false } = {}) {
     uTeal: { value: TEAL.clone() }, uAmber: { value: AMBER.clone() },
   };
   const faceMat = new THREE.ShaderMaterial({ name: 'signage.face', uniforms: fu, vertexShader: VERT, fragmentShader: FACE_FRAG, defines: low ? { LOW: 1 } : {} });
-  const faceGeo = new THREE.PlaneGeometry(FACE.w, FACE.h).translate(board.x, board.y, PROUD.face);
+  const faceGeo = new THREE.PlaneGeometry(FACE.w, FACE.h).translate(board.x, board.y, PROUD.face).applyMatrix4(mount.matrix);
   add(new THREE.Mesh(faceGeo, faceMat), 'signage.board');
   disposables.push(faceMat, faceGeo);
 
@@ -720,7 +732,7 @@ export function createSignage(level, { low = false } = {}) {
 
   // cover glass: shared Relay glass, diffuse reflections to keep the sign legible from the entry
   const glassGeo = mergeGeometries([
-    new THREE.PlaneGeometry(FACE.w + 0.03, FACE.h + 0.03).translate(board.x, board.y, PROUD.glass),
+    new THREE.PlaneGeometry(FACE.w + 0.03, FACE.h + 0.03).translate(board.x, board.y, PROUD.glass).applyMatrix4(mount.matrix),
     new THREE.PlaneGeometry(sign.w, sign.h).translate(sign.x, sign.y, 0.026),
   ]);
   const glassMat = createGlassMaterial();
@@ -742,10 +754,11 @@ export function createSignage(level, { low = false } = {}) {
       const n = g.attributes.position.count;
       g.setAttribute('aRect', new THREE.BufferAttribute(new Float32Array(n * 4).map((_, i) => [x, y, hw, hh][i % 4]), 4));
       g.setAttribute('aKind', new THREE.BufferAttribute(new Float32Array(n).fill(kind), 1));
+      g.setAttribute('aPlane', new THREE.BufferAttribute(new Float32Array(n * 2).map((_, i) => g.attributes.position.array[(i >> 1) * 3 + (i & 1)]), 2));
       return g;
     };
     const haloGeo = mergeGeometries([
-      quad(board.x, board.y, FACE.w / 2 + LIP, FACE.h / 2 + LIP, 1.2, 0),
+      quad(board.x, board.y, FACE.w / 2 + LIP, FACE.h / 2 + LIP, 1.2, 0).applyMatrix4(mount.matrix),
       quad(sign.x, sign.y, sign.w / 2, sign.h / 2, 0.42, 1),
     ]);
     haloMat = new THREE.ShaderMaterial({
@@ -757,6 +770,7 @@ export function createSignage(level, { low = false } = {}) {
     disposables.push(haloGeo, haloMat);
     light = add(new THREE.PointLight(0xe4f1ff, LIGHT, 10, 2), 'signage.light');
     light.position.set(board.x, board.y - 0.5, 1.6);
+    mount.add(light);
   }
 
   // sparks at the conduit junction on a blackout
@@ -772,6 +786,8 @@ export function createSignage(level, { low = false } = {}) {
   });
   const sparks = add(new THREE.Points(sparkGeo, sparkMat), 'signage.sparks');
   sparks.visible = false;
+  mount.add(sparks);
+  group.add(mount);
   sparks.renderOrder = GLASS_RENDER_ORDER;
   disposables.push(sparkGeo, sparkMat);
 

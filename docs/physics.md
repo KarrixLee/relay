@@ -76,6 +76,18 @@ cab placement in `level.lifts`.
   `idle`, `arriving`, `open`, `closing`, `departing`, `gone`. Events: `lift` with `phase`,
   `sourceId` (lift id) and `position`, once per phase change.
 
+## Beams, coatings and grates
+
+Constants live in `src/sim/index.js` (`BEAM`, `PAINT`). Chamber 2 data is `src/level2.js`.
+
+- **Beam.** Each emitter traces a ray every tick through solids (grates and glass let it pass), door leaves and a free cell. A beam that reaches a linked opening continues from the mapped point and direction, up to 5 segments. A segment ending within a receiver's radius lights it. Power needs the pad (if the room has one) and every receiver. The beam passes through the player.
+- **Contact.** While a segment crosses the player's box, run speed is halved. Contact builds per tick and resets after 0.5 s clear. At 2 s the player respawns (`burned`, with the eye pose before death in `from`). A held cell is released first.
+- **Paint.** Each tube emits `rate` blobs per second (at most 64 live; the oldest is reused). Blobs fall under G, cross linked openings like bodies, and pass grates. A blob that passed a grate vanishes on its next hit. Otherwise a blob landing on a floor top stamps an ellipse (0.3 m, stretched 0.06 m per m/s of horizontal speed) onto a 0.25 m grid. A cell already holding that coat is not repainted, so a stream only grows its patch. A new coat overwrites the old one. Walls, ceilings, the cell and the player are not painted.
+- **Bounce coat.** Jump speed × 1.7 (apex 0.97 m → 2.8 m).
+- **Speed coat.** Run cap × 2.2 (11 m/s), acceleration 40 m/s². Off the coat, speed above the cap bleeds at 12 m/s² while the player pushes along it; otherwise the normal 32 m/s² grip applies.
+- **Grates.** Solid to the player and the cell; shots, portal corridors, beams and paint pass through.
+- **Breach checks** (`tests/sim/breach.test.js`): the run solves start to exit; without speed paint the 6 m pit is fatal; a plain jump stays below the 2.2 m ledge; paint over the grate never sticks; no cell is painted twice; a resting cell blocks the beam; contact slows and kills at 2 s; two tubes and a beam cost under 1 ms per tick.
+
 ## Shot events
 
 Every fire input emits exactly one `shot`: `{slot, sourceId:'player', origin, position, normal, result: placed|rejected|blocked, center?, replaced?}`. Position is the first opaque hit (`raycast` in placement.js; glass is opaque). A miss uses origin + 50·dir with normal null. A blocked shot (fired while holding) uses position = origin and normal null. The HUD events `fire` and `invalid` remain, carry `normal`, and `invalid.position` is the real hit point. A rejected shot never changes either slot. Event `sequence` numbers are unique and increasing, and each event appears in exactly one step's snapshot.

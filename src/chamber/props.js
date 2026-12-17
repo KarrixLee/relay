@@ -18,7 +18,7 @@ function mesh(geometry, material, name) {
 
 // Beveled 0.6 m power cell: graphite shell, pale end caps, a glowing core seen through
 // a vertical slot on each side. Pivot at the body centre (matches the simulation body).
-function buildCell(size, mats, glow) {
+export function buildCell(size, mats, glow) {
   const g = new THREE.Group();
   g.name = 'cell';
   g.add(mesh(new RoundedBoxGeometry(size, size * 0.86, size, 3, size * 0.06), mats.coated, 'cell.shell'));
@@ -65,7 +65,7 @@ function buildPad(pad, mats, glow) {
 }
 
 // Two leaves sliding along ±right into pockets inside the wall. Pivots 'door.leafL/R'.
-function buildDoor(door, mats) {
+export function buildDoor(door, mats) {
   const g = new THREE.Group();
   g.name = 'door';
   g.position.fromArray(door.position);

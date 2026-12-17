@@ -30,19 +30,34 @@ test('builds in Node without a DOM, within the draw and light budget', () => {
   assert.equal(low.group.getObjectByName('signage.board').material.defines.LOW, 1);
 });
 
-test('mounted flush on the dark north wall, clear of hosts, door, frames and glass', () => {
+// Every vertex of a mesh in world space.
+const verts = (o) => {
+  o.updateWorldMatrix(true, false);
+  const p = o.geometry.attributes.position, out = [];
+  for (let i = 0; i < p.count; i++) out.push(new THREE.Vector3().fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld));
+  return out;
+};
+
+test('board flush on the east wall by the arrival lift, door sign flush on the north wall, both clear', () => {
   const s = createSignage(level, {});
-  const wall = solid('wall.north.e'), z = wall.max[2];
+  const north = solid('wall.north.e'), z = north.max[2];
+  const east = solid('wall.east.low'), x = east.min[0], ceil = solid('ceiling').min[1];
+  const onNorth = (v) => v.z >= z - 1e-6 && v.z <= z + 0.04 + 1e-6 && v.x >= north.min[0] && v.x <= north.max[0] && v.y >= level.pad.position[1] && v.y <= north.max[1];
+  const onEast = (v) => v.x <= x + 1e-6 && v.x >= x - 0.04 - 1e-6 && v.z >= 3.2 && v.z <= east.max[2] - 0.5 && v.y >= 0 && v.y <= ceil + 1e-6;
+  for (const v of verts(s.group.getObjectByName('signage.board'))) {
+    assert.ok(onEast(v), `board vertex off the east wall ${v.toArray()}`);
+    assert.ok(Math.abs(v.z - (level.spawn.position[2] - 2.5)) < 1.2, 'board beside the arrival lift');
+  }
+  for (const v of verts(s.group.getObjectByName('signage.doorSign'))) assert.ok(onNorth(v), `door sign vertex off the north wall ${v.toArray()}`);
   const keep = [solid('frame.B.left'), solid('panel.B'), ...level.solids.filter((o) => o.surface === 'glass')]
-    .map((o) => new THREE.Box3(new THREE.Vector3(...o.min), new THREE.Vector3(...o.max)));
+    .map((o) => new THREE.Box3(new THREE.Vector3(...o.min), new THREE.Vector3(...o.max)).expandByScalar(0.05));
   const d = level.door;
-  const doorway = new THREE.Box3(new THREE.Vector3(d.position[0] - d.width / 2, d.position[1], z - 1), new THREE.Vector3(d.position[0] + d.width / 2, d.position[1] + d.height, z + 1));
+  keep.push(new THREE.Box3(new THREE.Vector3(d.position[0] - d.width / 2, d.position[1], z - 1), new THREE.Vector3(d.position[0] + d.width / 2, d.position[1] + d.height, z + 1)));
   for (const name of ['signage.hardware', 'signage.board', 'signage.doorSign', 'signage.glass']) {
-    const b = worldBox(s.group.getObjectByName(name));
-    assert.ok(b.min.z >= z - 1e-6 && b.max.z <= z + 0.04 + 1e-6, `${name} protrudes ${b.max.z - z}`);
-    assert.ok(b.min.x >= wall.min[0] && b.max.x <= wall.max[0] && b.min.y >= level.pad.position[1] && b.max.y <= wall.max[1], `${name} leaves the wall`);
-    assert.ok(!b.intersectsBox(doorway), `${name} over the doorway`);
-    for (const k of keep) assert.ok(!b.intersectsBox(k.clone().expandByScalar(0.05)), `${name} touches a host frame or glass`);
+    for (const v of verts(s.group.getObjectByName(name))) {
+      assert.ok(onNorth(v) || onEast(v), `${name} protrudes at ${v.toArray()}`);
+      for (const k of keep) assert.ok(!k.containsPoint(v), `${name} touches a host frame, glass or the doorway`);
+    }
   }
 });
 

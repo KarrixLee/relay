@@ -2,8 +2,13 @@ import { createAtmosphere } from './src/chamber/atmosphere.js';
 import { createService } from './src/chamber/service.js';
 import { addAccents } from './src/chamber/accents.js';
 import { createTool } from "./src/tool.js";
-import { AgXToneMapping, Color, DefaultLoadingManager, PCFSoftShadowMap, PerspectiveCamera, Scene, WebGLRenderer } from 'three';
-import { level } from './src/level.js';
+import { AgXToneMapping, Color, DefaultLoadingManager, PCFSoftShadowMap, PerspectiveCamera, Quaternion, Scene, WebGLRenderer } from 'three';
+import { level as spillway } from './src/level.js';
+import { level as breach } from './src/level2.js';
+import { createBlockout } from './src/chamber/blockout.js';
+import { createBeamEffects } from './src/fx/beam.js';
+import { createPaintEffects } from './src/fx/paint.js';
+import { createScreenEffects } from './src/fx/screen.js';
 import { createChamber } from './src/chamber/index.js';
 import { createDispenser } from './src/chamber/dispenser.js';
 import { createSimulation } from './src/sim/index.js';
@@ -15,6 +20,24 @@ import { createLifecycleEffects } from './src/fx/lifecycle.js';
 import { createLifts } from './src/chamber/lift.js';
 import { createLiftEffects } from './src/fx/lift.js';
 import { runOver } from './src/sim/lift.js';
+
+// One chamber per page: ?chamber=2 loads Breach. Moving on reloads the page behind the loading
+// screen, so the browser frees the previous chamber's textures, geometry and shaders.
+const CHAMBERS = [
+  { level: spillway, title: 'Spillway', preview: { position: [6.5, 3.42, 7.44], target: [-1.25, 2.8, -1.25] } },
+  { level: breach, title: 'Breach', brief: 'Route the beam into the receiver. Pour paint through the grate to cross the breach.',
+    done: 'The beam is home and the breach is crossed.', preview: { position: [7.5, 4.2, 11.2], target: [-2, 1.2, -9] },
+    objective: ({ powered }) => powered ? 'Exit powered. Cross the breach and climb to the door.'
+      : 'Send the beam into the receiver above the ledge. Paint helps you cross.' },
+];
+const chamberIndex = Math.min(CHAMBERS.length - 1, Math.max(0, (parseInt(new URLSearchParams(location.search).get('chamber'), 10) || 1) - 1));
+const chamberDef = CHAMBERS[chamberIndex], level = chamberDef.level, isSpillway = level === spillway;
+chamberDef.next = chamberIndex + 1 < CHAMBERS.length ? chamberIndex + 2 : null;
+const number = `Chamber ${String(chamberIndex + 1).padStart(2, '0')}`;
+document.title = `Relay · ${chamberDef.title}`;
+document.querySelector('#loading .label').textContent = `Relay · ${number}`;
+document.querySelector('header .number').textContent = number;
+document.querySelector(`#chambers a[href="?chamber=${chamberIndex + 1}"]`)?.setAttribute('aria-current', 'page');
 
 // Loading screen (in index.html, so it shows before this bundle runs). Downloads fill 0-80%,
 // shader compilation the rest. Its sweep animates on the compositor, so it keeps moving while
@@ -34,22 +57,26 @@ document.body.appendChild(canvas);
 const scene = new Scene();
 scene.background = new Color(0x121b21);
 const camera = new PerspectiveCamera(70, 1, 0.025, 100);
-const chamber = createChamber(scene, level, { renderer });
-const dispenser = createDispenser(level, { low, materials: chamber.materials });
-scene.add(dispenser.group);
-const lifts = createLifts(level, { low, materials: chamber.materials });
-scene.add(lifts.group);
-const updateAccents = addAccents(chamber, level);
-const sim = createSimulation(level, { arrival: true });
+// Spillway's dressing, dispenser and lifts are its own; Breach is a lighter blockout.
+const IDLE = { update() {}, ready: Promise.resolve(), group: null };
+const chamber = isSpillway ? createChamber(scene, level, { renderer }) : createBlockout(scene, level, { renderer, low });
+const dispenser = isSpillway ? createDispenser(level, { low, materials: chamber.materials }) : IDLE;
+const lifts = isSpillway ? createLifts(level, { low, materials: chamber.materials }) : IDLE;
+for (const part of [dispenser, lifts]) if (part.group) scene.add(part.group);
+const updateAccents = isSpillway ? addAccents(chamber, level) : () => {};
+const sim = createSimulation(level, { arrival: isSpillway });
 const views = createViews(renderer, scene, camera, { low });
-const hud = createHUD();
+const hud = createHUD(isSpillway ? undefined : chamberDef);
 const tool = createTool(renderer, { low, environment: () => scene.environment });
 const shots = createShotEffects(scene, camera, { low });
 const tether = createTether(scene, { low });
-const service = createService(chamber, level);
-const atmosphere = createAtmosphere(chamber, low);
+const service = isSpillway ? createService(chamber, level) : IDLE;
+const atmosphere = isSpillway ? createAtmosphere(chamber, low) : () => {};
 const lifecycle = createLifecycleEffects(scene, { cellMesh: chamber.cellMesh, level, low });
-const liftFx = createLiftEffects(scene, { level, low });
+const liftFx = isSpillway ? createLiftEffects(scene, { level, low }) : IDLE;
+const beam = createBeamEffects(scene, { level, low });
+const paint = createPaintEffects(scene, { level, low });
+const screen = createScreenEffects({ low });
 function resize() {
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
@@ -110,7 +137,10 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) pause
 canvas.addEventListener('contextmenu', e => e.preventDefault());
 canvas.addEventListener('mousedown', e => {
   if (!active) {
-    if (runOver(state)) reset();
+    if (runOver(state)) {
+      if (chamberDef.next) return void (location.search = `?chamber=${chamberDef.next}`);
+      reset();
+    }
     start();
   } else if (dragMode) dragging = true;
   else if (e.button === 0 || e.button === 2) presses.push(e.button ? 'KeyF' : 'KeyQ');
@@ -128,11 +158,16 @@ window.addEventListener('keydown', e => {
   if (e.code === 'KeyR') return reset();
   if (!active) return;
   keys.add(e.code);
-  if (['KeyE','Space','KeyQ','KeyF'].includes(e.code)) presses.push(e.code);
+  if (['KeyE','Space','KeyQ','KeyF','KeyC'].includes(e.code)) presses.push(e.code);
 });
 window.addEventListener('keyup', e => keys.delete(e.code));
-let state = sim.snapshot();
+let state = sim.snapshot(), dying = false, recovered = '';
+// Leftover camera roll from a portal crossing; it eases back to upright.
+const roll = new Quaternion(), rollStep = new Quaternion(), UPRIGHT = new Quaternion();
 function reset() {
+  roll.identity();
+  screen.reset();
+  dying = false;
   sim.reset();
   state = sim.snapshot();
   clearInput();
@@ -144,7 +179,7 @@ const feedback = {
   button: 'Dispenser busy',
   invalid: 'Aim inside a clear white panel',
   blocked: 'Release the cell before firing',
-  fall: 'Recovered at entrance',
+  keep: 'Release the cell and step clear to close portals',
   lost: 'Cell lost · delivering a replacement',
   powered: 'Exit powered',
 };
@@ -156,6 +191,7 @@ function advance() {
     yawDelta: -dx * 0.002, pitchDelta: -dy * 0.002,
     usePressed: edge === 'KeyE', jumpPressed: edge === 'Space',
     fireSlot: edge === 'KeyQ' ? 0 : edge === 'KeyF' ? 1 : null,
+    closePressed: edge === 'KeyC',
     resetPressed: false,
   });
   dx = dy = 0;
@@ -164,15 +200,20 @@ function advance() {
     frameEvents.push(event);
     if (feedback[event.kind] && !(event.kind === 'button' && event.accepted)) notify(feedback[event.kind]);
     if (event.kind === 'fire') until = 0;
+    // Deaths stop the sim this tick; the notice waits for the fade-in at the respawn.
+    if (event.kind === 'fall' || event.kind === 'burned') {
+      dying = true;
+      recovered = event.kind === 'burned' ? 'Burned by the beam · recovered' : 'Recovered at entrance';
+    }
   }
 }
 function frame(now) {
   const elapsed = Math.min((now - lastTime) / 1000, 12 * dt);
   lastTime = now;
   if (active) {
-    accumulator += elapsed;
+    if (dying) clearInput(); else accumulator += elapsed;
     // With lifts the win lets the exit cab close and drop away before the run is over.
-    while (accumulator >= dt && !runOver(state)) {
+    while (accumulator >= dt && !runOver(state) && !dying) {
       advance();
       accumulator -= dt;
     }
@@ -185,19 +226,27 @@ function frame(now) {
   lifecycle.update(state, frameInfo);
   updateAccents(state, frameInfo.dt);
   camera.position.fromArray(state.eye.position);
-  camera.quaternion.fromArray(state.eye.quaternion);
+  for (const e of frameEvents) if (e.kind === 'transfer' && e.roll) roll.premultiply(rollStep.fromArray(e.roll));
+  roll.slerp(UPRIGHT, 1 - Math.exp(-frameInfo.dt / 0.12)); // ~0.35 s to settle
+  camera.quaternion.fromArray(state.eye.quaternion).multiply(roll);
   liftFx.update(state, frameInfo, camera); // adds the ride vibration to the camera
   if (preview) {
-    const drift = Math.sin(now * 0.00016);
-    camera.position.set(6.5 + drift * .38, 3.42, 7.44);
-    camera.lookAt(-1.25, 2.8, -1.25);
+    const drift = Math.sin(now * 0.00016), { position: [px, py, pz], target } = chamberDef.preview;
+    camera.position.set(px + drift * .38, py, pz);
+    camera.lookAt(...target);
   }
   camera.updateMatrixWorld();
+  // A death holds the camera on the fall, then fades in at the respawn; the sim waits meanwhile.
+  const wasDying = dying;
+  dying = !preview && screen.update(state, frameInfo, camera).holding;
+  if (wasDying && !dying && recovered) { notify(recovered); recovered = ''; }
   const ambientDt = preview ? elapsed : frameInfo.dt;
   atmosphere(ambientDt);
   service.update(state, ambientDt);
   shots.update(state, frameInfo, camera);
   tether.update(state, frameInfo, camera);
+  beam.update(state, frameInfo, camera);
+  paint.update(state, frameInfo);
   views.render(state, frameInfo);
   if (active) tool.render(state, frameInfo, active);
   frameEvents.length = 0;

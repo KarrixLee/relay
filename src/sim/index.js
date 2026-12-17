@@ -16,6 +16,11 @@ const PHASE = { destroying: 0.55, preparing: 0.55, dispensing: 0.65, open: 0.15,
 // Tube geometry above the hatch plane (src/chamber/dispenser.js): the clamp cradle holds the cell
 // bottom 4.61 m up; the closed slats top out at +0.043. The cell drops once the slats clear 0.72 m.
 const CRADLE = 4.61, SLATS = 0.05, DROP_AT = 0.8;
+// Poured coatings: floor-only paint on a 0.25 m grid. Bounce scales jump speed (1.7 ≈ 2.9× the height);
+// speed raises the run cap and its acceleration; off the paint extra speed bleeds at `slide` while pushing.
+const PAINT = { cell: 0.25, bounce: 1.7, speed: 2.2, speedAccel: 40, slide: 12, blobs: 64, life: 4, radius: 0.3, smear: 0.06 };
+// Beams: hops through linked openings, slow while touching, lethal after `lethal` s of contact.
+const BEAM = { hops: 5, range: 60, slow: 0.5, lethal: 2, recover: 0.5 };
 
 const v = a => new Vector3(...a);
 const clamp = (x,lo,hi) => Math.max(lo, Math.min(x,hi));
@@ -71,6 +76,26 @@ function sweep(p,step,half,box) {
   return start>=-EPS && start<=1 ? {t:Math.max(0,start),axis} : null;
 }
 
+// Entry and exit fractions of segment a→a+d through a box (a point inside counts from 0), or null.
+function segmentBox(a,d,box) {
+  let t0=0, t1=1;
+  for(let i=0;i<3;i++){
+    const k=xyz[i];
+    if(Math.abs(d[k])<EPS){ if(a[k]<box.min[i]||a[k]>box.max[i]) return null; continue; }
+    let u=(box.min[i]-a[k])/d[k], w=(box.max[i]-a[k])/d[k];
+    if(u>w) [u,w]=[w,u];
+    t0=Math.max(t0,u); t1=Math.min(t1,w);
+    if(t0>t1) return null;
+  }
+  return [t0,t1];
+}
+// Does a point on a host plane lie inside the opening's ellipse (1 m by 1.4 m semi-axes)?
+function inOpening(q,h) {
+  const c=q.clone().sub(v(h.center));
+  return (c.dot(v(h.right)))**2+(c.dot(v(h.up))/1.4)**2<=1;
+}
+const isGrate=s=>s.surface==='grate';
+
 // options.arrival: run the lifts (docs/physics.md "Lifts"). Off by default, so fixtures start
 // on the deck at spawn with every lift idle and its cab floor a static solid.
 export function createSimulation(level, options={}) {
@@ -93,6 +118,8 @@ export function createSimulation(level, options={}) {
   bounds.min[1]=Math.max(bounds.min[1],-3);
   let player,cell,yaw,pitch,held,heldThrough,yawOffset,trapped,tick,slots,events,sequence=0,revision=0;
   let powered,padDepth,doorFraction,won,support,solids,dispenser,entered,releasedAt,cabs,replay=false;
+  const emitters=level.emitters??[], receivers=level.receivers??[], pourers=level.pourers??[];
+  let beams,contact,clearFor,touching,taps,paint,paintEpoch=0,seedRand;
   function respawn(){
     player=body(spawn.position); player.p.y+=dims[1]; player.grounded=true;
     yaw=spawn.yaw; pitch=0; player.q.copy(orientation(yaw,pitch));
@@ -100,6 +127,8 @@ export function createSimulation(level, options={}) {
   function reset(){
     respawn(); held=false; heldThrough=null;
     cell={...body(seed.position),phase:'free'}; slots=[null,null]; events=[];
+    beams=[]; contact=clearFor=0; touching=false; paint=new Map(); paintEpoch++; seedRand=1;
+    taps=pourers.map(def=>({def,acc:0,next:0,blobs:[]}));
     tick=support=padDepth=doorFraction=0; won=powered=false;
     dispenser={state:'ready',elapsed:0,hatch:0,blocked:false}; entered=0;
     // The first arrival plays in full; a reset replays its last metre and the stop.
@@ -117,6 +146,7 @@ export function createSimulation(level, options={}) {
   function snapshot(){
     return {tick,player:{...describe(player),yaw,pitch},eye:{position:eye().toArray(),quaternion:player.q.toArray()},
       cell:cell&&{...describe(cell),phase:cell.phase},held,slots:slots.slice(),padDepth,powered,doorFraction,won,
+      beams,contact:touching?contact:0,lit:receivers.filter(r=>r.lit).map(r=>r.id),paintEpoch,blobs:blobList(),
       dispenser:{...dispenser},lifts:{arrival:liftState('arrival'),exit:liftState('exit')},events:events.slice()};
   }
   function liftState(id){
@@ -175,6 +205,19 @@ export function createSimulation(level, options={}) {
     const h=cellHalf(cell.q), p=cell.p.toArray();
     return [...doorBoxes(),{id:seed.id,movable:true,min:p.map((x,i)=>x-h[i]),max:p.map((x,i)=>x+h[i])}];
   }
+  // A body straddling a linked opening keeps both openings in place.
+  function inTransit(){
+    const bodies=cell?.phase==='free'?[player,cell]:[player];
+    return slots.every(Boolean)&&slots.some(({host:h})=>bodies.some(b=>{
+      const half=b===player?dims:cellHalf(b.q);
+      return Math.abs(distance(b.p,h))<normalExtent(half,h)-EPS && fits(b.p,h,b===player);
+    }));
+  }
+  function closePortals(){
+    if(!slots.some(Boolean))return;
+    if(held||inTransit()){event('keep','player',eye());return;}
+    for(const i of [0,1])if(slots[i]){slots[i]=null;event('closed','player',eye(),{slot:i});}
+  }
   function fire(slot){
     const o=eye(), d=look();
     const shot=(result,p,normal,extra={})=>
@@ -182,13 +225,15 @@ export function createSimulation(level, options={}) {
     if(held){event('blocked','player',o,{slot});shot('blocked',o,null);return;}
     const hit=raycast(level,o.toArray(),d.toArray(),blockers());
     const point=hit?hit.point:o.clone().addScaledVector(d,50).toArray(), normal=hit?[...hit.normal]:null;
-    const bodies=cell?.phase==='free'?[player,cell]:[player];
-    const busy=slots.every(Boolean)&&slots.some(({host:h})=>bodies.some(b=>{
-      const half=b===player?dims:cellHalf(b.q);
-      return Math.abs(distance(b.p,h))<normalExtent(half,h)-EPS && fits(b.p,h,b===player);
-    }));
-    const h=!busy&&tryPlace(level,o.toArray(),d.toArray(),slots[1-slot]?.host,blockers());
+    const busy=inTransit();
+    // A shot over the other opening takes its place: the other one closes.
+    let h=!busy&&tryPlace(level,o.toArray(),d.toArray(),slots[1-slot]?.host,blockers());
+    let displaced=false;
+    if(!h&&!busy&&slots[1-slot]&&(h=tryPlace(level,o.toArray(),d.toArray(),null,blockers()))){
+      slots[1-slot]=null;displaced=true;
+    }
     if(!h){event('invalid','player',point,{slot,normal});shot('rejected',point,normal);return;}
+    if(displaced)event('closed','player',point,{slot:1-slot});
     const replaced=!!slots[slot];
     slots[slot]={hostId:h.id,revision:++revision,host:h,pose:hostFrame(h)};
     event('fire',h.id,h.center,{slot,normal:[...h.normal]});
@@ -257,13 +302,17 @@ export function createSimulation(level, options={}) {
         b.q.fromArray(mapped.quaternion);
         b.velocity.fromArray(mapVector(a.pose,c.pose,b.velocity.toArray()));
         step.fromArray(mapVector(a.pose,c.pose,step.toArray()));
+        let roll=null;
         if(isPlayer){
           const dir=look();
           if(Math.hypot(dir.x,dir.z)>1e-5) yaw=Math.atan2(-dir.x,-dir.z);
           pitch=Math.asin(clamp(dir.y,-.9999,.9999));
-          b.q.copy(orientation(yaw,pitch));
+          // The sim snaps upright; roll (mapped = upright * roll) lets the camera settle smoothly.
+          const upright=orientation(yaw,pitch);
+          roll=upright.clone().invert().multiply(b.q).toArray();
+          b.q.copy(upright);
         } else extent=cellHalf(b.q);
-        event('transfer',isPlayer?'player':seed.id,b.p,{slot:o});
+        event('transfer',isPlayer?'player':seed.id,b.p,{slot:o,...(roll&&{roll})});
         // Track which opening the player sees a held cube through.
         if(held){
           const [from,to]=isPlayer?[i,o]:[o,i];
@@ -389,6 +438,8 @@ export function createSimulation(level, options={}) {
       if(reason!=='replace') event('lost',seed.id,cell.p);
       cell=null; support=0;
     }
+    // Without a dispenser a new cell appears at its seed position at once.
+    if(!hatch){cell={...body(seed.position),phase:'free'};event('respawnCell',seed.id,cell.p);return;}
     // Mid-sequence losses wait: READY restarts delivery when no cube exists.
     if(dispenser.state==='ready') setState(had?'destroying':'preparing');
   }
@@ -401,6 +452,7 @@ export function createSimulation(level, options={}) {
     return Math.abs(player.p.x-x)<r&&Math.abs(player.p.z-z)<r&&player.p.y<y;
   }
   function dispense(){
+    if(!hatch) return;
     const d=dispenser, done=t=>d.elapsed>=t-1e-9, [x,y,z]=hatch.position;
     d.elapsed=(tick-entered)*DT;
     if(d.state==='ready'){ if(!cell) setState('preparing'); }
@@ -428,6 +480,125 @@ export function createSimulation(level, options={}) {
       if(done(PHASE.cooldown)){d.hatch=0;setState('ready');}
     }
   }
+  // ---------- coatings ----------
+  const rand=()=>((seedRand=(seedRand*16807)%2147483647)/2147483647);
+  const paintKey=(x,y,z)=>`${Math.round(y*100)}:${Math.floor(x/PAINT.cell)}:${Math.floor(z/PAINT.cell)}`;
+  function paintAt(x,y,z){ return paint.get(paintKey(x,y,z))??null; }
+  // Stamp an ellipse stretched along the blob's horizontal travel onto a floor top. Painting a cell
+  // that already has this kind changes nothing, so a steady stream only grows the patch.
+  function splat(q,vel,kind,box){
+    const vh=Math.hypot(vel.x,vel.z), a=PAINT.radius+PAINT.smear*vh, b=PAINT.radius;
+    const ux=vh>1e-6?vel.x/vh:1, uz=vh>1e-6?vel.z/vh:0, c=PAINT.cell, cells=[];
+    for(let i=Math.floor((q.x-a)/c);i<=Math.floor((q.x+a)/c);i++)
+      for(let j=Math.floor((q.z-a)/c);j<=Math.floor((q.z+a)/c);j++){
+        const x=(i+.5)*c, z=(j+.5)*c;
+        if(x<box.min[0]||x>box.max[0]||z<box.min[2]||z>box.max[2]) continue;
+        const dx=x-q.x, dz=z-q.z, along=dx*ux+dz*uz, side=-dx*uz+dz*ux;
+        if((along/a)**2+(side/b)**2>1) continue;
+        const key=paintKey(x,q.y,z);
+        if(paint.get(key)===kind) continue;
+        paint.set(key,kind); cells.push(key,x,q.y,z);
+      }
+    if(cells.length) event('paint',box.id,q,{coat:kind,cells});
+  }
+  function pour(){
+    for(const tap of taps){
+      const {def,blobs}=tap;
+      tap.acc+=def.rate*DT;
+      for(;tap.acc>=1;tap.acc--){
+        const jitter=(k=.12)=>(rand()-.5)*k, dir=v(def.direction).normalize(), w=def.spread??.12;
+        const blob={p:v(def.position).add(new Vector3(jitter(w),0,jitter(w))),
+          vel:dir.multiplyScalar(def.speed??1).add(new Vector3(jitter(),jitter(),jitter())),age:0,screened:false,kind:def.kind};
+        if(blobs.length<PAINT.blobs) blobs.push(blob); else blobs[tap.next++%PAINT.blobs]=blob;
+      }
+      for(let k=blobs.length-1;k>=0;k--) if(!moveBlob(blobs[k])) blobs.splice(k,1);
+    }
+  }
+  // One tick of a paint blob: falls, passes grates (paint behind a grate never sticks), crosses
+  // linked openings like a body, and paints the floor top it lands on. false = gone.
+  function moveBlob(b){
+    b.age+=DT;
+    if(b.age>PAINT.life||b.p.y< -4) return false;
+    b.vel.y-=G*DT;
+    const step=b.vel.clone().multiplyScalar(DT);
+    if(slots.every(Boolean)) for(const a of slots){
+      const h=a.host, d=distance(b.p,h), dn=step.dot(v(h.normal));
+      if(d<0||dn>=0||d+dn>0) continue;
+      const q=b.p.clone().addScaledVector(step,d/-dn);
+      if(!inOpening(q,h)) continue;
+      const i=slots.indexOf(a), c=slots[1-i];
+      b.p.copy(mapPoint(i,q)).addScaledVector(v(c.host.normal),.002);
+      b.vel.fromArray(mapVector(a.pose,c.pose,b.vel.toArray()));
+      b.screened=false;
+      return true;
+    }
+    let hit=null;
+    for(const box of solids){
+      const h=sweep(b.p,step,[0,0,0],box);
+      if(!h) continue;
+      if(isGrate(box)){ b.screened=true; continue; }
+      if(!hit||h.t<hit.t) hit={...h,box};
+    }
+    if(!hit){ b.p.add(step); return true; }
+    b.p.addScaledVector(step,hit.t);
+    // Every landing splashes; only fresh cells repaint. Paint behind a grate just vanishes.
+    if(!b.screened){
+      event('splash',hit.box.id,b.p,{coat:b.kind});
+      if(hit.axis==='y'&&b.vel.y<0) splat(b.p,b.vel,b.kind,hit.box);
+    }
+    return false;
+  }
+  function blobList(){
+    const all=taps.flatMap(t=>t.blobs), out=new Float32Array(all.length*7);
+    all.forEach((b,i)=>{out.set([b.p.x,b.p.y,b.p.z,b.vel.x,b.vel.y,b.vel.z,b.kind==='speed'?1:0],i*7);});
+    return out;
+  }
+  // ---------- beams ----------
+  function traceBeams(){
+    beams=[]; touching=false;
+    for(const r of receivers) r.lit=false;
+    const cellBox=cell?.phase==='free'?(()=>{const h=cellHalf(cell.q);return {id:seed.id,min:xyz.map((k,i)=>cell.p[k]-h[i]),max:xyz.map((k,i)=>cell.p[k]+h[i])};})():null;
+    const body={min:xyz.map((k,i)=>player.p[k]-dims[i]),max:xyz.map((k,i)=>player.p[k]+dims[i])};
+    for(const e of emitters){
+      let o=v(e.position), d=v(e.direction).normalize();
+      for(let hop=0;hop<BEAM.hops;hop++){
+        const ray=d.clone().multiplyScalar(BEAM.range);
+        let t=1, end='open', box=null;
+        for(const s of cellBox?[...solids,cellBox]:solids){
+          if(isGrate(s)||s.surface==='glass') continue;
+          const h=segmentBox(o,ray,s);
+          if(h&&h[0]>1e-6&&h[0]<t){t=h[0];end='solid';box=s;}
+        }
+        let portal=null;
+        if(slots.every(Boolean)) for(const a of slots){
+          const h=a.host, dist=distance(o,h), dn=ray.dot(v(h.normal));
+          if(dist<0||dn>=0) continue;
+          const tp=dist/-dn;
+          if(tp<=t+1e-6&&inOpening(o.clone().addScaledVector(ray,tp),h)){t=tp;portal=a;}
+        }
+        const q=o.clone().addScaledVector(ray,t);
+        if(segmentBox(o,ray.clone().multiplyScalar(t),body)) touching=true;
+        const lit=!portal&&receivers.find(r=>q.distanceTo(v(r.position))<=r.radius);
+        if(lit) lit.lit=true;
+        beams.push({from:o.toArray(),to:q.toArray(),end:portal?'portal':lit?'receiver':box?.id===seed.id?'cell':end});
+        if(!portal) break;
+        const i=slots.indexOf(portal), c=slots[1-i];
+        o=mapPoint(i,q).addScaledVector(v(c.host.normal),.002);
+        d=v(mapVector(portal.pose,c.pose,d.toArray())).normalize();
+      }
+    }
+    if(touching){
+      contact+=DT; clearFor=0;
+      if(contact>=BEAM.lethal){
+        if(held) release();
+        contact=0; touching=false;
+        const from=lastSight();
+        respawn(); event('burned','player',player.p,{from});
+      }
+    }else if((clearFor+=DT)>=BEAM.recover) contact=0;
+  }
+  // Eye pose just before a respawn, for the death and respawn transition.
+  const lastSight=()=>({position:eye().toArray(),quaternion:player.q.toArray()});
   function step(input={}){
     if(input.resetPressed) return reset();
     // Without lifts the run freezes on the win; with them it runs until the exit cab has gone.
@@ -441,13 +612,23 @@ export function createSimulation(level, options={}) {
     const riding=!!carrier();
     if(riding) input={};
     if(input.fireSlot===0||input.fireSlot===1) fire(input.fireSlot);
+    if(input.closePressed) closePortals();
     if(input.usePressed)use();
+    const coat=player.grounded?paintAt(player.p.x,player.p.y-dims[1],player.p.z):null;
+    const slow=touching?BEAM.slow:1, cap=RUN*slow*(coat==='speed'?PAINT.speed:1);
     const wish=new Vector3(input.moveX||0,0,-(input.moveZ||0)).clampLength(0,1)
-      .applyAxisAngle(new Vector3(0,1,0),yaw).multiplyScalar(RUN);
+      .applyAxisAngle(new Vector3(0,1,0),yaw).multiplyScalar(cap);
     if(player.grounded){
       const horizontal=player.velocity.clone().setY(0);
-      player.velocity.add(wish.sub(horizontal).clampLength(0,GROUND_ACCEL*DT));
-      if(input.jumpPressed) player.velocity.y=JUMP;
+      // Speed paint accelerates hard. Past the cap off the paint, momentum bleeds slowly while the
+      // player keeps pushing along it; letting go or turning back grips at once.
+      const carrying=horizontal.length()>cap+.01&&wish.dot(horizontal)>0;
+      const accel=coat==='speed'?PAINT.speedAccel:carrying?PAINT.slide:GROUND_ACCEL;
+      player.velocity.add(wish.sub(horizontal).clampLength(0,accel*DT));
+      if(input.jumpPressed){
+        player.velocity.y=JUMP*(coat==='bounce'?PAINT.bounce:1);
+        if(coat) event('coatJump','player',player.p.clone().setY(player.p.y-dims[1]),{coat});
+      }
     }else if(wish.lengthSq()>0){
       // Air control only adds speed up to RUN along the wish; it never clamps launch velocity.
       const speed=wish.length(), dir=wish.divideScalar(speed), add=speed-player.velocity.dot(dir);
@@ -458,24 +639,29 @@ export function createSimulation(level, options={}) {
       if(held) carry();
       else if(support===0) move(cell);
     }
-    if(!riding&&(inside(player.p,water)||player.p.y< -3)){
+    if(!riding&&((water&&inside(player.p,water))||player.p.y< -3)){
       if(held)release();
-      respawn();event('fall','player',player.p);
+      const from=lastSight(), cause=water&&inside(player.p,water)?'water':'pit';
+      respawn();event('fall','player',player.p,{from,cause});
     }
     if(cell?.phase==='free'){
-      if(inside(cell.p,water)) trigger('water');
+      if(water&&inside(cell.p,water)) trigger('water');
       else if(!inside(cell.p,bounds)) trigger('lost');
     }
     // A supported cell rides the moving plate until lifted. Its bottom can
     // sit below the adjacent deck without the deck collider ejecting it.
     const lift=cell&&cellHalf(cell.q)[1];
-    const onPad=cell?.phase==='free'&&!held&&cell.grounded&&Math.abs(cell.p.y+(support?padDepth:0)-pad.position[1]-lift)<.01&&
+    const onPad=pad&&cell?.phase==='free'&&!held&&cell.grounded&&Math.abs(cell.p.y+(support?padDepth:0)-pad.position[1]-lift)<.01&&
       Math.hypot(cell.p.x-pad.position[0],cell.p.z-pad.position[2])<=pad.radius;
     support=onPad?support+1:0;
-    if(powered!==(support>=12)){
-      powered=!powered;event(powered?'powered':'unpowered',pad.id,pad.position);
+    pour();
+    traceBeams();
+    // Power needs every source the room has: the pad (if any) and every beam receiver.
+    const want=(!pad||support>=12)&&receivers.every(r=>r.lit);
+    if(powered!==want){
+      powered=want;event(powered?'powered':'unpowered',(pad??receivers[0]??door).id,(pad??receivers[0]??door).position);
     }
-    padDepth=clamp(padDepth+(powered?1:-1)*DT*.3,0,.04);
+    if(pad) padDepth=clamp(padDepth+(powered?1:-1)*DT*.3,0,.04);
     if(onPad){cell.p.y=pad.position[1]+lift-padDepth;cell.velocity.set(0,0,0);}
     const blocked=[player,cell].some(b=>b&&Math.abs(b.p.x-door.position[0])<door.width/2+.31&&
       Math.abs(b.p.z-door.position[2])<leafDepth/2+.31);
