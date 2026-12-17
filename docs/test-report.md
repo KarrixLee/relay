@@ -29,3 +29,11 @@ A harness drove the real modules and frame loop with scripted input; it is not k
 - Interactive play in a real browser with mouse and keyboard: the Chrome extension could not reach the local server in this session. Feel (jump, carry spring, weapon sway) needs a human pass.
 - Retina-size performance in the real game; the views agent measured 7.8 ms average GPU at 2268×1418 in its harness only.
 - Sound remains out of scope.
+
+### Second round (signage, chamber look, richer effects, lifts)
+- `npm test`: 153 pass. `npm run build` passes. `pch check game --seconds 15`: load 2.6 s, clean console, every request served, 60 fps, no frame over 17 ms; first visit fetches 29 MB.
+- Merged: backlit chamber board with live objective screen, ticker and glitches, plus the door sign; light cool-grey walls, tiled ceiling, failing panel, sequenced floor dots and printed stickers (floor kept as before); denser tether and shot particles with a spark-culling fix; articulated emitter and stronger recoil; hot-energy portal ring; water short circuit; original arrival and exit lifts (opt-in in the sim, enabled by relay.js).
+- Fixed: a cell resting on floor host C no longer blocks portals beside or under it (two sim tests).
+- Scripted headless scenes on the merged build (pair, rejected shot, carry, plate, water) stayed at 60 fps with clean consoles.
+- Measured headroom is thin at 2268×1418 in the worst frames (GPU p95 about 14 ms of 16.7 ms with the tether active and rapid fire), set by the chamber more than the effects.
+- Still not verified by a person: the feel of recoil, shroud motion, carry spring and the lift ride, and the look through the cab glass during the ride.
