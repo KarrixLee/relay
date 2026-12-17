@@ -16,7 +16,7 @@ function rayBox(o,d,box) {
       continue;
     }
     let a=(box.min[i]-o[i])/d[i], b=(box.max[i]-o[i])/d[i];
-    const n=mul(axes[i],d[i]>0 ? -1 : 1);
+    const n=axes[i].map(x=>d[i]>0 ? -x||0 : x);
     if(a>b) [a,b]=[b,a];
     if(a>enter) { enter=a; normal=n; }
     exit=Math.min(exit,b);
@@ -64,7 +64,9 @@ function openingsOverlap(a,b) {
   return true;
 }
 
-export function tryPlace(level,origin,direction,occupied=null,blockers=[]) {
+// First opaque hit along a ray: solids (glass included) and extra blockers. On equal
+// distance a blocker wins. Returns {point, normal, solid} or null.
+export function raycast(level,origin,direction,blockers=[]) {
   const d=unit(direction);
   if(!d) return null;
   let hit=null;
@@ -73,8 +75,14 @@ export function tryPlace(level,origin,direction,occupied=null,blockers=[]) {
     if(h && (!hit || h.t<hit.t-EPS || (Math.abs(h.t-hit.t)<EPS && blockers.includes(solid))))
       hit={...h,solid};
   }
+  return hit && {point:add(origin,mul(d,hit.t)),normal:hit.normal,solid:hit.solid};
+}
+
+export function tryPlace(level,origin,direction,occupied=null,blockers=[]) {
+  const d=unit(direction);
+  const hit=d && raycast(level,origin,d,blockers);
   if(!hit) return null;
-  const point=add(origin,mul(d,hit.t));
+  const point=hit.point;
   const host=level.hosts.find(h=>h.solid===hit.solid.id &&
     dot(h.normal,hit.normal)>1-EPS &&
     Math.abs(dot(sub(point,h.center),h.normal))<1e-5);
