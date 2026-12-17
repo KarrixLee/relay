@@ -5,7 +5,7 @@ These numbers are proposed demo tuning. They have not been measured in another g
 ## Simulation
 
 - Integrate at 120 Hz from a real-time accumulator. Sample input at tick boundaries, queue each button edge once, and interpolate only for display. Process at most 12 ticks per frame. Discard excess stall time, clear input on blur, and restart the clock on resume. Keep the previous pose in the same portal space as the current pose before interpolation.
-- Player collider is a vertical capsule with total height 1.80 and radius 0.30. The endpoints lie 0.60 above and below its center. Eyes are 1.62 above the soles. Start with ground speed 5 m/s, acceleration 32 m/s², jump speed 5 m/s, world gravity (0, −9.81, 0) m/s². Allow jumps only on grounded press. A support normal needs dot(up) ≥ 0.70. Remove inward velocity on contact and slide along the tangent. Clear stale ground contacts on transfer. Air steering cannot erase or clamp launch velocity.
+- Player collider is a vertical capsule with total height 1.80 and radius 0.30. The endpoints lie 0.60 above and below its center. Eyes are 1.62 above the soles. Ground speed 5 m/s, ground acceleration 32 m/s², world gravity (0, −15, 0) m/s² shared by the player and the cube, jump speed 5.4 m/s. That gives a 0.972 m apex (v²/2g) and 0.72 s airtime (2v/g): a weighty hop that cannot reach the 2 m north deck, and a running jump covers about 3.6 m, well short of the 6 m trench. Allow jumps only on grounded press. Air control is Quake-style at 4 m/s²: it only adds speed along the wish direction up to 5 m/s, so it never clamps launch or portal velocity. When the player lands with downward speed above 2 m/s the simulation emits `land`. A support normal needs dot(up) ≥ 0.70. Remove inward velocity on contact and slide along the tangent. Clear stale ground contacts on transfer. Air steering cannot erase or clamp launch velocity.
 - Use swept collision against authoritative solids, including moving doors. For each free-flight interval use p(t) = p₀ + v₀t + ½gt² and v(t) = v₀ + gt. Resolve the earliest event and continue with the unused tick time. Sweep conservatively with gravity, refine roots for planes, and include frame edges. Keep a 1 mm collision tolerance. On an iteration limit, stop at the last safe pose and log a diagnostic. A trigger or render mesh must never accidentally act as a solid.
 - Treat chamber walls, ceiling, platforms, rails and closed doors as solid. Use explicit out-of-bounds and hazard triggers even below gaps. Respawn a lost cube at a clear checkpoint. Reset restores both portal slots, player, cube, switch and door, including velocities, held state, camera and pending events.
 
@@ -29,7 +29,32 @@ Let A and B map portal-local coordinates to the world. For entry A and exit B, u
 
 ## Cube and switch
 
+Implemented (src/sim/index.js):
+
+- **Shape.** Collision uses the world AABB of the oriented cell, recomputed per step: h_i = Σ_j |R_ij|·e_j with local half extents e = (0.3066, 0.30, 0.3066). The side windows of the rendered cell stand 6.6 mm proud of the 0.6 m shell, so the lateral extent matches the rendered hull. Every solid is an axis-aligned box, so this AABB touches a face exactly at the cell's extreme vertex and never lets geometry sink. Wall-to-wall links (A↔B) rotate about Y and keep the cell upright. A floor host (C) takes its up axis from the shooter's heading, so C↔wall links can tilt a cell by any angle. A grounded free cell rotates toward its nearest face-down orientation at 8 rad/s, keeping its bottom on the support and refusing any step that would overlap a solid.
+- **Free cell.** Gravity 15 m/s², Coulomb ground friction μ 0.8 (12 m/s² deceleration), restitution 0.2 above 1 m/s normal speed (none below), air drag 0.1 /s. Translation is a swept slab test each pass, so 30+ m/s impacts do not tunnel. `cellImpact` is emitted on any hit above 1 m/s.
+- **Carry.** The target is eye + look·1.5 m, swept from the eye with the cell's bounding radius and pulled in ahead of obstacles. The minimum is 0.6 m, and a start already inside a solid counts as blocked. The cell follows a spring-damper a = ω²(target − x) − 2ζωv with f = 5 Hz (ω = 31.4 rad/s), ζ = 0.9 and |a| ≤ 150 m/s². It has no gravity while held and moves through the same swept collision, so it lags on acceleration, stops, jumps and landings and never penetrates. Orientation slerps toward an upright yaw (the player's yaw plus the nearest quarter turn taken at pickup) with rate 18 /s. A held cell has no reaction force on the player. It is released when line of sight from the eye to its centre breaks, when it stays more than 1 m from the target for over 0.25 s (after a 0.35 s pickup grace), or when the hand ray stops passing through the opening it is held through. Release keeps the cell's own velocity clamped to 6 m/s. Through a portal, the target is mapped through the opening the hand ray crosses. The held cell crosses on its own `transfer` event, and the player crossing flips which side it is held from, so no transfer is ever duplicated.
+- **Pad.** A plate-supported cell rides at pad.y + h_y − padDepth, below the deck top. Picking it up lifts it by padDepth first, because the sweep ignores solids a body already overlaps.
+
+Original contract:
+
 Use a rigid 0.60 m cube. Sweep translation and bound rotation during each sweep. Rotate linear and angular velocity and orientation with Q. Gravity remains world down. Pick up only along a clear ray within 2.5 m. Hold at a swept target 1.4 m ahead with a damped constraint, limiting force so the cube cannot pull the player through geometry. Map the target through a connected opening when hand and cube occupy opposite sides. Transfer the cube on its own crossing event. Release on broken line of sight or link loss, keeping velocity. A held cube cannot activate a switch. Require stable support on the pad for 0.10 s, then emit a single state transition. Prevent a closing door from crushing a body.
+
+## Cube dispenser
+
+States, in order: `ready → destroying (0.55 s) → preparing (0.55 s) → dispensing (0.65 s) → releasing → cooldown (0.6 s) → ready`. These triggers start a sequence:
+
+- the button: E within `button.reach` of the cap, a clear sight line, aimed within 0.35 m, taking priority over grab;
+- the cell entering the water;
+- the cell leaving the room bounds (all solids' extent) or falling below y −3.
+
+Destroying applies only when a cell exists, and its body is removed at once. A held cell is released, and a pad loses power through the normal logic. At the end of preparing, a kinematic `phase:'tube'` cell appears at the tube top. Dispensing eases it down to rest on the closed hatch, and it can't be grabbed or collided with. Releasing opens the hatch over 0.15 s, holding with `blocked: true` while the player's collider is under the hatch footprint. The cell then becomes a dynamic `phase:'free'` body that falls under gravity through the tube base (the tube solid is ignored only during releasing). Releasing ends once the cell's top clears the hatch, or 0.6 s after release. During cooldown the hatch closes. Presses outside READY are denied and never queued. A cell lost mid-sequence is removed at once, and READY then starts a new delivery. State timing counts whole ticks from entry.
+
+Snapshot: `dispenser {state, elapsed, hatch, blocked}`. `cell` is null while no body exists, otherwise it carries `phase`. Events: `button {accepted}`, `dispenser {state}`, `dissolve {quaternion, reason: water|replace|lost}` (plus the legacy `lost` for water and lost), `release` (position = hatch centre) and `cellImpact {speed}`.
+
+## Shot events
+
+Every fire input emits exactly one `shot`: `{slot, sourceId:'player', origin, position, normal, result: placed|rejected|blocked, center?, replaced?}`. Position is the first opaque hit (`raycast` in placement.js; glass is opaque). A miss uses origin + 50·dir with normal null. A blocked shot (fired while holding) uses position = origin and normal null. The HUD events `fire` and `invalid` remain, carry `normal`, and `invalid.position` is the real hit point. A rejected shot never changes either slot. Event `sequence` numbers are unique and increasing, and each event appears in exactly one step's snapshot.
 
 ## Required regression checks
 
@@ -39,7 +64,7 @@ Use isolated fixtures before the decorated room. Repeat scripted input at 30, 60
 | --- | --- |
 | A at origin, axes +X,+Y,+Z. B at (5,2,0), axes −Z,+Y,+X. Input point (0.2,0.1,−0.3), velocity (1,2,−6) | Point (5.3,2.1,0.2), velocity (6,2,1), speed √41 before seam bias. Reverse mapping recovers both inputs within 10⁻⁶. |
 | Floor entry axes +X,−Z,+Y. Wall exit axes +X,+Y,+Z. Input velocity (2,−8,−3) | Exit (−2,3,8), speed √77. A ceiling exit redirects inward normal speed downward. |
-| Free fall from rest for 1 s, then independent 4 m drop into a floor opening | Fall 4.905 m, velocity −9.81 m/s after 1 s. The 4 m drop gives about 8.859 m/s at crossing. |
+| Free fall from rest for 1 s, then independent 4 m drop into a floor opening | Fall 7.5 m, velocity −15 m/s after 1 s. The 4 m drop gives about 10.954 m/s at crossing. |
 | Start 0.10 m in front at 36 m/s inward, one tick | Cross once, finish 0.201 m out including bias. A solid or unpaired face stops the body. |
 | Reproducible input through a centered wall pair, then a grazing approach, edge shot, overlapping shot, and blocked destination | Clean passage only on valid fit. No clipping, duplicate crossing, lost link, or ejection through adjacent geometry. |
 | Carry, release and send the cube independently. Replace a slot mid-straddle. Reset while falling. | One cube persists. No duplicated impulse, stuck constraint or stale trigger. Unsafe replacement fails. Reset returns the initial state. |
