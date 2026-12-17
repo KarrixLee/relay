@@ -8,6 +8,7 @@ import { createSimulation } from './src/sim/index.js';
 import { createViews } from './src/views/index.js';
 import { createHUD } from './src/hud.js';
 import { createShotEffects } from './src/fx/shots.js';
+import { createTether } from './src/fx/tether.js';
 
 const renderer = new WebGLRenderer({ antialias: true });
 const low = new URLSearchParams(location.search).has('lowq');
@@ -29,6 +30,7 @@ const views = createViews(renderer, scene, camera, { low });
 const hud = createHUD();
 const tool = createTool(renderer, { low });
 const shots = createShotEffects(scene, camera, { low });
+const tether = createTether(scene, { low });
 function resize() {
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
@@ -158,6 +160,7 @@ function frame(now) {
   camera.quaternion.fromArray(state.eye.quaternion);
   camera.updateMatrixWorld();
   shots.update(state, frameInfo, camera);
+  tether.update(state, frameInfo, camera);
   views.render(state, frameInfo);
   if (active) tool.render(state, frameInfo, active);
   frameEvents.length = 0;
