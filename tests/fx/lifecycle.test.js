@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createChamber } from '../../src/chamber/index.js';
-import { createLifecycleEffects, DISSOLVE_TIME } from '../../src/fx/lifecycle.js';
+import { createLifecycleEffects, DISSOLVE_TIME, SPLASH_TIME } from '../../src/fx/lifecycle.js';
 import { level } from '../../src/level.js';
 
 const setup = (low = false) => {
@@ -39,12 +39,15 @@ test('each dissolve starts exactly one effect that finishes within 0.7 s', () =>
   assert.ok(fx.root.children.filter((o) => o.name.startsWith('fx.dissolve')).every((g) => !g.visible));
 });
 
-test('water adds a splash and ripples, replace and lost do not', () => {
+test('water adds the short circuit (splash, ripples, more bolts), replace and lost do not', () => {
+  let dryBolts = 0;
   for (const reason of ['replace', 'lost']) {
     const { fx, step } = setup();
     step([dissolve(reason)]);
     assert.equal(fx.stats().splashes, 0, reason);
     assert.equal(fx.stats().ripples, 0, reason);
+    dryBolts = fx.stats().bolts;
+    assert.ok(dryBolts > 0, 'deck dissolve discharges too');
   }
   const { fx, step, scene } = setup();
   step([dissolve('water', [0, -1.5, -1])]);
@@ -52,11 +55,39 @@ test('water adds a splash and ripples, replace and lost do not', () => {
   assert.equal(s.dissolves, 1);
   assert.equal(s.splashes, 1);
   assert.ok(s.ripples >= 2);
-  assert.ok(scene.getObjectByName('fx.waterDecal').visible);
-  run(step, 1);
-  assert.equal(fx.stats().splashes, 0);
-  assert.equal(fx.stats().ripples, 0);
+  assert.ok(s.bolts > 2 * dryBolts, `water is the most violent (${s.bolts} vs ${dryBolts} bolts)`);
+  assert.ok(scene.getObjectByName('fx.waterDecal').visible && scene.getObjectByName('fx.bolts').visible);
+  run(step, DISSOLVE_TIME + 0.05);
+  assert.equal(fx.stats().dissolves, 0, 'the dissolve itself still ends inside 0.7 s');
+  assert.equal(fx.stats().bolts, 0, 'discharge over by then');
+  assert.equal(fx.stats().splashes, 1, 'glow and steam linger');
+  run(step, SPLASH_TIME - DISSOLVE_TIME + 0.1);
+  const t = fx.stats();
+  assert.equal(t.splashes, 0);
+  assert.equal(t.ripples, 0);
+  assert.equal(t.light, 0);
   assert.equal(scene.getObjectByName('fx.waterDecal').visible, false);
+  assert.equal(scene.getObjectByName('fx.bolts').visible, false);
+});
+
+test('the light stutters with the discharge but stays the single permanent light', () => {
+  const { fx, step } = setup();
+  step([dissolve('water', [0, -1.5, -1])]);
+  const seen = new Set();
+  for (let i = 0; i < 12; i++) { step(); seen.add(fx.stats().light.toFixed(3)); }
+  assert.ok(seen.size > 3, 'intensity flickers');
+  assert.equal(fx.root.children.filter((o) => o.isLight).length, 1);
+});
+
+test('low quality scales every pool down', () => {
+  const hi = setup().fx, lo = setup(true).fx;
+  const a = hi.stats(), b = lo.stats();
+  assert.ok(b.particleCap < a.particleCap && b.boltCap < a.boltCap && b.rippleCap < a.rippleCap);
+  const { fx, step } = setup(true);
+  step([dissolve('replace')]);
+  assert.equal(fx.stats().bolts, 0, 'no dry arcs in low');
+  step([dissolve('water', [0, -1.5, -1])]);
+  assert.ok(fx.stats().bolts <= fx.stats().boltCap);
 });
 
 test('pools stay capped and the scene graph is stable over 30 dissolve/release cycles', () => {
@@ -72,6 +103,7 @@ test('pools stay capped and the scene graph is stable over 30 dissolve/release c
       assert.ok(s.dissolves <= s.dissolveCap && s.dissolveCap === 2);
       assert.ok(s.splashes <= s.splashCap && s.splashCap === 2);
       assert.ok(s.ripples <= s.rippleCap && s.rippleCap === (low ? 2 : 4));
+      assert.ok(s.bolts <= s.boltCap && s.boltCap === (low ? 6 : 24));
       run(step, 0.2);
     }
     assert.equal(count(), before, 'no Object3D accumulates');
