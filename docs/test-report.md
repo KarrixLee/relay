@@ -37,3 +37,10 @@ A harness drove the real modules and frame loop with scripted input; it is not k
 - Scripted headless scenes on the merged build (pair, rejected shot, carry, plate, water) stayed at 60 fps with clean consoles.
 - Measured headroom is thin at 2268×1418 in the worst frames (GPU p95 about 14 ms of 16.7 ms with the tether active and rapid fire), set by the chamber more than the effects.
 - Still not verified by a person: the feel of recoil, shroud motion, carry spring and the lift ride, and the look through the cab glass during the ride.
+
+### Handoff review after the lift pass
+
+- 159 tests passed on the reviewed build. Two new regression cases cover a dropped cell straddling either wall portal. It previously hovered about 67 mm above the deck and could block replacement shots. The cell now slides clear and settles.
+- Chrome scripted controls completed the arrival, linked the two wall panels, retrieved the cell, crossed, activated the pad, took the exit lift and reset. A real-time Playwright run verified pointer capture, invalid-shot feedback, both mouse buttons, jump input and Escape. Physical mouse feel remains untested.
+- Compared lift tint and a close water impact with matched camera positions. The objective board now has a short large label at distance. A jammed service hatch animates above the trench using existing materials. Tests check both link endpoints and clearance.
+- A pre-fix Patch run recorded a 3.6 s startup stall and a repeat measured 371 ms. The revised startup sequences the two shader variants and limits the warm-up draw. Final Patch check on Chrome 159, Apple M3 Max recorded a 332 ms longest hold, 60 fps over 7.1 s and no console or request errors. This short run does not establish a cold-cache guarantee or worst-case Retina performance. The display budget caps the main canvas at 3.2 million pixels (1.4 million on low).

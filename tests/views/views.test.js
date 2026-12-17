@@ -186,3 +186,17 @@ test('dispose releases every geometry, material and render target', () => {
   assert.equal(scene.getObjectByName('Portal views'), undefined);
   for (const d of owned) assert.ok(released.has(d), `${d.type} ${d.name || ''} not disposed`);
 });
+
+test('startup prepares only clipped variants after the main scene has compiled', async () => {
+  const { renderer, views, camera } = setup();
+  const variants = [];
+  renderer.compileAsync = async () => { variants.push(renderer.clippingPlanes.length); };
+  await views.preparePortals();
+  assert.equal(renderer.target, null);
+  assert.equal(renderer.clippingPlanes.length, 0);
+  views.render({ slots: [null, null] });
+  views.render({ slots: [null, null] });
+  assert.deepEqual(variants, [1]);
+  assert.equal(camera.isPerspectiveCamera, true);
+  views.dispose();
+});

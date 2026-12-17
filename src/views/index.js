@@ -87,13 +87,13 @@ export function createViews(renderer, scene, camera, opts = {}) {
   const unculled = [];
   const savedViewport = new THREE.Vector4(), savedScissor = new THREE.Vector4();
   let warmedPrograms = -1, warmPending = false, warmToken = 0;
-  function warm() {
+  function warm(mainReady = false) {
     const programs = renderer.info.programs?.length ?? 0;
     if (programs === warmedPrograms) return;
     warmedPrograms = programs;
     const token = ++warmToken;
     const planesBefore = renderer.clippingPlanes;
-    const main = renderer.compileAsync(scene, camera); // main-pass variants of the hidden portal materials
+    const main = mainReady ? null : renderer.compileAsync(scene, camera); // main-pass variants of the hidden portal materials
     let portal;
     scene.remove(root);
     try {
@@ -108,7 +108,11 @@ export function createViews(renderer, scene, camera, opts = {}) {
       renderer.clippingPlanes = planesBefore;
       renderer.setRenderTarget(null);
     }
-    Promise.all([main, portal]).then(() => { if (token === warmToken) warmPending = true; });
+    return Promise.all([main, portal]).then(() => {
+      if (token !== warmToken) return;
+      warmedPrograms = renderer.info.programs?.length ?? 0;
+      warmPending = true;
+    });
   }
   // Runs inside render(), before the frame's real passes: one draw of everything, unculled,
   // into a 1-pixel canvas scissor and into a portal target with a clipping plane.
@@ -128,6 +132,10 @@ export function createViews(renderer, scene, camera, opts = {}) {
       scene.remove(root);
       renderer.clippingPlanes = warmPlanes;
       renderer.setRenderTarget(slots[0].target);
+      // Binding a target restores its full viewport and disables the canvas scissor.
+      renderer.setScissorTest(true);
+      renderer.setScissor(0, 0, 1, 1);
+      renderer.setViewport(0, 0, 1, 1);
       renderer.render(scene, camera);
     } finally {
       scene.add(root);
@@ -277,5 +285,5 @@ export function createViews(renderer, scene, camera, opts = {}) {
     scene.remove(root);
     for (const d of disposables) d.dispose();
   }
-  return { render, resize, dispose };
+  return { render, resize, dispose, preparePortals: () => warm(true) };
 }

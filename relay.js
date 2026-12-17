@@ -198,17 +198,23 @@ function frame(now) {
   hud.update(shown, active, hint || (now < until ? message : ''));
   requestAnimationFrame(frame);
 }
-requestAnimationFrame(frame);
 
 const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
 chamber.ready.catch((error) => console.warn('Some chamber assets failed to load', error)).then(async () => {
   setLoad(0.85, 'Preparing shaders');
   await nextFrame(); // let the status paint before the compile blocks
   await renderer.compileAsync(scene, camera);
-  // The views module re-warms its portal passes when the program count grows; give it a few
-  // frames to compile and draw everything once before the room is shown.
-  for (let i = 0; i < 4; i++) await nextFrame();
+  // Compile the clipped variant on a separate frame, once the main material set is stable.
+  setLoad(0.94, 'Preparing portals');
+  await nextFrame();
+  await views.preparePortals();
+  await nextFrame();
+  frame(performance.now());
+  await nextFrame();
   loaded = true;
   setLoad(1, 'Ready');
   document.getElementById('loading').classList.add('done');
+}).catch(error => {
+  console.error('Relay startup failed', error);
+  setLoad(0, 'Could not prepare graphics. Reload to retry.');
 });
