@@ -22,8 +22,8 @@ function cubeLedger() {
   };
 }
 
-export function controls(scene = level) {
-  const sim = createSimulation(scene);
+export function controls(scene = level, options) {
+  const sim = createSimulation(scene, options);
   const events = [], watchers = [];
   let ledger = cubeLedger();
   function tick(input, n = 1) {

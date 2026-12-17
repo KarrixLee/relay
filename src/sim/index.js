@@ -1,6 +1,7 @@
 import { Euler, Matrix4, Quaternion, Vector3 } from 'three';
 import { hostFrame, mapPose, mapVector } from './frames.js';
 import { raycast, tryPlace } from './placement.js';
+import { LIFT, cabBoxes, doorway, liftPose } from './lift.js';
 
 // Tuning lives in docs/physics.md. Keep the two in step.
 const DT = 1/120, EPS = 1e-7;
@@ -69,8 +70,14 @@ function sweep(p,step,half,box) {
   return start>=-EPS && start<=1 ? {t:Math.max(0,start),axis} : null;
 }
 
-export function createSimulation(level) {
-  const {spawn,pad,door,cell:seed,button}=level;
+// options.arrival: run the lifts (docs/physics.md "Lifts"). Off by default, so fixtures start
+// on the deck at spawn with every lift idle and its cab floor a static solid.
+export function createSimulation(level, options={}) {
+  const {pad,door,cell:seed,button}=level;
+  const lifts=options.arrival&&level.lifts?level.lifts:null;
+  // With lifts running the player starts (and recovers) in the arrival cab.
+  const spawn=lifts?{...level.spawn,position:[...lifts.arrival.floor]}:level.spawn;
+  const fixed=lifts?level.solids.filter(s=>s.id!==lifts.arrival.solid&&s.id!==lifts.exit.solid):level.solids;
   // The cell's side windows stand 6.6 mm proud of its 0.6 m shell (src/chamber/props.js).
   const local=[seed.size*.511,seed.size/2,seed.size*.511];
   const cellHalf=q=>halfExtents(q,local);
@@ -84,7 +91,7 @@ export function createSimulation(level) {
     max:[0,1,2].map(i=>Math.max(...level.solids.map(s=>s.max[i])))};
   bounds.min[1]=Math.max(bounds.min[1],-3);
   let player,cell,yaw,pitch,held,heldThrough,yawOffset,trapped,tick,slots,events,sequence=0,revision=0;
-  let powered,padDepth,doorFraction,won,support,solids,dispenser,entered,releasedAt;
+  let powered,padDepth,doorFraction,won,support,solids,dispenser,entered,releasedAt,cabs,replay=false;
   function respawn(){
     player=body(spawn.position); player.p.y+=dims[1]; player.grounded=true;
     yaw=spawn.yaw; pitch=0; player.q.copy(orientation(yaw,pitch));
@@ -94,7 +101,11 @@ export function createSimulation(level) {
     cell={...body(seed.position),phase:'free'}; slots=[null,null]; events=[];
     tick=support=padDepth=doorFraction=0; won=powered=false;
     dispenser={state:'ready',elapsed:0,hatch:0,blocked:false}; entered=0;
-    solids=[...level.solids,...doorBoxes()];
+    // The first arrival plays in full; a reset replays its last metre and the stop.
+    cabs={arrival:{phase:lifts?'arriving':'idle',t:replay?LIFT.resetFrom:0},exit:{phase:lifts?'open':'idle',t:0}};
+    replay=true;
+    solids=[...fixed,...doorBoxes(),...liftBoxes()];
+    ride();
     return snapshot();
   }
   const eye=()=>player.p.clone().add(new Vector3(0,.72,0));
@@ -105,7 +116,49 @@ export function createSimulation(level) {
   function snapshot(){
     return {tick,player:{...describe(player),yaw,pitch},eye:{position:eye().toArray(),quaternion:player.q.toArray()},
       cell:cell&&{...describe(cell),phase:cell.phase},held,slots:slots.slice(),padDepth,powered,doorFraction,won,
-      dispenser:{...dispenser},events:events.slice()};
+      dispenser:{...dispenser},lifts:{arrival:liftState('arrival'),exit:liftState('exit')},events:events.slice()};
+  }
+  function liftState(id){
+    const {phase,t}=cabs[id], {offset,doors}=liftPose(phase,t);
+    return {phase,t,doors,offset};
+  }
+  function liftBoxes(){
+    if(!lifts) return [];
+    return ['arrival','exit'].flatMap(id=>{const p=liftPose(cabs[id].phase,cabs[id].t);return cabBoxes(lifts[id],p.offset,p.doors);});
+  }
+  // The cab carrying the player, if any: arriving, or the exit cab from closing on.
+  function carrier(){
+    if(!lifts) return null;
+    if(cabs.arrival.phase==='arriving') return 'arrival';
+    return ['closing','departing','gone'].includes(cabs.exit.phase)?'exit':null;
+  }
+  // A carried player stands on the cab floor and moves with it (input is locked meanwhile).
+  function ride(){
+    const id=carrier();
+    if(!id) return false;
+    player.p.y=lifts[id].floor[1]+liftPose(cabs[id].phase,cabs[id].t).offset+dims[1];
+    player.velocity.set(0,0,0); player.grounded=true;
+    return true;
+  }
+  function setLift(id,phase){
+    cabs[id].phase=phase; cabs[id].t=0;
+    event('lift',lifts[id].id,lifts[id].floor,{phase});
+  }
+  function stepLifts(){
+    if(!lifts) return;
+    const a=cabs.arrival, e=cabs.exit;
+    if(a.phase==='arriving'&&(a.t+=DT)>=LIFT.arrive-1e-9){
+      // Hand over standing exactly on the rest floor: the bounce can leave the feet a hair low,
+      // and the sweep ignores a solid the body already overlaps.
+      setLift('arrival','open'); player.p.y=lifts.arrival.floor[1]+dims[1];
+    }
+    if(e.phase==='open'){
+      // Close only after the win, and never on a body standing in the doorway.
+      const gap=doorway(lifts.exit,dims[0]);
+      const clear=[player,cell].every(b=>!b||!inside(b.p,gap));
+      if(won&&clear&&player.grounded) setLift('exit','closing');
+    }else if(e.phase==='closing'){ if((e.t+=DT)>=LIFT.close+LIFT.hold-1e-9) setLift('exit','departing'); }
+    else if(e.phase==='departing'){ if((e.t+=DT)>=LIFT.descend-1e-9) setLift('exit','gone'); }
   }
   function doorBoxes(){
     const [x,y,z]=door.position, a=door.width/2, b=leafDepth/2;
@@ -365,11 +418,16 @@ export function createSimulation(level) {
   }
   function step(input={}){
     if(input.resetPressed) return reset();
-    events=[]; if(won)return snapshot();
+    // Without lifts the run freezes on the win; with them it runs until the exit cab has gone.
+    events=[]; if(won&&(!lifts||cabs.exit.phase==='gone'))return snapshot();
     tick++;
-    solids=[...level.solids,...doorBoxes()];
+    stepLifts();
+    solids=[...fixed,...doorBoxes(),...liftBoxes()];
     yaw+=input.yawDelta||0; pitch=clamp(pitch+(input.pitchDelta||0),-1.56,1.56);
     player.q.copy(orientation(yaw,pitch));
+    // A riding player can look around; moving, jumping, firing and grabbing wait.
+    const riding=!!carrier();
+    if(riding) input={};
     if(input.fireSlot===0||input.fireSlot===1) fire(input.fireSlot);
     if(input.usePressed)use();
     const wish=new Vector3(input.moveX||0,0,-(input.moveZ||0)).clampLength(0,1)
@@ -383,12 +441,12 @@ export function createSimulation(level) {
       const speed=wish.length(), dir=wish.divideScalar(speed), add=speed-player.velocity.dot(dir);
       if(add>0) player.velocity.addScaledVector(dir,Math.min(add,AIR_ACCEL*DT));
     }
-    move(player);
+    if(!ride()) move(player);
     if(cell?.phase==='free'){
       if(held) carry();
       else if(support===0) move(cell);
     }
-    if(inside(player.p,water)||player.p.y< -3){
+    if(!riding&&(inside(player.p,water)||player.p.y< -3)){
       if(held)release();
       respawn();event('fall','player',player.p);
     }
@@ -411,7 +469,7 @@ export function createSimulation(level) {
       Math.abs(b.p.z-door.position[2])<leafDepth/2+.31);
     if(powered||!blocked)doorFraction=clamp(doorFraction+(powered?1:-1)*DT*1.5,0,1);
     dispense();
-    if(inside(player.p,exit)){won=true;event('won',exit.id,player.p);}
+    if(!won&&inside(player.p,exit)){won=true;event('won',exit.id,player.p);}
     return snapshot();
   }
   reset();

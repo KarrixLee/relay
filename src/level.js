@@ -8,7 +8,11 @@ export const level = {
   id: 'relay-spillway',
   solids: [
     // decks are solid down to the trench floor so their trench faces are real collision
-    box('deck.south', 'deck', [-8, -3, 2], [8, 0, 11]),
+    // the south deck is cut around the arrival lift shaft (x 1..3, z 8..10); deck.south keeps C
+    box('deck.south', 'deck', [-8, -3, 2], [8, 0, 8]),
+    box('deck.south.w', 'deck', [-8, -3, 8], [1, 0, 11]),
+    box('deck.south.e', 'deck', [3, -3, 8], [8, 0, 11]),
+    box('deck.south.s', 'deck', [1, -3, 10], [3, 0, 11]),
     box('deck.north', 'deck', [-8, -3, -10], [8, 2, -4]),
     box('trench.floor', 'trench', [-8, -3.5, -4], [8, -3, 2]),
     box('wall.west', 'wall', [-8.5, -3.5, -10.5], [-8, 9, 11.5]),
@@ -32,7 +36,8 @@ export const level = {
     box('frame.B.left', 'trim', [1.6, 2, -10], [2, 5.2, -8.8]),
     box('frame.B.right', 'trim', [6, 2, -10], [6.4, 5.2, -8.8]),
     box('frame.B.top', 'trim', [2, 4.8, -10], [6, 5.2, -8.8]),
-    box('vestibule.floor', 'deck', [-6, 1.5, -13], [-4, 2, -10]),
+    // threshold under the door; the rest of the vestibule floor is the exit lift's cab floor
+    box('vestibule.floor', 'deck', [-6, 1.5, -10.5], [-4, 2, -10]),
     box('vestibule.west', 'wall', [-6.5, 1.5, -13.5], [-6, 5.5, -10.5]),
     box('vestibule.east', 'wall', [-4, 1.5, -13.5], [-3.5, 5.5, -10.5]),
     box('vestibule.back', 'wall', [-6, 1.5, -13.5], [-4, 5.5, -13]),
@@ -44,6 +49,9 @@ export const level = {
     // 'prop' solids are collision for rendered machinery; the chamber shell skips them
     box('dispenser.tube', 'prop', [-1.45, 3, 4.05], [-0.55, 9, 4.95]),
     box('button.pedestal', 'prop', [-2.62, 0, 6.68], [-2.18, 0.95, 7.12]),
+    // lift cab floors at rest, flush with the deck (src/sim/lift.js moves them when lifts run)
+    box('lift.arrival.floor', 'prop', [1, -0.25, 8], [3, 0, 10]),
+    box('lift.exit.floor', 'prop', [-6, 1.75, -13], [-4, 2, -10.5]),
   ],
   hosts: [
     { id: 'A', solid: 'panel.A', center: [-4, 1.4, 3], right: [1, 0, 0], up: [0, 1, 0], normal: [0, 0, 1], width: 4, height: 2.8 },
@@ -54,6 +62,13 @@ export const level = {
     { id: 'hazard.water', kind: 'hazard', min: [-8, -3, -4], max: [8, -1.5, 2] },
     { id: 'exit', kind: 'exit', min: [-6, 2, -13], max: [-4, 4, -11.5] },
   ],
+  // Lift cabs in floor shafts (src/sim/lift.js). With lifts running the player starts in the
+  // arrival cab instead of at spawn. floor = top centre of the cab floor at rest,
+  // size = footprint (x, z), door = side the doors face (-1 min z, +1 max z), solid = cab floor.
+  lifts: {
+    arrival: { id: 'lift.arrival', floor: [2, 0, 9], size: [2, 2], door: -1, solid: 'lift.arrival.floor' },
+    exit: { id: 'lift.exit', floor: [-5, 2, -11.75], size: [2, 2.5], door: 1, solid: 'lift.exit.floor' },
+  },
   spawn: { id: 'spawn', position: [0, 0, 9], yaw: 0 },
   cell: { id: 'cell', position: [-1, 0.3, 4.5], size: 0.6 },
   // Ceiling tube delivering the cell. position = hatch bottom centre; the reset cell rests below it.
