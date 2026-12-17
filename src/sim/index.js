@@ -119,7 +119,7 @@ export function createSimulation(level) {
   function blockers(){
     if(cell?.phase!=='free') return doorBoxes();
     const h=cellHalf(cell.q), p=cell.p.toArray();
-    return [...doorBoxes(),{id:seed.id,min:p.map((x,i)=>x-h[i]),max:p.map((x,i)=>x+h[i])}];
+    return [...doorBoxes(),{id:seed.id,movable:true,min:p.map((x,i)=>x-h[i]),max:p.map((x,i)=>x+h[i])}];
   }
   function fire(slot){
     const o=eye(), d=look();

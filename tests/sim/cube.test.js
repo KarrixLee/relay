@@ -257,3 +257,25 @@ test('spring carry is stable at 120 Hz: converges without oscillation, yaw follo
   assert.ok(Math.abs(off - Math.round(off / (Math.PI / 2)) * Math.PI / 2) < 1e-3, 'yaw aligned to the player');
   assert.ok(tilt(s.cell.quaternion) < 1e-9);
 });
+
+test('a cell resting on floor host C does not stop a portal opening beside or under it', () => {
+  // cell sits on C near its west edge; spawn on C's east side looking at the free floor
+  const c = controls(fixture({spawn: [5.4, 0, 6.6], cell: [3.0, 0.3, 5]}));
+  c.tick({}, 30);
+  assert.ok(c.aim(level.hosts[0].center, {fireSlot: 0}).slots[0], 'A placed');
+  // aim at free floor 0.8 m from the cell: the 1 x 1.4 opening will overlap the cell's footprint
+  const s = c.aim([3.7, 0, 5], {fireSlot: 1});
+  assert.equal(s.slots[1]?.hostId ?? s.slots[1]?.id, 'C', 'portal opens on C despite the cell');
+  // the cell above the opening falls through it, once, and never ends inside geometry
+  c.tick({}, 240);
+  assert.equal(c.events.filter(e => e.kind === 'transfer' && e.sourceId === 'cell').length, 1);
+  assert.ok(solidPenetration(c.sim.snapshot().cell) <= 0.001);
+});
+
+test('aiming straight at the cell is still blocked by the cell', () => {
+  const c = controls(fixture({spawn: [5.4, 0, 6.6], cell: [4, 0.3, 5]}));
+  c.tick({}, 30);
+  const s = c.aim([4, 0.3, 5], {fireSlot: 1});
+  assert.equal(s.slots[1], null);
+  assert.ok(c.events.some(e => e.kind === 'shot' && e.result === 'rejected'));
+});

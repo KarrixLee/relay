@@ -114,6 +114,7 @@ export function tryPlace(level,origin,direction,occupied=null,blockers=[]) {
   const clearCenter=add(center,mul(n,depth/2+0.002));
   for(const box of [...level.solids,...blockers]) {
     if(box.id===host.solid && !blockers.includes(box)) continue;
+    if(box.movable) continue; // the cell stops the shot ray, not the opening: it can pass through
     if(overlapsBox(clearCenter,[right,up,n],[1,1.4,depth/2],box)) return null;
   }
   return result;
