@@ -1,0 +1,57 @@
+[
+  {
+    "file": "arm_interior_192_-_from_portal_2_original.glb",
+    "name": "arm",
+    "author": "David & 3D (https://sketchfab.com/DavidAnd3D)",
+    "license": "CC-BY-NC-4.0 (http://creativecommons.org/licenses/by-nc/4.0/)",
+    "source": "https://sketchfab.com/3d-models/arm-interior-192-from-portal-2-original-7a60dcf3b6e247349a18a42899c06a3e",
+    "title": "Arm Interior 192 - From Portal 2 (Original)",
+    "sha256": "756f0acc5b093a6e608e0a7d1bbdbda0c1217686ef3c8a695c28d7fce2c3da83",
+    "original": 1666444,
+    "optimized": 1666444
+  },
+  {
+    "file": "panel_-_from_portal_2_original.glb",
+    "name": "panel",
+    "author": "David & 3D (https://sketchfab.com/DavidAnd3D)",
+    "license": "CC-BY-NC-4.0 (http://creativecommons.org/licenses/by-nc/4.0/)",
+    "source": "https://sketchfab.com/3d-models/panel-from-portal-2-original-6d55a26cbfd7438a8fa2f2dae62cd857",
+    "title": "Panel - From Portal 2 (Original)",
+    "sha256": "4154061aab87fd3573a024c00195282da5d6c9ecaef485162b3d4c1ef4acc78e",
+    "original": 918236,
+    "optimized": 918236
+  },
+  {
+    "file": "elevator_-_from_portal_2_original.glb",
+    "name": "elevator",
+    "author": "David & 3D (https://sketchfab.com/DavidAnd3D)",
+    "license": "CC-BY-NC-4.0 (http://creativecommons.org/licenses/by-nc/4.0/)",
+    "source": "https://sketchfab.com/3d-models/elevator-from-portal-2-original-322c3ba1df8c4ce0b4e89482ca91fae6",
+    "title": "Elevator - From Portal 2 (Original)",
+    "sha256": "b3161c01350fdbe69bfd627ae433505534226f7f1f3a8eae4ee00813736987eb",
+    "original": 2175700,
+    "optimized": 2175700
+  },
+  {
+    "file": "door_-_from_portal_2_original.glb",
+    "name": "door",
+    "author": "7093 (https://sketchfab.com/DavidAnd3D)",
+    "license": "SKETCHFAB Standard (https://sketchfab.com/licenses)",
+    "source": "https://sketchfab.com/3d-models/door-from-portal-2-original-e0fa18a874dc4a5bbc391f9bf876d2f5",
+    "title": "Door - from portal 2 (original)",
+    "sha256": "938f5346b11d253d7c98aea3cdc04558e91bf2fff6f58cc4428b1893129d9a0e",
+    "original": 15920852,
+    "optimized": 685240
+  },
+  {
+    "file": "hd_portal_gun.glb",
+    "name": "gun",
+    "author": "Sam54123 (https://sketchfab.com/Sam54123)",
+    "license": "CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)",
+    "source": "https://sketchfab.com/3d-models/hd-portal-gun-0dca649f7ffc4e4f9cd1d9d239e7c42d",
+    "title": "HD Portal Gun",
+    "sha256": "883aed06dfaaf1e1876c89cf495c128a8c66735f58e9770694142689e9d9fc6b",
+    "original": 31656352,
+    "optimized": 2734092
+  }
+]

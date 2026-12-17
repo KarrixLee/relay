@@ -2,9 +2,11 @@
 
 Owner: environment art. Reviewer: Codex (lead). Status: Integrated in the first playable build.
 
-Relay is an original game. The room, props, tool, markings and palette are our own designs. No Valve or Portal assets, logos, signage or recognisable props (no companion-style cube, no branded emitter) are used or imitated. "Realistic" here means physically plausible PBR materials, panel thickness, seams, bevels and lighting.
+Relay retains its original puzzle, chamber layout, UI and markings. The local build now integrates five user-supplied Sketchfab GLBs. See [model sources](model-sources.json) for original filenames, SHA-256 checksums, embedded credits and byte counts. [Game credits](../game/credits.txt) include both the supplied Animase collection attribution and each file's own metadata. The gun lists Sam54123 under CC BY, the door lists 7093 under Sketchfab Standard, and the other three list David & 3D under CC BY-NC. Keep this build local pending rights review.
 
-## Sourced assets
+The five imports in `game/assets/relay/imports/` total 8.18 MB. The gun and door use embedded WebP textures capped at 2048 and 1536 pixels respectively. Geometry and skinning were retained. No source included animation clips. Runtime code drives the moving parts. The cracked concrete around the service bay and trench comes from [Poly Haven](https://polyhaven.com/a/cracked_concrete_wall) through Patch.
+
+## Sourced assets from Patch
 
 All found through `pch assets search` and added with `pch assets add` into a scratch folder. Only the maps we use were copied into `game/assets/relay/`. Every file is CC0-1.0. Credit lines are verbatim from `pch assets view`. These credit lines are included in `game/credits.txt`.
 
@@ -125,8 +127,8 @@ Reasons are condensed from the agents' scratch reports, based on about 600 mater
 
 | Need | Finding | Decision |
 |---|---|---|
-| Carry cell, pressure pad, sliding door | Nothing clean, separable and correctly scaled | **Built procedurally** in `props.js` as original designs with named pivots |
-| First-person emitter tool | Only AI-generated fused meshes or real firearms | **Open.** Needs an original procedural tool with moving slot lenses, or a later custom model. Not started |
+| Carry cell and pressure pad | No suitable library model | Procedural geometry in `props.js` |
+| First-person emitter tool | User-supplied GLB | Runtime articulation in `src/gun.js` and `src/tool.js` |
 | Portal rim, impact, crossing, held-object link effects | Effect catalog is empty. Kenney `light-masks` ring sprites (CC0) are possible impact or rim masks | Shader or procedural work, owned by views (B). Sprites not shipped yet |
 | Clean water normal | None on Patch (searched water, ripple, puddle, wave, liquid, ocean, caustic, droplets) | Water is currently flat with low roughness. Proposed: a procedural two-octave scrolling normal in the shader. This is justified custom work and needs the lead's OK |
 | See-through grating | Patch's 1K selection drops ambientCG opacity maps | MetalWalkway013 is used as solid slotted plate. True grating would need geometry |
@@ -142,7 +144,7 @@ Reasons are condensed from the agents' scratch reports, based on about 600 mater
 - **World-scale UVs.** UVs are baked in metres divided by each role's tile size (`boxUV`), so textures carry no `repeat` and are shared across roles (one GPU upload per file).
 - **Detail normal.** 1K maps look soft on 2 m panels. A second, finer normal (`4normal.jpg`, ambientCG Surface Imperfections 001) is layered in via `onBeforeCompile`, with a per-material strength knob (`material.userData.detailStrength.value`). This is not a generated texture.
 - **Merged per role.** Panels are merged into one mesh per role (8 draw calls for the shell, plus one backing box per solid). UVs are baked from world position, so the texture flows across panels instead of repeating on each one. Bevels use one segment (108 tris per panel). The sourced kits are instanced per node.
-- **Moving props are procedural and original.** They have named pivots: `cell`, `pad.plate`, `door.leafL`, `door.leafR`, `indicator.lock`, `indicator.strip*`. `update(snapshot)` only copies simulation state (`cell` pose, `padDepth`, `doorFraction`, `powered`) and never computes physics.
+- The door and elevator rigs use the simulation snapshots in `transit.js`. The service arms and panel hinges run in `service.js` outside player space.
 - **Water** (`trench.water`) is a separate transparent mesh with `renderOrder = 1` and `userData.pass = 'water'`, so views can composite it separately. No reflection pass.
 - **Environment.** If `opts.renderer` is passed, the sourced HDRI is converted by PMREM into `scene.environment` (intensity 0.5) and restored on `dispose()`. The dark metals need it.
 - **Async.** `createChamber` returns synchronously and the room is usable at once. `chamber.ready` resolves when the GLB kits and the HDRI have loaded. Tests pass `loadModel: null`.
@@ -169,5 +171,5 @@ The simulation, renderer and tests use `src/level.js`. The vestibule floor exten
 - The original kit had 106 nodes. glTF Transform pruned the pipe file to the two used parts, from 5,761,532 to 2,242,280 bytes. The four pipe runs each have eight brackets with the mounting foot against the wall. See tests/chamber/pipes.test.js.
 - Keep the water flat for this first pass. A subtle analytic ripple shader is acceptable in a later visual pass given the unsuccessful library searches. No replacement normal map is needed.
 - Ceiling ribs are decorative for this layout. Before adding a ceiling host or higher launch, give them collision volumes.
-- The original handheld tool is in src/tool.js. Sound design and a first-time player readability test remain separate work.
+- Player testing is still needed to judge first-time readability and input feel.
 - Earlier asset sizes and sourcing decisions above describe the incoming handoff. See docs/test-report.md for the integrated build.

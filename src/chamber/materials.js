@@ -13,6 +13,7 @@ export const MATERIAL_SPECS = {
   host: { maps: set('concrete034', 'concrete034'), tile: 2, color: 0xfafaf8, roughness: 1, metalness: 0, detail: 0.15 },
   // cool grey mottled concrete on a tighter panel grid: lighter room, still clearly greyer and busier than host
   wall: { maps: set('concrete016', 'concrete016'), tile: 3, color: 0xe6eaf0, roughness: 1, metalness: 0, detail: 0.15 },
+  spalled: { maps: set('crackedConcreteWall', 'cracked_concrete_wall'), tile: 5, color: 0x989eaa, roughness: 1, metalness: 0 },
   trim: { maps: set('metalPlates004', 'metalplates004', METAL), tile: 2, color: 0xffffff, roughness: 1, metalness: 1, detail: 0.15 },
   machine: { maps: set('metalPlates004', 'metalplates004', METAL), tile: 2, color: 0xd8dade, roughness: 1, metalness: 1, detail: 0.15 },
   deck: { maps: set('diamondPlate008A', 'diamondplate008a', METAL, AO), tile: 0.5, color: 0xffffff, roughness: 1, metalness: 1, detail: 0 },

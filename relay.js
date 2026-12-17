@@ -1,3 +1,4 @@
+import { createAtmosphere } from './src/chamber/atmosphere.js';
 import { createService } from './src/chamber/service.js';
 import { addAccents } from './src/chamber/accents.js';
 import { createTool } from "./src/tool.js";
@@ -42,10 +43,11 @@ const updateAccents = addAccents(chamber, level);
 const sim = createSimulation(level, { arrival: true });
 const views = createViews(renderer, scene, camera, { low });
 const hud = createHUD();
-const tool = createTool(renderer, { low });
+const tool = createTool(renderer, { low, environment: () => scene.environment });
 const shots = createShotEffects(scene, camera, { low });
 const tether = createTether(scene, { low });
 const service = createService(chamber, level);
+const atmosphere = createAtmosphere(chamber, low);
 const lifecycle = createLifecycleEffects(scene, { cellMesh: chamber.cellMesh, level, low });
 const liftFx = createLiftEffects(scene, { level, low });
 function resize() {
@@ -61,7 +63,7 @@ function resize() {
 resize();
 window.addEventListener('resize', resize);
 
-let active = false, dragMode = false, dragging = false;
+let preview = true, active = false, dragMode = false, dragging = false;
 let dx = 0, dy = 0, lastTime = 0, accumulator = 0;
 const keys = new Set(), presses = [];
 // Every simulation event of every tick since the last rendered frame, delivered once.
@@ -91,6 +93,7 @@ function dragFallback() {
 function start() {
   if (!loaded) return;
   clearInput();
+  preview = false;
   active = true;
   dragMode = false;
   if (!canvas.requestPointerLock) return dragFallback();
@@ -184,8 +187,15 @@ function frame(now) {
   camera.position.fromArray(state.eye.position);
   camera.quaternion.fromArray(state.eye.quaternion);
   liftFx.update(state, frameInfo, camera); // adds the ride vibration to the camera
+  if (preview) {
+    const drift = Math.sin(now * 0.00016);
+    camera.position.set(6.5 + drift * .38, 3.42, 7.44);
+    camera.lookAt(-1.25, 2.8, -1.25);
+  }
   camera.updateMatrixWorld();
-  service.update(state, frameInfo.dt);
+  const ambientDt = preview ? elapsed : frameInfo.dt;
+  atmosphere(ambientDt);
+  service.update(state, ambientDt);
   shots.update(state, frameInfo, camera);
   tether.update(state, frameInfo, camera);
   views.render(state, frameInfo);
@@ -200,7 +210,10 @@ function frame(now) {
 }
 
 const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
-chamber.ready.catch((error) => console.warn('Some chamber assets failed to load', error)).then(async () => {
+Promise.allSettled([chamber.ready, lifts.ready, service.ready, tool.ready]).then(async results => {
+  for (const result of results) {
+    if (result.status === 'rejected') console.warn('Model load failed', result.reason);
+  }
   setLoad(0.85, 'Preparing shaders');
   await nextFrame(); // let the status paint before the compile blocks
   await renderer.compileAsync(scene, camera);

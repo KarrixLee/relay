@@ -718,7 +718,7 @@ export function createSignage(level, { low = false } = {}) {
   add(new THREE.Mesh(doorGeo, doorMat), 'signage.doorSign');
   disposables.push(doorGeo, doorMat);
 
-  // cover glass: shared Relay glass, nearly clear; reflections at full strength
+  // cover glass: shared Relay glass, diffuse reflections to keep the sign legible from the entry
   const glassGeo = mergeGeometries([
     new THREE.PlaneGeometry(FACE.w + 0.03, FACE.h + 0.03).translate(board.x, board.y, PROUD.glass),
     new THREE.PlaneGeometry(sign.w, sign.h).translate(sign.x, sign.y, 0.026),
@@ -726,6 +726,8 @@ export function createSignage(level, { low = false } = {}) {
   const glassMat = createGlassMaterial();
   glassMat.name = 'signage.glass';
   glassMat.opacity = 0.025;
+  glassMat.roughness = 0.28;
+  glassMat.userData.glass.specBoost.value = 0.035;
   glassMat.color.set(0x9fb8c4);
   glassMat.side = THREE.FrontSide;
   const glass = add(new THREE.Mesh(glassGeo, glassMat), 'signage.glass');

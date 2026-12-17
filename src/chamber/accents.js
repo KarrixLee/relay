@@ -62,9 +62,6 @@ export function addAccents(chamber, level) {
       mark(white, px + 1.28 + step, py + 0.004, pz + side * 0.137, 0.07, 0.34, side * 0.53, true);
       mark(white, dx + side * 0.235, py + 0.004, pz - 1.45 - step, 0.32, 0.07, -side * 0.53, true);
     }
-    const x = dx + side * (level.door.width / 2 + 0.16);
-    mark(recess, x, dy + 1.56, front + 0.002, 0.16, 3.12);
-    mark(indicator, x, dy + 2.61, front + 0.004, 0.063, 0.86);
     // Twin rising chevrons flank the existing circular interlock.
     for (const dir of [-1, 1]) {
       mark(indicator, dx + side * 0.67 + dir * 0.103, dy + level.door.height + 0.6,

@@ -1,3 +1,4 @@
+import { fitDoor, latchBurst } from './transit.js';
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 
@@ -167,7 +168,7 @@ function buildIndicators(level, mats, glow) {
 // Sequence speeds in dots per second: a quick travelling switch-on, a slightly quicker fade-out.
 const TRAIL_ON_RATE = 16, TRAIL_OFF_RATE = 22;
 
-export function createProps(level, mats) {
+export function createProps(level, mats, opts = {}) {
   const glow = (name) => new THREE.MeshStandardMaterial({ name, color: 0x101214, emissive: IDLE, emissiveIntensity: 1.5, roughness: 0.3 });
   const cellGlow = glow('cellGlow'), padGlow = glow('padGlow'), lockGlow = glow('lockGlow');
 
@@ -175,6 +176,8 @@ export function createProps(level, mats) {
   cell.position.fromArray(level.cell.position);
   const pad = buildPad(level.pad, mats, padGlow);
   const door = buildDoor(level.door, mats);
+  const burst = latchBurst(door,level.door);
+  const transit = fitDoor(door, level.door, opts.loadModel);
   const indicators = buildIndicators(level, mats, lockGlow);
   const trail = indicators.trail;
 
@@ -191,6 +194,7 @@ export function createProps(level, mats) {
       const f = THREE.MathUtils.clamp(snapshot.doorFraction, 0, 1);
       for (const l of door.leaves) l.position.x = l.userData.openX * f;
     }
+    burst(powered === false && snapshot.powered === true,dt,snapshot.powered ?? powered);
     if (snapshot.powered != null && snapshot.powered !== powered) {
       powered = snapshot.powered;
       for (const m of [cellGlow, padGlow, lockGlow]) {
@@ -203,5 +207,5 @@ export function createProps(level, mats) {
     trail.uniforms.uHead.value = target > p.value ? 1 : 0;
   }
 
-  return { cell, pad: pad.group, padPlate: pad.plate, doorLeaves: door.leaves, groups: [cell, pad.group, door.group, indicators.group], trail, update };
+  return { ready: transit.ready, dispose: transit.dispose, cell, pad: pad.group, padPlate: pad.plate, doorLeaves: door.leaves, groups: [cell, pad.group, door.group, indicators.group], trail, update };
 }

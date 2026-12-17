@@ -30,7 +30,8 @@ header,.label,.enter{font:600 12px var(--mono);letter-spacing:.14em;text-transfo
 #aim i.on{opacity:1;filter:drop-shadow(0 0 3px currentColor)}
 #aim b{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:white;border-radius:50%;width:4px;height:4px}
 #notice{top:calc(50% + 52px);font-size:14px;padding:6px 12px;background:#031117c9;max-width:90%;text-align:center}
-#notice:empty,.running #intro,.running .controls,#hud:not(.running) #goal,#hud.done #aim{display:none}
+#credits{position:absolute;right:3vw;top:4vh;color:#e2f5ff;font:600 12px monospace;letter-spacing:.14em;pointer-events:auto;text-underline-offset:4px}
+#hud:not(.running) #aim,.running #credits,#notice:empty,.running #intro,.running .controls,#hud:not(.running) #goal,#hud.done #aim{display:none}
 #intro{position:absolute;left:var(--edge);bottom:calc(6% + 65px)}
 .label{gap:10px;color:var(--teal)}
 .label:before{content:"";width:28px;height:2px;background:currentColor}
@@ -58,6 +59,7 @@ kbd{font:600 12px var(--mono);color:white}
 <body>
 <div id="loading" role="status" aria-live="polite"><div class="label">Relay · Chamber 01</div><div class="bar"><div class="fill" id="loadFill"></div><div class="sweep"></div></div><div class="status" id="loadStatus">Loading</div></div>
 <main id="hud">
+<a id="credits" href="credits.txt" target="_blank" rel="noopener">CREDITS ↗</a>
 <header><span class="brand" aria-hidden="true"><i></i><i></i><i></i></span><span class="name">Relay</span><span class="number">Chamber 01</span></header>
 <div id="goal"></div>
 <div id="aim" aria-hidden="true"><i></i><b></b><i></i></div>

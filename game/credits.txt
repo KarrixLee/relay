@@ -33,3 +33,36 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
+
+"Cracked Concrete Wall" by Dimitrios Savva and Rico Cilliers (Poly Haven, https://polyhaven.com/a/cracked_concrete_wall), licensed CC0 1.0 Universal (https://creativecommons.org/publicdomain/zero/1.0/). Changed by Patch: 1K JPEG maps selected, credit added to each file.
+
+User-supplied models · Local redesign
+Collection attribution supplied with the files
+All models (https://skfb.ly/oHGSw) by Animase is licensed under Creative Commons Attribution-NonCommercial (http://creativecommons.org/licenses/by-nc/4.0/).
+
+Individual credits as embedded in the supplied files follow. The individual metadata differs from the collection attribution.
+
+Arm Interior 192 - From Portal 2 (Original) by David & 3D (https://sketchfab.com/DavidAnd3D)
+https://sketchfab.com/3d-models/arm-interior-192-from-portal-2-original-7a60dcf3b6e247349a18a42899c06a3e
+CC-BY-NC-4.0 (http://creativecommons.org/licenses/by-nc/4.0/)
+Adapted for the chamber with placement and animation.
+
+Panel - From Portal 2 (Original) by David & 3D (https://sketchfab.com/DavidAnd3D)
+https://sketchfab.com/3d-models/panel-from-portal-2-original-6d55a26cbfd7438a8fa2f2dae62cd857
+CC-BY-NC-4.0 (http://creativecommons.org/licenses/by-nc/4.0/)
+Adapted for the chamber with placement and animation.
+
+Elevator - From Portal 2 (Original) by David & 3D (https://sketchfab.com/DavidAnd3D)
+https://sketchfab.com/3d-models/elevator-from-portal-2-original-322c3ba1df8c4ce0b4e89482ca91fae6
+CC-BY-NC-4.0 (http://creativecommons.org/licenses/by-nc/4.0/)
+Adapted for the chamber with placement and animation.
+
+Door - from portal 2 (original) by 7093 (https://sketchfab.com/DavidAnd3D)
+https://sketchfab.com/3d-models/door-from-portal-2-original-e0fa18a874dc4a5bbc391f9bf876d2f5
+SKETCHFAB Standard (https://sketchfab.com/licenses)
+Adapted for the chamber with placement and animation. Embedded images resized and encoded as WebP.
+
+HD Portal Gun by Sam54123 (https://sketchfab.com/Sam54123)
+https://sketchfab.com/3d-models/hd-portal-gun-0dca649f7ffc4e4f9cd1d9d239e7c42d
+CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+Adapted for the chamber with placement and animation. Embedded images resized and encoded as WebP.

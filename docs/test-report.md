@@ -44,3 +44,11 @@ A harness drove the real modules and frame loop with scripted input; it is not k
 - Chrome scripted controls completed the arrival, linked the two wall panels, retrieved the cell, crossed, activated the pad, took the exit lift and reset. A real-time Playwright run verified pointer capture, invalid-shot feedback, both mouse buttons, jump input and Escape. Physical mouse feel remains untested.
 - Compared lift tint and a close water impact with matched camera positions. The objective board now has a short large label at distance. A jammed service hatch animates above the trench using existing materials. Tests check both link endpoints and clearance.
 - A pre-fix Patch run recorded a 3.6 s startup stall and a repeat measured 371 ms. The revised startup sequences the two shader variants and limits the warm-up draw. Final Patch check on Chrome 159, Apple M3 Max recorded a 332 ms longest hold, 60 fps over 7.1 s and no console or request errors. This short run does not establish a cold-cache guarantee or worst-case Retina performance. The display budget caps the main canvas at 3.2 million pixels (1.4 million on low).
+
+### Local model integration
+
+- 162 automated tests passed. The transit tests load the shipped skeletons and verify both leaf assignments, opposite rotor travel and independent cabs.
+- Scripted Chrome completed the arrival, rejected an invalid shot, placed both links, carried the cell across, powered the exit, rode the lift and reset. A separate Chrome run acquired pointer lock, fired both mouse buttons, jumped and paused.
+- Patch checked the build in Chrome on an Apple M3 Max at 60 fps over a short local sample with no missing files or console errors. The first visit requests about 39 MB. This was a muted test. The feel of the new recoil and movement still needs hands-on review.
+- The round cab keeps the existing rectangular simulation footprint. The gun uses an illuminated insert for the core. The barrel partially obscures the far claw from the default camera.
+- Completed both the 1280 × 720 standard and 960 × 720 low-quality routes with a quarter-second between shots. One earlier low-quality run missed a link with shots issued on consecutive simulation ticks.

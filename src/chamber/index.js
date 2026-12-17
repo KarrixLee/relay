@@ -134,8 +134,16 @@ function buildShell(level, mats, root, disposables) {
       const r = Math.min(BEVEL, ...p.size.map((s) => s / 2.5));
       // the 1 m wall grid has ~4x the panels: plain boxes keep its triangle count flat
       const g = (p.role === 'wall' ? new THREE.BoxGeometry(...p.size) : new RoundedBoxGeometry(...p.size, 1, r)).translate(...p.center);
-      if (!byRole.has(p.role)) byRole.set(p.role, []);
-      byRole.get(p.role).push(g);
+      // Damage follows the damp trench walls and the broken overhead bays.
+      // Keep the white host panels and indicator surrounds free of damage.
+      const [x,y,z] = p.center;
+      const damp = Math.abs(x) > 7.9 && z > -4 && z < 2 && y < 1.7 + .6 * Math.sin(z * 2);
+      const cracked = (z < -9.95 && y > 6.4 + Math.sin(x * 1.7) && x < 2.4) ||
+        (x < -7.9 && Math.abs(z) < 2.8 && y > 4.3 + Math.cos(z * 1.6)) ||
+        (x > 7.9 && z > 3 && z < 6.8 && y > 6 + Math.cos(z));
+      const role = p.role === 'wall' && (damp || cracked) ? 'spalled' : p.role;
+      if (!byRole.has(role)) byRole.set(role, []);
+      byRole.get(role).push(g);
     }
   }
   for (const [role, parts] of byRole) {
@@ -316,9 +324,9 @@ function buildLights(level, root, ceiling) {
   const add = (l, name) => { l.name = name; root.add(l); lights.push(l); return l; };
   // sky term as before (the floor keeps its look); brighter ground term for the bounce off the
   // pale walls onto the tiled ceiling
-  add(new THREE.HemisphereLight(0xe6edf5, 0x8a8f97, 1.35), 'light.bounce');
-  const key = add(new THREE.DirectionalLight(0xf6f8ff, 3.6), 'light.overhead');
-  key.position.set(3, 24, 7);
+  add(new THREE.HemisphereLight(0xd9eaff, 0x778394, 1.08), 'light.bounce');
+  const key = add(new THREE.DirectionalLight(0xfff2db, 4.1), 'light.overhead');
+  key.position.set(8, 24, 9);
   key.target.position.set(0, 0, -1);
   root.add(key.target);
   key.castShadow = true;
@@ -388,7 +396,7 @@ export function createChamber(scene, level, opts = {}) {
   const flicker = createFlicker();
   const failingLight = lights.find((l) => l.name === 'light.failing');
   const failingBase = failingLight?.intensity;
-  const props = createProps(level, mats);
+  const props = createProps(level, mats, { loadModel: opts.loadModel });
   root.add(...props.groups);
   // relay.js sets shadowMap.enabled = !low before building the chamber; use that unless told
   const low = opts.low ?? (opts.renderer ? !opts.renderer.shadowMap.enabled : false);
@@ -405,6 +413,7 @@ export function createChamber(scene, level, opts = {}) {
   let envTarget = null, disposed = false;
   const loadModel = opts.loadModel === undefined ? (url) => new GLTFLoader().loadAsync(url) : opts.loadModel;
   const ready = Promise.all([
+    props.ready,
     loadModel ? loadDressing(root, dressingPlacements(level), loadModel) : [],
     opts.renderer && new HDRLoader().loadAsync(HDRI).then((hdr) => {
       if (disposed) return hdr.dispose();
@@ -445,6 +454,7 @@ export function createChamber(scene, level, opts = {}) {
       disposed = true;
       scene.remove(root);
       signage.dispose();
+      props.dispose?.();
       const seen = new Set(disposables);
       root.traverse((o) => {
         if (o.geometry) seen.add(o.geometry);

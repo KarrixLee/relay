@@ -1,3 +1,4 @@
+import { fitLifts, turnLift } from './transit.js';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createMaterials } from './materials.js';
@@ -294,6 +295,7 @@ export function createLifts(level, opts = {}) {
   }
 
   const cabs = Object.values(level.lifts ?? {}).map(buildCab);
+  const transit = fitLifts(cabs,opts.loadModel);
   // travelling cables from under each cab to the pit, stretched to fit every frame
   const cableGeo = merged([-1, 1].map((s) => new THREE.CylinderGeometry(0.014, 0.014, 1, 8).translate(s * 0.35, -0.5, 0.2)));
   for (const c of cabs) {
@@ -323,6 +325,7 @@ export function createLifts(level, opts = {}) {
       const key = c.def.id === 'lift.exit' ? 'exit' : 'arrival';
       const s = states[key] ?? IDLE;
       liftPose(s.phase, s.t, POSE);
+      turnLift(c,POSE.doors);
       c.cab.position.y = c.def.floor[1] + POSE.offset;
       c.cables.position.y = c.cab.position.y - CAB.plinth;
       c.cables.scale.y = Math.max(0.01, c.cables.position.y - c.pit);
@@ -363,10 +366,12 @@ export function createLifts(level, opts = {}) {
   return {
     group,
     cabs,
+    ready: transit.ready,
     shafts: shaftInfo,
     light,
     update,
     dispose() {
+      transit.dispose();
       group.removeFromParent();
       light?.dispose();
       for (const g of geometries) g.dispose();
