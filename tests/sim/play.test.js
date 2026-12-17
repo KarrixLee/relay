@@ -1,28 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createSimulation} from '../../src/sim/index.js';
 import {level} from '../../src/level.js';
-
-function controls(scene=level) {
-  const sim=createSimulation(scene);
-  const events=[];
-  function tick(input,n=1){
-    let s; for(let i=0;i<n;i++){s=sim.step(input);events.push(...s.events);}
-    return s;
-  }
-  function aim(target,extra={}){
-    const s=sim.snapshot();
-    const [x,y,z]=target.map((a,i)=>a-s.eye.position[i]);
-    return tick({yawDelta:Math.atan2(-x,-z)-s.player.yaw,pitchDelta:Math.atan2(y,Math.hypot(x,z))-s.player.pitch,...extra});
-  }
-  function walk(x,z){
-    const [px,,pz]=sim.snapshot().player.position;
-    aim([x,sim.snapshot().eye.position[1],z]);
-    tick({moveZ:1},Math.round(Math.hypot(x-px,z-pz)*24));
-    return tick({},25);
-  }
-  return {sim,tick,events,aim,walk};
-}
+import {controls} from './rig.js';
 
 for(const slot of [0,1])test('solve with near slot '+slot,()=>{
   const {tick,events,aim,walk}=controls();
@@ -43,7 +22,9 @@ for(const slot of [0,1])test('solve with near slot '+slot,()=>{
   assert.equal(powered.doorFraction,1);
   walk(-5,-6.5);
   assert.ok(walk(-5,-12).won);
-  assert.equal(events.filter(e=>e.kind==='transfer').length,1);
+  // The held cell crosses on its own event: exactly one crossing per body.
+  assert.equal(events.filter(e=>e.kind==='transfer'&&e.sourceId==='player').length,1);
+  assert.equal(events.filter(e=>e.kind==='transfer'&&e.sourceId==='cell').length,1);
   assert.equal(events.filter(e=>e.kind==='won').length,1);
   assert.equal(tick({resetPressed:true}).won,false);
 });
