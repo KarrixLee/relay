@@ -13,11 +13,14 @@ All found through `pch assets search` and added with `pch assets add` into a scr
 | Role (`MATERIAL_SPECS`) | Patch id | Files | Tile | Why |
 |---|---|---|---|---|
 | `host` (shootable panels) | `ambientcg:Concrete034` | baseColor, normal, roughness (1024×512) | 2 m | Pale (sRGB mean about 184), matte, no cracks or baked grid. Panel joints come from geometry |
-| `wall` | `polyhaven:painted_concrete_02` | baseColor, normal, roughness | 4 m | Dark neutral matte paint, low wear. Colour ×0.66 widens the grayscale gap to `host` |
+| `wall` | `ambientcg:Concrete016` | baseColor, normal, roughness | 3 m, 1 m panel grid | Light cool-grey mottled concrete, tint 0xe6eaf0, scuff layer kept. Hosts stay 2.2–4× brighter in linear luminance, smoother, on a 2 m grid with dark trim |
+| (retired) | `polyhaven:painted_concrete_02` | baseColor, normal, roughness | — | Was the dark `wall`. No longer referenced by code; files kept (1.7 MB) until the ledger owner decides to delete them with their credit line |
 | `trim`, `machine` | `ambientcg:MetalPlates004` | baseColor, normal, roughness, metalness | 2 m | Clean dark steel plates with seams and fasteners, no rust |
 | `deck` | `ambientcg:DiamondPlate008A` | baseColor, normal, roughness, metalness, ao | 0.5 m | Clean mid-grey anti-slip tread |
 | `trench` | `ambientcg:Concrete033` | baseColor, normal, roughness, ao | 3 m | Dark cool concrete. Wet look from roughness 0.42 and colour ×0.7 |
 | `ceiling` | `ambientcg:MetalWalkway013` | baseColor, normal, roughness, metalness | 1 m | Slotted coated plate between the light bays |
+| ceiling tiles | `ambientcg:OfficeCeiling001` | baseColor, normal, roughness | 0.6 m, one random cell of its 6×6 sheet per tile | Acoustic tiles in each bay; two staggered rows per bay are recessed light panels |
+| stickers, signage | procedural (`src/chamber/decals.js`, `src/chamber/signage.js`) | — | — | Original artwork drawn in code. Patch's ambientCG Sign001–026 were skipped: they reproduce standard warning-sign artwork |
 | detail normal (all coated roles) | `ambientcg:SurfaceImperfections001` (existing `game/4normal.jpg`) | normal | 2 per base tile | Scuff layer at strength 0.15 |
 
 - "Concrete 034" by ambientCG (ambientCG, https://ambientcg.com/a/Concrete034), licensed CC0 1.0 Universal (https://creativecommons.org/publicdomain/zero/1.0/). Changed by Patch: 1K JPEG maps selected from the zip, credit added to each file.

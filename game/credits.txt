@@ -11,6 +11,8 @@
 
 digital-audio/laser1.ogg ("Laser 1 (long, medium)", title by Patch) by Kenney (Kenney, https://kenney.nl/assets/digital-audio), licensed CC0 1.0 Universal (https://creativecommons.org/publicdomain/zero/1.0/). Changed by Patch: credit added to the Ogg comments (not re-encoded).
 "Surface Imperfections 001" by ambientCG (ambientCG, https://ambientcg.com/a/SurfaceImperfections001), licensed CC0 1.0 Universal (https://creativecommons.org/publicdomain/zero/1.0/). Changed by Patch: 1K JPEG maps selected from the zip, credit added to each file.
+"Concrete 016" by ambientCG (ambientCG, https://ambientcg.com/a/Concrete016), licensed CC0 1.0 Universal (https://creativecommons.org/publicdomain/zero/1.0/). Changed by Patch: 1K JPEG maps selected from the zip, credit added to each file.
+"Office Ceiling 001" by ambientCG (ambientCG, https://ambientcg.com/a/OfficeCeiling001), licensed CC0 1.0 Universal (https://creativecommons.org/publicdomain/zero/1.0/). Changed by Patch: 1K JPEG maps selected from the zip, credit added to each file.
 The MIT License
 
 Copyright © 2010-2025 three.js authors
