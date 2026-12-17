@@ -12,7 +12,16 @@ export const level = {
     box('deck.north', 'deck', [-8, -3, -10], [8, 2, -4]),
     box('trench.floor', 'trench', [-8, -3.5, -4], [8, -3, 2]),
     box('wall.west', 'wall', [-8.5, -3.5, -10.5], [-8, 9, 11.5]),
-    box('wall.east', 'wall', [8, -3.5, -10.5], [8.5, 9, 11.5]),
+    // east wall is split around an observation window into a booth beyond reach
+    box('wall.east.low', 'wall', [8, -3.5, -10.5], [8.5, 4.2, 11.5]),
+    box('wall.east.high', 'wall', [8, 6.6, -10.5], [8.5, 9, 11.5]),
+    box('wall.east.n', 'wall', [8, 4.2, -10.5], [8.5, 6.6, -3]),
+    box('wall.east.s', 'wall', [8, 4.2, 3], [8.5, 6.6, 11.5]),
+    box('booth.floor', 'deck', [8.5, 3.7, -3.5], [11, 4.2, 3.5]),
+    box('booth.back', 'wall', [11, 3.7, -3.5], [11.5, 7.1, 3.5]),
+    box('booth.n', 'wall', [8.5, 4.2, -3.5], [11, 7.1, -3]),
+    box('booth.s', 'wall', [8.5, 4.2, 3], [11, 7.1, 3.5]),
+    box('booth.roof', 'ceiling', [8.5, 6.6, -3], [11, 7.1, 3]),
     box('wall.south', 'wall', [-8, -3.5, 11], [8, 9, 11.5]),
     box('wall.north.w', 'wall', [-8, 2, -10.5], [-6, 9, -10]),
     box('wall.north.e', 'wall', [-4, 2, -10.5], [8, 9, -10]),
@@ -28,6 +37,10 @@ export const level = {
     box('vestibule.east', 'wall', [-4, 1.5, -13.5], [-3.5, 5.5, -10.5]),
     box('vestibule.back', 'wall', [-6, 1.5, -13.5], [-4, 5.5, -13]),
     box('vestibule.roof', 'ceiling', [-6, 5, -13], [-4, 5.5, -10.5]),
+    // Glass: solid to bodies and shots, never a host. Frames and brackets are visual only.
+    box('glass.observation', 'glass', [8.2, 4.2, -3], [8.26, 6.6, 3]),
+    // safety screen on the north trench edge, west of B so fling landings stay clear
+    box('glass.rail', 'glass', [-7.6, 2, -4.12], [1, 2.95, -4.08]),
   ],
   hosts: [
     { id: 'A', solid: 'panel.A', center: [-4, 1.4, 3], right: [1, 0, 0], up: [0, 1, 0], normal: [0, 0, 1], width: 4, height: 2.8 },

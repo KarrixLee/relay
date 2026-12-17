@@ -6,6 +6,7 @@ import { createChamber } from './src/chamber/index.js';
 import { createSimulation } from './src/sim/index.js';
 import { createViews } from './src/views/index.js';
 import { createHUD } from './src/hud.js';
+import { createShotEffects } from './src/fx/shots.js';
 
 const renderer = new WebGLRenderer({ antialias: true });
 const low = new URLSearchParams(location.search).has('lowq');
@@ -21,9 +22,10 @@ const camera = new PerspectiveCamera(70, 1, 0.025, 100);
 const chamber = createChamber(scene, level, { renderer });
 const updateAccents = addAccents(chamber, level);
 const sim = createSimulation(level);
-const views = createViews(renderer, scene, camera);
+const views = createViews(renderer, scene, camera, { low });
 const hud = createHUD();
-const tool = createTool(renderer);
+const tool = createTool(renderer, { low });
+const shots = createShotEffects(scene, camera, { low });
 function resize() {
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
@@ -37,6 +39,8 @@ window.addEventListener('resize', resize);
 let active = false, dragMode = false, dragging = false;
 let dx = 0, dy = 0, lastTime = 0, accumulator = 0;
 const keys = new Set(), presses = [];
+// Every simulation event of every tick since the last rendered frame, delivered once.
+const frameEvents = [];
 const dt = 1 / 120;
 let message = '', until = 0;
 function notify(text, ms = 1500) {
@@ -103,6 +107,7 @@ function reset() {
   sim.reset();
   state = sim.snapshot();
   clearInput();
+  frameEvents.length = 0;
   until = 0;
 }
 const feedback = {
@@ -125,6 +130,7 @@ function advance() {
   dx = dy = 0;
   state = sim.snapshot();
   for (const event of state.events) {
+    frameEvents.push(event);
     if (feedback[event.kind]) notify(feedback[event.kind]);
     if (event.kind === 'fire') until = 0;
   }
@@ -140,13 +146,16 @@ function frame(now) {
     }
     if (state.won) pause();
   }
-  chamber.update(state, active ? elapsed : 0);
-  updateAccents(state, active ? elapsed : 0);
+  const frameInfo = { events: frameEvents, dt: active ? elapsed : 0, time: now / 1000 };
+  chamber.update(state, frameInfo.dt);
+  updateAccents(state, frameInfo.dt);
   camera.position.fromArray(state.eye.position);
   camera.quaternion.fromArray(state.eye.quaternion);
   camera.updateMatrixWorld();
-  views.render(state);
-  if (active) tool.render(state, elapsed, active);
+  shots.update(state, frameInfo, camera);
+  views.render(state, frameInfo);
+  if (active) tool.render(state, frameInfo, active);
+  frameEvents.length = 0;
   hud.update(state, active, now < until ? message : '');
   requestAnimationFrame(frame);
 }

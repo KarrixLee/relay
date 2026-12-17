@@ -3,7 +3,7 @@ import { mapPose } from '../sim/frames.js';
 
 const colors = [0x29e8f1, 0xffac38];
 
-export function createViews(renderer, scene, camera) {
+export function createViews(renderer, scene, camera, opts = {}) {
   const root = new THREE.Group();
   root.name = 'Portal views';
   scene.add(root);
@@ -86,7 +86,7 @@ export function createViews(renderer, scene, camera) {
   renderer.getDrawingBufferSize(size);
   resize(size.x, size.y);
 
-  function render(snapshot) {
+  function render(snapshot, frame = { events: [], dt: 0, time: 0 }) {
     const portals = snapshot.slots || [];
     for (let i = 0; i < 2; i++) {
       const slot = slots[i], portal = portals[i];

@@ -3,7 +3,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 // Independent viewmodel pass. The simulation owns the firing ray and all hit tests.
-export function createTool(renderer) {
+export function createTool(renderer, opts = {}) {
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(48, 1, 0.025, 3);
   const tool = new THREE.Group();
@@ -75,8 +75,8 @@ export function createTool(renderer) {
   const size = new THREE.Vector2();
   const previous = [0, 0], pulse = [0, 0];
   let dip = 0, kick = 0, speed = 0;
-  function render(snapshot, dt, active) {
-    const delta = active ? THREE.MathUtils.clamp(dt, 0, 0.08) : 0;
+  function render(snapshot, frame, active) {
+    const delta = active ? THREE.MathUtils.clamp(frame.dt, 0, 0.08) : 0;
     for (let i = 0; i < 2; i++) {
       const revision = snapshot.slots[i]?.revision ?? 0;
       if (revision && revision !== previous[i]) {
