@@ -41,6 +41,9 @@ export const level = {
     box('glass.observation', 'glass', [8.2, 4.2, -3], [8.26, 6.6, 3]),
     // safety screen on the north trench edge, west of B so fling landings stay clear
     box('glass.rail', 'glass', [-7.6, 2, -4.12], [1, 2.95, -4.08]),
+    // 'prop' solids are collision for rendered machinery; the chamber shell skips them
+    box('dispenser.tube', 'prop', [-1.45, 3, 4.05], [-0.55, 9, 4.95]),
+    box('button.pedestal', 'prop', [-2.62, 0, 6.68], [-2.18, 0.95, 7.12]),
   ],
   hosts: [
     { id: 'A', solid: 'panel.A', center: [-4, 1.4, 3], right: [1, 0, 0], up: [0, 1, 0], normal: [0, 0, 1], width: 4, height: 2.8 },
@@ -53,6 +56,10 @@ export const level = {
   ],
   spawn: { id: 'spawn', position: [0, 0, 9], yaw: 0 },
   cell: { id: 'cell', position: [-1, 0.3, 4.5], size: 0.6 },
+  // Ceiling tube delivering the cell. position = hatch bottom centre; the reset cell rests below it.
+  dispenser: { id: 'dispenser', position: [-1, 3, 4.5], radius: 0.45, top: 9 },
+  // Pedestal push button. position = top centre of the cap; pressed with E within reach and clear sight.
+  button: { id: 'button', position: [-2.4, 1.0, 6.9], radius: 0.16, reach: 1.8 },
   // position = plate top centre at rest; plate top sits at position.y - padDepth
   pad: { id: 'pad', position: [-2, 2, -6.5], radius: 0.6 },
   // position = bottom centre of the opening, mid-thickness of the wall

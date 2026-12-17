@@ -53,7 +53,7 @@ export function shellRegions(level) {
   const hi = [0, 1, 2].map((k) => Math.max(...level.solids.map((s) => s.max[k])));
   const regions = [];
   for (const solid of level.solids) {
-    if (solid.surface === 'glass') continue; // glass renders itself (no panels, no backing)
+    if (solid.surface === 'glass' || solid.surface === 'prop') continue; // rendered by their own modules
     for (let a = 0; a < 3; a++) {
       for (const sign of [-1, 1]) {
         const u = (a + 1) % 3, v = (a + 2) % 3;
@@ -149,7 +149,7 @@ function buildShell(level, mats, root, disposables) {
   }
   // dark backing behind the seams: each solid shrunk by the panel depth
   for (const s of level.solids) {
-    if (s.surface === 'glass') continue;
+    if (s.surface === 'glass' || s.surface === 'prop') continue;
     const size = s.min.map((v, k) => Math.max(s.max[k] - v - 2 * PANEL_DEPTH, 0.001));
     const geo = new THREE.BoxGeometry(...size);
     const mesh = new THREE.Mesh(geo, mats.seam);
