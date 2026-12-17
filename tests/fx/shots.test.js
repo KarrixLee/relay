@@ -60,7 +60,7 @@ test('impacts emit sparks, embers, a ring and a heat glow; dt 0 freezes everythi
   for (let i = 0; i < 8; i++) fx.update(snap, { events: [], dt: 1 / 60, time: 0 }, camera);
   assert.equal(fx.stats.rings.emitted, 2, 'ring and heat glow');
   const emitted = fx.stats.sparks.emitted;
-  assert.ok(emitted >= 70, `impact sparks ${emitted}`);
+  assert.ok(emitted >= 20 && emitted <= 40, `impact sparks ${emitted}: present but restrained`);
   // Paused: no clock advance, no emission, nothing moves.
   const alive = fx.stats.alive, time = fx.stats.sparks.uniforms.uTime.value;
   for (let i = 0; i < 30; i++) fx.update(snap, { events: [], dt: 0, time: 0 }, camera);

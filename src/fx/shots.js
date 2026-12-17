@@ -128,17 +128,17 @@ export function createShotEffects(scene, camera, opts = {}) {
     if (e.hasNormal) a.addScaledVector(e.normal, 0.02);
     const scale = low ? 0.3 : 1;
     // streak sparks
-    const streaks = Math.round((placed ? 56 : 64) * scale);
+    const streaks = Math.round((placed ? 18 : 22) * scale);
     for (let i = 0; i < streaks; i++) {
       sp.x = a.x; sp.y = a.y; sp.z = a.z;
-      scatter(e, (placed ? 2 : 2.8) + rand() * (placed ? 5.5 : 6.5), 0.55);
+      scatter(e, (placed ? 1.6 : 2.2) + rand() * (placed ? 3.5 : 4.5), 0.55);
       tint(e, rand() * (placed ? 0.6 : 0.9), 2.2);
-      sp.life = 0.22 + rand() * (placed ? 0.45 : 0.4); sp.size = 0.03 + rand() * 0.025;
+      sp.life = 0.18 + rand() * (placed ? 0.3 : 0.28); sp.size = 0.025 + rand() * 0.02;
       sp.drag = 2.4; sp.gravity = 0.6; sp.stretch = 0.05; sp.flicker = placed ? 0.15 : 0.7;
       sparks.emit();
     }
     // embers: slow, falling, flickering, long-lived
-    const embers = Math.round((placed ? 22 : 12) * scale);
+    const embers = Math.round((placed ? 6 : 4) * scale);
     for (let i = 0; i < embers; i++) {
       sp.x = a.x + (rand() - 0.5) * 0.3; sp.y = a.y + (rand() - 0.5) * 0.3; sp.z = a.z + (rand() - 0.5) * 0.3;
       scatter(e, 0.4 + rand() * 1.6, 0.8);
@@ -152,13 +152,13 @@ export function createShotEffects(scene, camera, opts = {}) {
     rp.nx = e.hasNormal ? n.x : 0; rp.ny = e.hasNormal ? n.y : 0; rp.nz = e.hasNormal ? n.z : 0;
     c.copy(e.color).lerp(white, 0.3).multiplyScalar(placed ? 2 : 1.6);
     rp.r = c.r; rp.g = c.g; rp.b = c.b;
-    rp.radius = placed ? 1.5 : 0.85; rp.life = placed ? 0.42 : 0.26; rp.width = placed ? 0.05 : 0.09;
+    rp.radius = placed ? 0.85 : 0.5; rp.life = placed ? 0.32 : 0.22; rp.width = placed ? 0.04 : 0.07;
     rp.kind = 0; rp.flicker = placed ? 0 : 0.8;
     rings.emit();
     // cooling heat glow
     c.copy(e.color).lerp(white, placed ? 0.3 : 0.3).multiplyScalar(placed ? 1.1 : 0.8);
     rp.r = c.r; rp.g = c.g; rp.b = c.b;
-    rp.radius = placed ? 0.55 : 0.35; rp.life = placed ? 1.1 : 0.4; rp.kind = 1; rp.flicker = placed ? 0 : 0.6;
+    rp.radius = placed ? 0.35 : 0.25; rp.life = placed ? 0.5 : 0.3; rp.kind = 1; rp.flicker = placed ? 0 : 0.6;
     rings.emit();
   }
 
@@ -196,7 +196,7 @@ export function createShotEffects(scene, camera, opts = {}) {
     }
   }
   function sparkle(e, tail, head) {
-    const n = low ? 1 : 3;
+    const n = low ? 0 : 1;
     for (let i = 0; i < n; i++) {
       a.lerpVectors(e.from, e.to, tail + (head - tail) * rand());
       if (a.distanceToSquared(eye) < 1) continue; // nothing right in front of the lens

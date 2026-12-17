@@ -31,7 +31,6 @@ test('tether fades in while held, handles a null cell and fades out on drop', ()
   tether.update({ held: false, cell: { position: [0, 1.5, 7.6] } }, frame([{ kind: 'drop' }]), camera);
   for (let i = 0; i < 40; i++) tether.update({ held: false, cell: { position: [0, 1.5, 7.6] } }, frame([]), camera);
   assert.equal(tether.light.intensity, 0, 'dissipated within half a second');
-  assert.equal(tether.motes.uniforms.uStrength.value, 0, 'motes gone after the release burst');
 });
 
 test('pickup and drop fire their bursts once; pools stay fixed; dt 0 freezes everything', () => {
@@ -44,20 +43,16 @@ test('pickup and drop fire their bursts once; pools stay fixed; dt 0 freezes eve
   assert.equal(tether.rings.emitted, 0);
   tether.update(held, frame([{ kind: 'pickup' }]), camera);
   assert.equal(tether.rings.emitted, 1, 'pickup ring');
-  const pickupSparks = tether.sparks.emitted;
-  assert.ok(pickupSparks >= 30, 'pickup sparks rush in');
+  assert.equal(tether.sparks, undefined, 'no particles burst onto or around the cell');
+  assert.equal(tether.motes, undefined, 'no motes on the beam or round the cell');
   for (let i = 0; i < 600; i++) tether.update(held, frame([]), camera);
   assert.equal(tether.rings.emitted, 1);
-  assert.ok(tether.sparks.alive() <= tether.sparks.capacity);
   tether.update(free, frame([{ kind: 'drop' }]), camera);
   assert.equal(tether.rings.emitted, 2, 'drop pop');
   // Paused: dt 0 leaves every clock and buffer where it was.
-  const time = tether.motes.uniforms.uTime.value, emitted = tether.sparks.emitted, alive = tether.sparks.alive();
+  const time = tether.rings.uniforms.uTime.value;
   for (let i = 0; i < 20; i++) tether.update(free, frame([], 0), camera);
-  assert.equal(tether.motes.uniforms.uTime.value, time);
-  assert.equal(tether.sparks.uniforms.uTime.value, time);
-  assert.equal(tether.sparks.emitted, emitted);
-  assert.equal(tether.sparks.alive(), alive);
+  assert.equal(tether.rings.uniforms.uTime.value, time);
   assert.equal(scene.children.length, children);
   assert.equal(scene.children.filter(o => o.isLight).length, 1, 'one permanent light');
 });

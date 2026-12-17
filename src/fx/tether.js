@@ -1,18 +1,17 @@
 import * as THREE from 'three';
 import {
-  SLOT_COLORS, additive, createFieldShell, createMotes, createRibbons, createRingPool, createSparkPool,
+  SLOT_COLORS, additive, createFieldShell, createRibbons, createRingPool,
   glowTexture, jaggedArc, rand, springStep,
 } from './common.js';
 import { muzzleWorld } from '../tool.js';
 
 // Grab tether from the emitter muzzle to the carried cell:
 // - a bright core beam inside a wide soft sheath, plus twisting filaments (camera-facing ribbons);
-// - GPU motes streaming along the beam into the cell and orbiting it;
-// - crackling arcs that shed sparks;
+// - crackling arcs near the cell;
 // - a pulsing fresnel field round the cell, and a halo behind it;
 // - one permanently allocated PointLight that flickers with the arcs (intensity 0 when idle).
-// Pickup snaps the field on with a ring shockwave while motes rush in; drop pops the field, motes
-// scatter. The cell lags the view in the sim, so its pose is read from the snapshot every frame.
+// Pickup snaps the field on with a ring shockwave; drop pops the field. No particles sit on or
+// around the cell: seen from the eye the beam is foreshortened onto it. The cell lags the view in the sim, so its pose is read from the snapshot every frame.
 // snapshot.cell may be null (cell being destroyed). Nothing here allocates per frame.
 const FILAMENT_SEGMENTS = 14, BEAM_SEGMENTS = 12;
 
@@ -22,9 +21,6 @@ export function createTether(scene, opts = {}) {
   const glow = glowTexture();
   const ribbonMaterial = additive(glow, {vertexColors: true});
   const ribbons = createRibbons(FILAMENTS * FILAMENT_SEGMENTS + 2 * BEAM_SEGMENTS + ARCS * 6, ribbonMaterial);
-  const motes = createMotes(low ? 36 : 110, low ? 14 : 44, {streamRadius: 0.06, orbitRadius: edge * 0.78,
-    size: 0.03, color: 0x8ffff0});
-  const sparks = createSparkPool(low ? 48 : 160);
   const rings = createRingPool(4);
   const shell = createFieldShell(edge * 1.1, SLOT_COLORS[0]);
   const haloMaterial = additive(glow, {color: 0});
@@ -33,7 +29,7 @@ export function createTether(scene, opts = {}) {
   halo.frustumCulled = false;
   const light = new THREE.PointLight(SLOT_COLORS[0], 0, 4.5, 2);
   light.castShadow = false;
-  scene.add(ribbons.mesh, motes.mesh, sparks.mesh, rings.mesh, shell.mesh, halo, light);
+  scene.add(ribbons.mesh, rings.mesh, shell.mesh, halo, light);
 
   const teal = new THREE.Color(SLOT_COLORS[0]), white = new THREE.Color(1, 1, 1);
   const tint = teal.clone().lerp(white, 0.25), arcTint = teal.clone().lerp(white, 0.6);
@@ -45,9 +41,9 @@ export function createTether(scene, opts = {}) {
   const strength = {x: 0, v: 0}, pop = {x: 0, v: 0};
   // Mutable scalars live on one object and doubles reach helpers through fields: V8 boxes doubles
   // stored in closure slots or passed as call arguments, which would allocate every frame.
-  const st = {flash: 0, time: 0, arcClock: 0, arcSeed: 0, u: 0, spread: 1, rush: 10, release: -1,
+  const st = {flash: 0, time: 0, arcClock: 0, arcSeed: 0, u: 0, spread: 1, release: -1,
     releaseStrength: 0, wasOn: false, arcsLit: 0, s: 0, on: false, dt: 0};
-  const style = ribbons.style, sp = sparks.p, rp = rings.p, mu = motes.uniforms;
+  const style = ribbons.style, rp = rings.p;
 
   function unit(v) { // Vector3.normalize() passes its length through a call, which boxes it
     const l = Math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z) || 1;
@@ -69,21 +65,6 @@ export function createTether(scene, opts = {}) {
     out.y = from.y + dir.y * u + e2.y * w;
     out.z = from.z + dir.z * u + e2.z * w;
   }
-  // Burst of sparks round the cell; inward = -1 rushes them in, +1 scatters them.
-  function burst(count, inward, speed, life) {
-    for (let i = 0; i < count; i++) {
-      let x = rand() * 2 - 1, y = rand() * 2 - 1, z = rand() * 2 - 1;
-      const l = Math.sqrt(x * x + y * y + z * z) || 1;
-      x /= l; y /= l; z /= l;
-      const start = inward < 0 ? edge * 2.2 : edge * 0.55, v = speed * (0.6 + 0.8 * rand());
-      sp.x = to.x + x * start; sp.y = to.y + y * start; sp.z = to.z + z * start;
-      sp.vx = x * v * inward; sp.vy = y * v * inward; sp.vz = z * v * inward;
-      sp.r = arcTint.r; sp.g = arcTint.g; sp.b = arcTint.b;
-      sp.life = life * (0.6 + 0.6 * rand()); sp.size = 0.022;
-      sp.drag = inward < 0 ? 0.5 : 2.2; sp.gravity = inward < 0 ? 0 : 0.35; sp.stretch = 0.035; sp.flicker = 0.4;
-      sparks.emit();
-    }
-  }
   function ring(radius, life, width) {
     rp.x = to.x; rp.y = to.y; rp.z = to.z; rp.nx = rp.ny = rp.nz = 0;
     rp.r = core.r * 1.4; rp.g = core.g * 1.4; rp.b = core.b * 1.4;
@@ -95,7 +76,6 @@ export function createTether(scene, opts = {}) {
     const dt = Math.min(Math.max(frame.dt || 0, 0), 0.1);
     st.dt = dt;
     st.time += dt;
-    st.rush += dt;
     if (st.release >= 0) st.release += dt;
     const cell = snapshot.cell;
     const on = !!(snapshot.held && cell && cell.position);
@@ -117,17 +97,15 @@ export function createTether(scene, opts = {}) {
     unit(e2);
 
     if (on && (picked || !st.wasOn)) {
-      st.flash = 1; st.rush = 0; st.release = -1;
+      st.flash = 1; st.release = -1;
       pop.x = 0.35; pop.v = 0;
       ring(edge * 1.9, 0.45, 0.07);
-      burst(low ? 10 : 34, -1, 3.2, 0.32);
     }
     if (!on && st.wasOn) {
       st.release = 0;
       st.releaseStrength = Math.max(0.3, strength.x);
       if (dropped && cell?.position) {
         ring(edge * 1.5, 0.3, 0.12);
-        burst(low ? 12 : 40, 1, 3, 0.45);
       }
     }
     st.wasOn = on;
@@ -141,15 +119,6 @@ export function createTether(scene, opts = {}) {
     const released = st.release >= 0 && st.release < 0.5;
 
     // GPU systems: uniforms only.
-    mu.uTime.value = st.time;
-    mu.uRush.value = st.rush;
-    mu.uRelease.value = released ? st.release : -1;
-    mu.uStrength.value = on ? s * (1 + 0.8 * st.flash) : released ? st.releaseStrength : 0;
-    mu.uFrom.value.copy(from);
-    mu.uTo.value.copy(to);
-    mu.uE1.value.copy(e1);
-    mu.uE2.value.copy(e2);
-    sparks.update(st.time);
     rings.update(st.time);
     const shellPop = released ? st.release / 0.25 : 0;
     shell.uniforms.uTime.value = st.time;
@@ -175,7 +144,6 @@ export function createTether(scene, opts = {}) {
     drawBeam();
     drawArcs();
     ribbons.end();
-    sparks.update(st.time); // flush sparks shed this frame
 
     const pulse = 0.8 + 0.2 * Math.sin(st.time * 6.5);
     halo.position.copy(to);
@@ -222,12 +190,11 @@ export function createTether(scene, opts = {}) {
     }
   }
 
-  // Arcs crackle in and out near the cell; each new shape sheds a few sparks.
+  // Arcs crackle in and out near the cell.
   function drawArcs() {
     const s = st.s, on = st.on;
     st.arcClock -= st.dt;
-    const reshape = st.arcClock <= 0;
-    if (reshape) { st.arcClock = 0.045; st.arcSeed = rand(); }
+    if (st.arcClock <= 0) { st.arcClock = 0.045; st.arcSeed = rand(); }
     st.arcsLit = 0;
     for (let a = 0; a < ARCS; a++) {
       if (((st.arcSeed * 7 + a * 0.37) % 1) < 0.4) continue;
@@ -242,26 +209,13 @@ export function createTether(scene, opts = {}) {
       style.width = 0.005;
       style.r = arcTint.r * s * 1.3; style.g = arcTint.g * s * 1.3; style.b = arcTint.b * s * 1.3;
       for (let i = 0; i < 6; i++) ribbons.segment(arcPoints[i], arcPoints[i + 1], eye);
-      if (reshape && on) {
-        const n = low ? 1 : 3;
-        for (let j = 0; j < n; j++) {
-          const q = arcPoints[1 + Math.floor(rand() * 5)];
-          sp.x = q.x; sp.y = q.y; sp.z = q.z;
-          sp.vx = (rand() - 0.5) * 2.4; sp.vy = rand() * 1.6 - 0.3; sp.vz = (rand() - 0.5) * 2.4;
-          sp.r = arcTint.r; sp.g = arcTint.g; sp.b = arcTint.b;
-          sp.life = 0.25 + rand() * 0.3; sp.size = 0.016; sp.drag = 1.5; sp.gravity = 0.5; sp.stretch = 0.03; sp.flicker = 0.5;
-          sparks.emit();
-        }
-      }
     }
   }
 
   function dispose() {
-    scene.remove(ribbons.mesh, motes.mesh, sparks.mesh, rings.mesh, shell.mesh, halo, light);
+    scene.remove(ribbons.mesh, rings.mesh, shell.mesh, halo, light);
     ribbons.dispose();
     ribbonMaterial.dispose();
-    motes.dispose();
-    sparks.dispose();
     rings.dispose();
     shell.dispose();
     halo.geometry.dispose();
@@ -269,5 +223,5 @@ export function createTether(scene, opts = {}) {
     glow.dispose();
     light.dispose();
   }
-  return {update, dispose, light, ribbons, motes, sparks, rings, shell};
+  return {update, dispose, light, ribbons, rings, shell};
 }
