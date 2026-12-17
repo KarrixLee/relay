@@ -12,6 +12,9 @@ const HOLD = { distance: 1.5, near: 0.6, omega: 2*Math.PI*5, zeta: 0.9, accel: 1
   trapDistance: 1, trapTime: 0.25, grace: 0.35 };
 // Dispenser state durations (s). RELEASING ends when the cube clears the hatch or after `releasing`.
 const PHASE = { destroying: 0.55, preparing: 0.55, dispensing: 0.65, open: 0.15, releasing: 0.6, cooldown: 0.6 };
+// Tube geometry above the hatch plane (src/chamber/dispenser.js): the clamp cradle holds the cell
+// bottom 4.61 m up; the closed slats top out at +0.043. The cell drops once the slats clear 0.72 m.
+const CRADLE = 4.61, SLATS = 0.05, DROP_AT = 0.8;
 
 const v = a => new Vector3(...a);
 const clamp = (x,lo,hi) => Math.max(lo, Math.min(x,hi));
@@ -71,7 +74,7 @@ export function createSimulation(level) {
   // The cell's side windows stand 6.6 mm proud of its 0.6 m shell (src/chamber/props.js).
   const local=[seed.size*.511,seed.size/2,seed.size*.511];
   const cellHalf=q=>halfExtents(q,local);
-  const hatch=level.dispenser, tube='dispenser.tube';
+  const hatch=level.dispenser, tube=level.solids.find(s=>s.id==='dispenser.tube');
   const leafDepth=door.leafDepth ?? door.depth;
   const water=level.triggers.find(t=>t.kind==='hazard');
   const exit=level.triggers.find(t=>t.kind==='exit');
@@ -142,8 +145,8 @@ export function createSimulation(level) {
     let step=b.velocity.clone().multiplyScalar(DT);
     if(isPlayer||free){step.y-=G*DT*DT/2; b.velocity.y-=G*DT;}
     b.grounded=false;
-    // A dispensed cube drops out through the hatch in the tube's base.
-    const skip=!isPlayer&&dispenser.state==='releasing'?tube:null;
+    // A cell inside the tube column ignores the tube until its top is below the base.
+    const skip=!isPlayer&&tube&&inColumn(b,extent)?tube.id:null;
     for(let pass=0;pass<6&&step.lengthSq()>1e-17;pass++){
       let hit={t:1}, opening=null;
       if(slots.every(Boolean)) {
@@ -324,6 +327,10 @@ export function createSimulation(level) {
     // Mid-sequence losses wait: READY restarts delivery when no cube exists.
     if(dispenser.state==='ready') setState(had?'destroying':'preparing');
   }
+  function inColumn(b,h){
+    return b.p.y+h[1]>tube.min[1]&&b.p.y-h[1]<tube.max[1]&&
+      [0,2].every(i=>b.p[xyz[i]]>tube.min[i]&&b.p[xyz[i]]<tube.max[i]);
+  }
   function playerUnderHatch(){
     const [x,y,z]=hatch.position, r=hatch.radius+dims[0];
     return Math.abs(player.p.x-x)<r&&Math.abs(player.p.z-z)<r&&player.p.y<y;
@@ -335,19 +342,22 @@ export function createSimulation(level) {
     else if(d.state==='destroying'){ if(done(PHASE.destroying)) setState('preparing'); }
     else if(d.state==='preparing'){
       if(done(PHASE.preparing)){
-        cell={...body([x,hatch.top-local[1]-.05,z]),phase:'tube'};
+        cell={...body([x,y+CRADLE+local[1],z]),phase:'tube'};
         setState('dispensing');
       }
     }else if(d.state==='dispensing'){
-      const k=Math.min(d.elapsed/PHASE.dispensing,1), top=hatch.top-local[1]-.05, rest=y+local[1]+.001;
+      const k=Math.min(d.elapsed/PHASE.dispensing,1), top=y+CRADLE+local[1], rest=y+SLATS+local[1];
       cell.p.y=top+(rest-top)*k*k*(3-2*k);
       if(k>=1) setState('releasing');
     }else if(d.state==='releasing'){
       if(cell?.phase==='tube'){
         d.blocked=playerUnderHatch();
         if(!d.blocked) d.hatch=Math.min(1,d.hatch+DT/PHASE.open);
-        if(d.hatch>=1){cell.phase='free';releasedAt=d.elapsed;event('release','dispenser',hatch.position);}
-      }else if(!cell||cell.p.y+cellHalf(cell.q)[1]<y||d.elapsed-releasedAt>=PHASE.releasing) setState('cooldown');
+        if(d.hatch>=DROP_AT-1e-9){cell.phase='free';releasedAt=d.elapsed;event('release','dispenser',hatch.position);}
+      }else{
+        d.hatch=Math.min(1,d.hatch+DT/PHASE.open);
+        if(!cell||cell.p.y+cellHalf(cell.q)[1]<y||d.elapsed-releasedAt>=PHASE.releasing) setState('cooldown');
+      }
     }else if(d.state==='cooldown'){
       d.hatch=Math.max(0,d.hatch-DT/PHASE.cooldown);
       if(done(PHASE.cooldown)){d.hatch=0;setState('ready');}

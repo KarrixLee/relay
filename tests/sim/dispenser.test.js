@@ -26,9 +26,32 @@ test('button replaces the cube through the full sequence with the documented tim
   assert.equal(of(pressed, 'lost').length, 0);
   assert.equal(pressed.cell, null);
   const entered = {destroying: pressed.tick};
+  let released = 0, lastVy = Infinity;
   c.watch(s => {
     for (const e of of(s, 'dispenser')) entered[e.state] = s.tick;
+    if (s.cell?.phase === 'tube') {
+      assert.deepEqual(s.cell.quaternion, [0, 0, 0, 1], 'upright, no yaw in the tube');
+      assert.ok(s.cell.position[0] === -1 && s.cell.position[2] === 4.5, 'on the tube axis');
+      const y = s.cell.position[1];
+      assert.ok(y <= 7.91 + 1e-9 && y >= 3.35 - 1e-9, `tube height ${y}`);
+      if (s.dispenser.state === 'dispensing' && s.dispenser.elapsed === 0) assert.ok(Math.abs(y - 7.91) < 1e-9, 'starts in the cradle');
+      if (s.dispenser.state === 'releasing') assert.ok(Math.abs(y - 3.35) < 1e-9, 'rests above the slats');
+    }
     if (s.dispenser.state === 'dispensing') assert.equal(s.cell.phase, 'tube');
+    if (of(s, 'release').length) {
+      assert.ok(s.dispenser.hatch >= .8 - 1e-9 && s.dispenser.hatch < 1, `released at hatch ${s.dispenser.hatch}`);
+      released = s.tick;
+    }
+    // falls clean out of the tube base: speed only grows until the deck
+    if (of(s, 'cellImpact').length) {
+      if (released) assert.ok(s.cell.position[1] < .31, `first impact at ${s.cell.position[1]}, not the deck`);
+      released = 0;
+    }
+    if (released && s.tick > released + 1) {
+      assert.ok(s.cell.velocity[1] < lastVy, `snagged at tick ${s.tick}`);
+      lastVy = s.cell.velocity[1];
+    }
+    if (s.dispenser.state === 'cooldown' && s.dispenser.elapsed === 0) assert.ok(s.dispenser.hatch > .99, 'hatch fully open');
     if (['destroying', 'preparing'].includes(s.dispenser.state)) assert.equal(s.cell, null, 'no invisible collider');
   });
   const done = until(c, ready);
