@@ -21,6 +21,42 @@ export function collapseScale(age) {
   return (1 - t) * (1 - t) * (1 + 2 * t);
 }
 
+// Rates of change (scale units per second) for the radial motion blur of the moving rings.
+export function openSpeed(age) {
+  if (age < 0 || age >= FORM) return 0;
+  const t = age / FORM - 1;
+  return (7.2 * t * t + 2.8 * t) / FORM;
+}
+export function collapseSpeed(age) {
+  if (age < 0 || age >= COLLAPSE) return 0;
+  const t = age / COLLAPSE;
+  return (-6 * t * (1 - t)) / COLLAPSE;
+}
+
+// Replacement shock ring: distance past the rim (metres), fast out of the gate, easing to rest.
+export const SHOCK_REACH = 0.45;
+export function shockRadius(age) {
+  const t = 1 - clamp01(age / BURST);
+  return SHOCK_REACH * (1 - t * t * t);
+}
+export function shockSpeed(age) {
+  if (age < 0 || age >= BURST) return 0;
+  const t = 1 - age / BURST;
+  return (3 * SHOCK_REACH * t * t) / BURST;
+}
+
+// Wall glow wash: blooms within ~0.1 s of formation, settles back to 0 by ~1 s.
+export function wash(age) {
+  if (age < 0) return 0;
+  return 1.7 * (1 - Math.exp(-age / 0.035)) * Math.exp(-age / 0.3);
+}
+
+// Short brightness spike of the rim as the opening reaches full size (~0.1 s).
+export function flash(age) {
+  const x = (age - 0.1) / 0.06;
+  return Math.exp(-x * x);
+}
+
 // 1 at the event, decays to 0 at `span`.
 export function decay(age, span) {
   const t = 1 - clamp01(age / span);
@@ -72,11 +108,19 @@ function startGhost(tl, pose, time) {
 // Everything the renderer needs for one slot at `time`, written into `out` (no allocation).
 export function sample(tl, time, out = {}) {
   const g = time - tl.ghost.at;
-  out.open = tl.current ? openScale(time - tl.formedAt) : 0;
-  out.surge = tl.current ? decay(time - tl.formedAt, FORM * 1.6) : 0;
-  out.burst = tl.current ? clamp01((time - tl.burstAt) / BURST) : 1; // progress, 1 = done
+  const age = time - tl.formedAt, burstAge = time - tl.burstAt;
+  const on = !!tl.current;
+  out.open = on ? openScale(age) : 0;
+  out.openSpeed = on ? openSpeed(age) : 0;
+  out.surge = on ? decay(age, FORM * 1.6) : 0;
+  out.wash = on ? wash(age) : 0;
+  out.flash = on ? flash(age) : 0;
+  out.burst = on ? clamp01(burstAge / BURST) : 1; // progress, 1 = done
+  out.shock = shockRadius(burstAge);
+  out.shockSpeed = on ? shockSpeed(burstAge) : 0;
   out.ghostActive = g >= 0 && g < COLLAPSE;
   out.ghostScale = collapseScale(g);
+  out.ghostSpeed = collapseSpeed(g);
   out.ghostProgress = clamp01(g / COLLAPSE);
   return out;
 }

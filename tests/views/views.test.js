@@ -5,7 +5,8 @@ import { level } from '../../src/level.js';
 import { hostFrame } from '../../src/sim/frames.js';
 import { createViews } from '../../src/views/index.js';
 import {
-  FORM, COLLAPSE, BURST, openScale, collapseScale, createSlotTimeline, trackSlot, sample,
+  FORM, COLLAPSE, BURST, SHOCK_REACH, openScale, collapseScale, openSpeed, collapseSpeed,
+  shockRadius, shockSpeed, wash, flash, createSlotTimeline, trackSlot, sample,
 } from '../../src/views/timeline.js';
 
 const [A, B, C] = level.hosts;
@@ -31,6 +32,28 @@ test('collapse shrinks monotonically from 1 to exactly 0', () => {
     assert.ok(s <= last + 1e-12);
     last = s;
   }
+});
+
+test('ring speeds are the true rates of the ring radii (they drive the motion blur)', () => {
+  const h = 1e-5;
+  const rate = (f, t) => (f(t + h) - f(t - h)) / (2 * h);
+  for (const t of [0.01, 0.08, 0.15, 0.25]) assert.ok(Math.abs(rate(openScale, t) - openSpeed(t)) < 1e-3);
+  for (const t of [0.02, 0.1, 0.2, 0.28]) assert.ok(Math.abs(rate(collapseScale, t) - collapseSpeed(t)) < 1e-3);
+  for (const t of [0.02, 0.2, 0.4]) assert.ok(Math.abs(rate(shockRadius, t) - shockSpeed(t)) < 1e-3);
+  assert.equal(openSpeed(FORM), 0, 'sharp once at rest');
+  assert.ok(openSpeed(0) > openSpeed(FORM / 2), 'fastest (most smeared) at the start');
+  assert.equal(shockRadius(0), 0);
+  assert.equal(shockRadius(BURST), SHOCK_REACH);
+  assert.equal(shockSpeed(BURST), 0);
+});
+
+test('formation wash blooms early and settles; the rim flash is a short spike', () => {
+  let peak = 0, at = 0;
+  for (let t = 0; t < 1.5; t += 0.005) if (wash(t) > peak) { peak = wash(t); at = t; }
+  assert.ok(at > 0.03 && at < 0.15, `wash peaks at ${at}`);
+  assert.ok(wash(1.5) < 0.02 * peak, 'settles');
+  assert.equal(wash(-0.1), 0);
+  assert.ok(flash(0.1) > 0.99 && flash(0.3) < 0.01 && flash(0) < 0.07);
 });
 
 test('timeline detects placement, replacement and removal from snapshots alone', () => {

@@ -13,8 +13,8 @@ export function createViews(renderer, scene, camera, opts = {}) {
   root.name = 'Portal views';
   scene.add(root);
   const faceGeometry = new THREE.CircleGeometry(1, 128).scale(AXES[0], AXES[1], 1);
-  // Reaches 0.5 m past the edge so the replacement shock ring has room on the wall.
-  const rimGeometry = new THREE.CircleGeometry(1.5, 128).scale(AXES[0], AXES[1], 1);
+  // Reaches ~0.7 m past the edge: room for the shock ring and the formation wash on the wall.
+  const rimGeometry = new THREE.CircleGeometry(1.7, 128).scale(AXES[0], AXES[1], 1);
   const sparkGeometry = createSparkGeometry(low ? 32 : 96);
   const capGeometry = new THREE.PlaneGeometry(2, 2);
   const disposables = [faceGeometry, rimGeometry, sparkGeometry, capGeometry];
@@ -57,7 +57,7 @@ export function createViews(renderer, scene, camera, opts = {}) {
     root.add(ghost);
     disposables.push(target, faceMaterial, rimMaterial, sparkMaterial, ghostMaterial, capMaterial);
     return {
-      group, ghost, cap, target, face, faceMaterial, rimMaterial, sparkMaterial, ghostMaterial, capMaterial,
+      group, ghost, cap, target, face, sparks, faceMaterial, rimMaterial, sparkMaterial, ghostMaterial, capMaterial,
       timeline: createSlotTimeline(), sample: {}, link: 0,
     };
   });
@@ -195,9 +195,10 @@ export function createViews(renderer, scene, camera, opts = {}) {
       if (slot.ghost.visible) {
         slot.ghost.position.fromArray(slot.timeline.ghost.position);
         slot.ghost.quaternion.fromArray(slot.timeline.ghost.quaternion);
-        slot.ghost.scale.set(s.ghostScale, s.ghostScale, 1);
         const u = slot.ghostMaterial.uniforms;
         u.time.value = time;
+        u.open.value = s.ghostScale;
+        u.speed.value = s.ghostSpeed;
         u.fill.value = Math.sin(Math.PI * s.ghostProgress);
         u.surge.value = 0.6 * s.ghostProgress;
         u.intensity.value = 1 - s.ghostProgress * s.ghostProgress;
@@ -209,12 +210,20 @@ export function createViews(renderer, scene, camera, opts = {}) {
       if (!present) continue;
       slot.group.position.fromArray(portal.pose.position);
       slot.group.quaternion.fromArray(portal.pose.quaternion);
-      slot.group.scale.set(s.open, s.open, 1);
+      // Face and motes scale with the opening; the rim stays unscaled and places its edge itself.
+      slot.face.scale.set(s.open, s.open, 1);
+      slot.sparks.scale.set(s.open, s.open, 1);
       const f = slot.faceMaterial.uniforms, r = slot.rimMaterial.uniforms, p = slot.sparkMaterial.uniforms;
       f.linked.value = slot.link; // a fresh link fades in from the closed face
       f.time.value = r.time.value = p.time.value = time;
       f.surge.value = r.surge.value = s.surge;
       r.burst.value = p.burst.value = s.burst;
+      r.open.value = s.open;
+      r.speed.value = s.openSpeed;
+      r.flash.value = s.flash;
+      r.wash.value = s.wash;
+      r.shock.value = s.shock;
+      r.shockSpeed.value = s.shockSpeed;
       r.intensity.value = p.intensity.value = linked ? 1 : 0.8;
     }
     root.visible = false;
@@ -232,7 +241,7 @@ export function createViews(renderer, scene, camera, opts = {}) {
         camera.getWorldQuaternion(q4).toArray(eyeQuaternion);
         for (let i = 0; i < 2; i++) {
           if (!slots[i].group.visible || !needsPass(portals[i].pose)) continue;
-          updateCap(slots[i], portals[i].pose, slots[i].group.scale.x);
+          updateCap(slots[i], portals[i].pose, slots[i].face.scale.x);
           const exit = portals[1 - i].pose;
           const mapped = mapPose(portals[i].pose, exit, eyePose);
           virtual.position.fromArray(mapped.position);

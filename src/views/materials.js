@@ -93,7 +93,9 @@ export function createFaceMaterial(texture, color, low) {
           vec2 radial = normalize(vLocal / (AXES * AXES) + 1e-6);
           vec2 tangent = vec2(-radial.y, radial.x);
           float b2 = band * band;
-          vec2 bend = (radial * (n1 - 0.5) + tangent * (n2 - 0.5)) * b2 * (0.014 + 0.03 * surge);
+          vec2 bend = (radial * (n1 - 0.5) + tangent * (n2 - 0.5)) * b2 * (0.014 + 0.015 * surge);
+          // Formation heat haze: a ripple running out through the edge band while the ring moves.
+          bend += radial * sin(g * 60.0 - time * 34.0) * surge * b2 * 0.008;
           vec2 base = screen + clamp(toScreen * bend, -0.02, 0.02);
           // Blur: the target is mipmapped, so a few taps at a raised LOD give a smooth
           // falloff without the ghost copies a sparse kernel leaves at close range.
@@ -174,19 +176,28 @@ export function createCapMaterial(texture) {
   });
 }
 
-// Rim: core line, circulating noise bands, halo onto the wall, a fine tick ring, filament
-// arcs (high quality), the replacement shock ring and the collapse fill. Additive, on the wall.
+// Rim: the opening's edge as a hot energy ring (thin core, layered bloom-like falloff, radial
+// motion blur while it moves, chromatic fringe outside), circulating noise bands, a tick ring,
+// filament arcs (high quality), the replacement shock ring, the formation wall wash and the
+// collapse fill. Additive, on the wall. The mesh is never scaled: `open` places the edge, so
+// glow widths stay in wall metres while the opening grows from a point.
 export function createRimMaterial(color, low, seed) {
   return new THREE.ShaderMaterial({
     name: 'portal.rim',
-    defines: low ? {} : { FILAMENTS: 1 },
+    defines: low ? {} : { HIGH: 1 },
     uniforms: {
       tint: { value: new THREE.Color(color) },
       time: { value: 0 },
       seed: { value: seed },
       intensity: { value: 1 },
+      open: { value: 1 }, // edge scale (0..~1.07)
+      speed: { value: 0 }, // d(open)/dt, per second; negative while collapsing
       surge: { value: 0 },
-      burst: { value: 1 },
+      flash: { value: 0 },
+      wash: { value: 0 },
+      burst: { value: 1 }, // shock ring progress, 1 = done
+      shock: { value: 0 }, // shock ring distance past the edge, metres
+      shockSpeed: { value: 0 }, // metres per second
       fill: { value: 0 },
     },
     vertexShader: localVertex,
@@ -194,32 +205,91 @@ export function createRimMaterial(color, low, seed) {
       ${glslAxes}
       #define TAU 6.28318531
       uniform vec3 tint;
-      uniform float time, seed, intensity, surge, burst, fill;
+      uniform float time, seed, intensity, open, speed, surge, flash, wash, burst, shock, shockSpeed, fill;
       varying vec2 vLocal;
       varying vec4 vClip;
       ${noise}
       float line(float d, float center, float halfWidth, float aa) {
         return 1.0 - smoothstep(halfWidth, halfWidth + aa, abs(d - center));
       }
+      // Core and near glow of a ring at signed distance x (+ = direction of travel), with the
+      // band [-smear, 0] behind the leading edge smeared (energy-conserving) like a shutter.
+      vec2 ringCore(float x, float smear, float aa) {
+        float d0 = x >= 0.0 ? x : max(-x - smear, 0.0);
+        float behind = x < 0.0 ? clamp(-x / max(smear, 1e-4), 0.0, 1.0) : 0.0;
+        float fade = pow(1.0 - behind, 1.5); // the trail thins to nothing at the band's end
+        float w = 0.0032 + aa;
+        // Energy-conserving: a smeared ring spreads the same light over a wider band.
+        float restCore = w / (w + 0.6 * smear), restNear = 0.024 / (0.024 + smear);
+        return vec2(exp(-d0 * d0 / (w * w)) * restCore, exp(-d0 / 0.012) * restNear) * fade;
+      }
+      // Full ring colour: thin hot core, layered falloff, chromatic fringe on the outer side.
+      vec3 energyRing(float x, float v, float aa, vec3 hot, float shimmer, float energy) {
+        float smear = min(abs(v) * 0.028, 0.16); // ~1.7 frames of shutter at 60 Hz
+        float s = v >= 0.0 ? 1.0 : -1.0;
+        float ahead = x * s;
+        vec2 g = ringCore(ahead, smear, aa);
+        float d0 = ahead >= 0.0 ? ahead : max(-ahead - smear, 0.0);
+        // The wide bloom belongs to moving or freshly charged rings; at rest it stays modest.
+        float wide = (0.16 * exp(-d0 / 0.04) + 0.06 * exp(-d0 / 0.11)) * (0.05 / (0.05 + smear)) * mix(0.3, 1.0, energy);
+        #ifdef HIGH
+          float fringe = 0.0035 + smear * 0.15; // red reaches further out, blue sits inside
+          vec2 gr = ringCore((x - fringe) * s, smear, aa);
+          vec2 gb = ringCore((x + fringe) * s, smear, aa);
+          vec3 core = hot * vec3(gr.x, g.x, gb.x);
+          vec3 near = tint * vec3(gr.y, g.y, gb.y);
+        #else
+          vec3 core = hot * g.x;
+          vec3 near = tint * g.y;
+        #endif
+        return core * 1.1 + (near * 0.35 + tint * wide) * shimmer;
+      }
       void main() {
-        float g;
-        float d = ellipseDistance(vLocal, g);
-        float aa = max(fwidth(d), 1e-5) * 1.2;
-        vec2 q = vLocal / AXES;
+        float o = max(open, 1e-3);
+        vec2 q = vLocal / (AXES * o);
+        float gq;
+        float d = ellipseDistance(vLocal / o, gq) * o; // metres from the current edge, + outside
+        // Early out: nothing reaches past this distance (the mesh spans ~0.7 m past the edge).
+        float reach = 0.3 + min(abs(speed) * 0.04, 0.16) + 0.5 * wash + (burst < 1.0 ? shock + 0.2 : 0.0);
+        if (d > reach || (d < -0.14 && fill < 0.01)) discard;
+        float aa = max(fwidth(d), 1e-5);
         float a = atan(q.y, q.x);
         float outside = step(0.0, d);
+        float moving = clamp(abs(speed) * 0.15 + (burst < 1.0 ? 1.0 - burst : 0.0), 0.0, 1.0);
+        vec3 hot = mix(tint, vec3(1.0), 0.6);
 
-        float core = line(d, 0.002, 0.0045, aa);
+        // Heat-haze stand-in: the glow ripples and the ring wobbles while energy is moving.
+        float shimmer = 1.0;
+        float wobble = 0.0;
+        #ifdef HIGH
+          float hz = rimNoise(a + seed, 22.0, vec2(d * 70.0 - time * 26.0, seed * 7.0));
+          shimmer = 1.0 + moving * 0.9 * (hz - 0.5);
+          wobble = moving * (rimNoise(a - time * 2.0, 9.0, vec2(time * 5.0, seed)) - 0.5) * 0.008;
+        #endif
+
+        // Edge ring; its speed in metres follows the local radius of the ellipse.
+        float edgeSpeed = speed * length(vLocal) / max(gq, 1e-3) / o;
+        float energy = clamp(moving + flash + surge, 0.0, 1.0);
+        vec3 col = energyRing(d - 0.002 + wobble, edgeSpeed, aa, hot, shimmer, energy) * (1.0 + 1.3 * flash);
+
         float f1 = rimNoise(a - time * 1.1 - seed, 6.0 + d * 30.0, vec2(seed * 3.0, 0.0));
         float f2 = rimNoise(a + time * 0.7 + seed, 13.0 + d * 55.0, vec2(5.1, seed));
         float bands = smoothstep(0.42, 0.95, 0.62 * f1 + 0.5 * f2) * exp(-pow((d - 0.014) / 0.024, 2.0));
-        float halo = outside * exp(-d / 0.05) * 0.22 + (1.0 - outside) * exp(d / 0.014) * 0.2;
+        float halo = outside * exp(-d / 0.05) * 0.18 + (1.0 - outside) * exp(d / 0.014) * 0.16;
         float ticks = line(d, -0.028, 0.0025, aa) * step(0.8, fract(a * 72.0 / TAU + time * 0.035));
-        float shock = burst < 1.0 ? line(d, burst * 0.42, 0.012 + burst * 0.02, aa) * (1.0 - burst) * (1.0 - burst) : 0.0;
         float inner = fill * (1.0 - outside) * (0.25 + 0.75 * exp(d / 0.12));
+        // Formation wash: a soft bloom on the wall that settles; a little spills over the face.
+        float washGlow = wash * (outside * (0.07 * exp(-d / 0.08) + 0.045 * exp(-d / 0.2))
+                               + (1.0 - outside) * 0.06 * exp(d / 0.05)) * shimmer;
+        col += tint * (bands * 0.85 * (1.0 + flash) + halo + ticks * 0.18 + inner * 0.35 + washGlow);
 
-        float fil = 0.0;
-        #ifdef FILAMENTS
+        if (burst < 1.0) {
+          float k = 1.0 - burst;
+          col += energyRing(d - shock + wobble, shockSpeed, aa, hot, shimmer, 1.0) * k * sqrt(k) * 1.1;
+        }
+
+        #ifdef HIGH
+          float fil = 0.0;
           for (int k = 0; k < 3; k++) {
             float fk = float(k);
             float dir = mod(fk, 2.0) * 2.0 - 1.0;
@@ -231,13 +301,12 @@ export function createRimMaterial(color, low, seed) {
             float y = (rimNoise(a, 18.0, vec2(step24 * 1.7, fk * 9.0)) - 0.5) * 0.055 + 0.01;
             fil += line(d, y, 0.0012, aa) * win * (0.55 + 0.45 * hash12(vec2(step24, fk)));
           }
+          col += hot * fil * 0.9;
         #endif
 
-        float breathe = 0.93 + 0.07 * sin(time * 1.7 + seed * 4.0);
-        vec3 hot = mix(tint, vec3(1.0), 0.6);
-        vec3 col = tint * (bands * 0.85 + halo + ticks * 0.18 + inner * 0.35)
-                 + hot * (core * 1.25 + fil * 0.9 + shock * 1.1);
-        col *= intensity * breathe * (1.0 + 1.6 * surge);
+        // Fade everything before the mesh boundary so no edge of the quad ever shows.
+        col *= 1.0 - smoothstep(0.75, 1.0, length(vLocal / AXES) / 1.7);
+        col *= intensity * (0.93 + 0.07 * sin(time * 1.7 + seed * 4.0)) * (1.0 + 0.7 * surge);
         if (col.r + col.g + col.b < 0.002) discard;
         gl_FragColor = vec4(col, 1.0);
         #include <colorspace_fragment>
