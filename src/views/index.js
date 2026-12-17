@@ -86,7 +86,73 @@ export function createViews(renderer, scene, camera, opts = {}) {
   renderer.getDrawingBufferSize(size);
   resize(size.x, size.y);
 
+  // Portal passes render into a target (no tone mapping, linear output, different attachment
+  // format) with one global clipping plane: a separate program, and on Metal a separate
+  // pipeline, for every scene material. Compile them ahead of time and draw each once, and
+  // again whenever the main pass grows new programs (HDRI arrival, late-loaded models),
+  // so the first linked frame never compiles synchronously.
+  const warmScene = new THREE.Scene();
+  const warmPlanes = [new THREE.Plane(new THREE.Vector3(0, 0, 1), 0)];
+  const unculled = [];
+  let warmedPrograms = -1, warmPending = false, warmToken = 0;
+  function warm() {
+    const programs = renderer.info.programs?.length ?? 0;
+    if (programs === warmedPrograms) return;
+    warmedPrograms = programs;
+    const token = ++warmToken;
+    const planesBefore = renderer.clippingPlanes;
+    const main = renderer.compileAsync(scene, camera); // main-pass variants of the hidden portal materials
+    scene.remove(root);
+    try {
+      renderer.clippingPlanes = warmPlanes;
+      renderer.setRenderTarget(slots[0].target);
+      renderer.render(warmScene, camera); // latches clipping state = 1 plane, allocates the target
+      renderer.setRenderTarget(slots[1].target);
+      renderer.render(warmScene, camera);
+      var portal = renderer.compileAsync(scene, camera); // programs are created synchronously in here
+    } finally {
+      scene.add(root);
+      renderer.clippingPlanes = planesBefore;
+      renderer.setRenderTarget(null);
+    }
+    Promise.all([main, portal]).then(() => { if (token === warmToken) warmPending = true; });
+  }
+  // Runs inside render(), before the frame's real passes: one draw of everything, unculled,
+  // into a 1-pixel canvas scissor and into a portal target with a clipping plane.
+  function warmDraw() {
+    warmPending = false;
+    const planesBefore = renderer.clippingPlanes;
+    const scissorTest = renderer.getScissorTest();
+    const viewport = renderer.getViewport(new THREE.Vector4());
+    const scissor = renderer.getScissor(new THREE.Vector4());
+    const shown = slots.map((s) => s.group.visible);
+    scene.traverse((o) => { if (o.frustumCulled) { o.frustumCulled = false; unculled.push(o); } });
+    try {
+      for (const s of slots) s.group.visible = true;
+      renderer.setScissorTest(true);
+      renderer.setScissor(0, 0, 1, 1);
+      renderer.setViewport(0, 0, 1, 1);
+      renderer.render(scene, camera);
+      scene.remove(root);
+      renderer.clippingPlanes = warmPlanes;
+      renderer.setRenderTarget(slots[0].target);
+      renderer.render(scene, camera);
+    } finally {
+      scene.add(root);
+      slots.forEach((s, i) => { s.group.visible = shown[i]; });
+      for (const o of unculled) o.frustumCulled = true;
+      unculled.length = 0;
+      renderer.clippingPlanes = planesBefore;
+      renderer.setRenderTarget(null);
+      renderer.setScissorTest(scissorTest);
+      renderer.setScissor(scissor);
+      renderer.setViewport(viewport);
+    }
+    warmedPrograms = renderer.info.programs.length;
+  }
+
   function render(snapshot, frame = { events: [], dt: 0, time: 0 }) {
+    if (warmPending) warmDraw();
     const portals = snapshot.slots || [];
     for (let i = 0; i < 2; i++) {
       const slot = slots[i], portal = portals[i];
@@ -131,6 +197,7 @@ export function createViews(renderer, scene, camera, opts = {}) {
       root.visible = true;
     }
     renderer.render(scene, camera);
+    warm();
   }
   function dispose() {
     scene.remove(root);
