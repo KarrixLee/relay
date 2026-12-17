@@ -1,8 +1,11 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { createMaterials, MATERIAL_SPECS } from './materials.js';
 import { createProps, PAD_SOCKET, DOOR_SLOT } from './props.js';
+import { dressingPlacements, loadDressing, HDRI } from './dressing.js';
 
 // Visual shell rules. Every panel front face sits exactly on a solid face; seams are recesses.
 export const PANEL_DEPTH = 0.05; // panel thickness; the dark backing box sits this far behind
@@ -118,23 +121,24 @@ export function tilePanels(region) {
 
 // ---------- scene construction ----------
 
+// One merged mesh per role. UVs are baked from world position, so the texture flows across
+// panels instead of repeating identically on each one.
 function buildShell(level, mats, root, disposables) {
-  const groups = new Map();
+  const byRole = new Map();
   for (const region of shellRegions(level)) {
     for (const p of tilePanels(region)) {
-      const key = `${p.role}|${p.size.map((x) => x.toFixed(3)).join('|')}`;
-      if (!groups.has(key)) groups.set(key, { ...p, centers: [] });
-      groups.get(key).centers.push(p.center);
+      const r = Math.min(BEVEL, ...p.size.map((s) => s / 2.5));
+      const g = new RoundedBoxGeometry(...p.size, 1, r).translate(...p.center);
+      if (!byRole.has(p.role)) byRole.set(p.role, []);
+      byRole.get(p.role).push(g);
     }
   }
-  const m4 = new THREE.Matrix4();
-  for (const g of groups.values()) {
-    const r = Math.min(BEVEL, ...g.size.map((s) => s / 2.5));
-    const geo = boxUV(new RoundedBoxGeometry(...g.size, 1, r), MATERIAL_SPECS[g.role].tile);
-    const mesh = new THREE.InstancedMesh(geo, mats[g.role], g.centers.length);
-    g.centers.forEach((c, i) => mesh.setMatrixAt(i, m4.makeTranslation(...c)));
-    mesh.name = `shell.${g.role}`;
-    mesh.userData.shell = g.role;
+  for (const [role, parts] of byRole) {
+    const geo = boxUV(mergeGeometries(parts), MATERIAL_SPECS[role].tile);
+    parts.forEach((g) => g.dispose());
+    const mesh = new THREE.Mesh(geo, mats[role]);
+    mesh.name = `shell.${role}`;
+    mesh.userData.shell = role;
     mesh.castShadow = mesh.receiveShadow = true;
     root.add(mesh);
     disposables.push(geo);
@@ -185,23 +189,11 @@ function buildCeiling(level, mats, root, disposables) {
   }
 }
 
-// Inset service pipes and brackets along both trench walls, inside the hazard volume.
-function buildTrench(level, mats, root, disposables) {
+// Water surface over the trench hazard. Pipes and lights come from the sourced kits (dressing.js).
+function buildTrench(level, root, disposables) {
   const hz = level.triggers.find((t) => t.kind === 'hazard');
   if (!hz) return null;
   const [x0, , z0] = hz.min, [x1, , z1] = hz.max;
-  const pipeGeo = new THREE.CylinderGeometry(0.11, 0.11, x1 - x0 - 0.1, 20);
-  pipeGeo.rotateZ(Math.PI / 2);
-  const bracketGeo = boxUV(new RoundedBoxGeometry(0.12, 0.9, 0.34, 2, 0.01), 1);
-  disposables.push(pipeGeo, bracketGeo);
-  for (const [side, z] of [[1, z1 - 0.2], [-1, z0 + 0.2]]) {
-    for (const [i, y] of [[0, -0.75], [1, -1.15]]) {
-      decor(root, new THREE.Mesh(pipeGeo, mats.machine), `trench.pipe${side > 0 ? 'S' : 'N'}${i}`).position.set((x0 + x1) / 2, y, z);
-    }
-    for (let x = x0 + 1; x < x1; x += 2) {
-      decor(root, new THREE.Mesh(bracketGeo, mats.trim), `trench.bracket`).position.set(x, -0.95, z + side * 0.03);
-    }
-  }
   // water: separate transparent pass (renderOrder) so portal compositing can treat it apart
   const waterY = hz.max[1];
   const waterGeo = new THREE.PlaneGeometry(x1 - x0, z1 - z0);
@@ -265,8 +257,11 @@ export function cameraBookmarks(level) {
 
 /**
  * createChamber(scene, level, opts) builds the dressed room from the shared level data.
- * opts.loadTexture(url) → THREE.Texture (default TextureLoader); opts.renderer enables a PMREM room environment.
- * Returns { root, update(snapshot, dt), cellMesh, doorMeshes, padMesh, water, bookmarks, materials, dispose() }.
+ * opts.loadTexture(url) → THREE.Texture (default TextureLoader).
+ * opts.loadModel(url) → Promise<gltf> (default GLTFLoader); pass null to skip sourced dressing (tests).
+ * opts.renderer enables the HDRI environment (PMREM). Paths are relative to game/index.html.
+ * Returns { root, ready, update(snapshot, dt), cellMesh, doorMeshes, padMesh, water, bookmarks, materials, dispose() }.
+ * `ready` resolves once kits and the HDRI are in; the room is usable before that.
  */
 export function createChamber(scene, level, opts = {}) {
   const root = new THREE.Group();
@@ -275,24 +270,31 @@ export function createChamber(scene, level, opts = {}) {
   const disposables = [];
   buildShell(level, mats, root, disposables);
   buildCeiling(level, mats, root, disposables);
-  const water = buildTrench(level, mats, root, disposables);
+  const water = buildTrench(level, root, disposables);
   buildLights(level, root);
   const props = createProps(level, mats);
   root.add(...props.groups);
   scene.add(root);
 
   const prevEnv = scene.environment;
-  let envTarget = null;
-  if (opts.renderer) {
-    const pmrem = new THREE.PMREMGenerator(opts.renderer);
-    envTarget = pmrem.fromScene(new RoomEnvironment(), 0.04);
-    pmrem.dispose();
-    scene.environment = envTarget.texture;
-    scene.environmentIntensity = 0.6;
-  }
+  let envTarget = null, disposed = false;
+  const loadModel = opts.loadModel === undefined ? (url) => new GLTFLoader().loadAsync(url) : opts.loadModel;
+  const ready = Promise.all([
+    loadModel ? loadDressing(root, dressingPlacements(level), loadModel) : [],
+    opts.renderer && new HDRLoader().loadAsync(HDRI).then((hdr) => {
+      if (disposed) return hdr.dispose();
+      const pmrem = new THREE.PMREMGenerator(opts.renderer);
+      envTarget = pmrem.fromEquirectangular(hdr);
+      pmrem.dispose();
+      hdr.dispose();
+      scene.environment = envTarget.texture;
+      scene.environmentIntensity = 0.5;
+    }),
+  ]);
 
   return {
     root,
+    ready,
     cellMesh: props.cell,
     doorMeshes: props.doorLeaves,
     padMesh: props.padPlate,
@@ -303,6 +305,7 @@ export function createChamber(scene, level, opts = {}) {
       props.update(snapshot);
     },
     dispose() {
+      disposed = true;
       scene.remove(root);
       const seen = new Set(disposables);
       root.traverse((o) => {

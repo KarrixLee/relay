@@ -2,19 +2,33 @@ import * as THREE from 'three';
 
 // Paths are relative to game/index.html. tile = metres covered by one texture repeat.
 // Sources and licences: docs/asset-ledger.md. Base colour is sRGB, everything else linear.
+const M = 'assets/relay/materials/';
+const set = (dir, name, ...extra) => Object.fromEntries([['map', 'baseColor'], ['normalMap', 'normal'], ['roughnessMap', 'roughness'], ...extra]
+  .map(([slot, suffix]) => [slot, `${M}${dir}/${name}_${suffix}.jpg`]));
+const METAL = ['metalnessMap', 'metalness'], AO = ['aoMap', 'ao'];
+
+// Paths are relative to game/index.html. tile = metres covered by one texture repeat.
+// Sources and licences: docs/asset-ledger.md. Base colour is sRGB, everything else linear.
+// roughness/metalness scalars multiply their maps; detail = strength of the scuff normal.
 export const MATERIAL_SPECS = {
-  host: { maps: { map: '3baseColor.jpg', normalMap: '3normal.jpg', roughnessMap: '3roughness.jpg' }, tile: 2, color: 0xffffff, roughness: 1, metalness: 0, detail: 0.35 },
-  wall: { maps: { map: '2baseColor.jpg', normalMap: '2normal.jpg', roughnessMap: '2roughness.jpg' }, tile: 2, color: 0x5a5f66, roughness: 1, metalness: 0.6, detail: 0.5 },
-  trim: { maps: { normalMap: '2normal.jpg', roughnessMap: '2roughness.jpg' }, tile: 1, color: 0x2b2e33, roughness: 0.7, metalness: 0.8, detail: 0.5 },
-  deck: { maps: { map: '0baseColor.jpg', normalMap: '0normal.jpg', roughnessMap: '0roughness.jpg' }, tile: 2, color: 0xb8bcc0, roughness: 1, metalness: 0, detail: 0 },
-  trench: { maps: { map: '0baseColor.jpg', normalMap: '0normal.jpg', roughnessMap: '0roughness.jpg' }, tile: 3, color: 0x3a4045, roughness: 0.55, metalness: 0, detail: 0 },
-  ceiling: { maps: { map: '2baseColor.jpg', normalMap: '2normal.jpg', roughnessMap: '2roughness.jpg' }, tile: 2, color: 0x4a4e55, roughness: 1, metalness: 0.5, detail: 0 },
+  // pale matte concrete composite: the only shootable finish
+  host: { maps: set('concrete034', 'concrete034'), tile: 2, color: 0xf4f4f2, roughness: 1, metalness: 0, detail: 0.15 },
+  // dark painted concrete: about 5x lower albedo than host, reads as non-shootable in grayscale
+  wall: { maps: set('paintedConcrete02', 'painted_concrete_02'), tile: 4, color: 0xa8a8a8, roughness: 1, metalness: 0, detail: 0.15 },
+  trim: { maps: set('metalPlates004', 'metalplates004', METAL), tile: 2, color: 0xffffff, roughness: 1, metalness: 1, detail: 0.15 },
+  machine: { maps: set('metalPlates004', 'metalplates004', METAL), tile: 2, color: 0xd8dade, roughness: 1, metalness: 1, detail: 0.15 },
+  deck: { maps: set('diamondPlate008A', 'diamondplate008a', METAL, AO), tile: 0.5, color: 0xffffff, roughness: 1, metalness: 1, detail: 0 },
+  // wet look from parameters (no wet concrete on Patch): darker, glossier
+  trench: { maps: set('concrete033', 'concrete033', AO), tile: 3, color: 0xb3b3b3, roughness: 0.42, metalness: 0, detail: 0 },
+  ceiling: { maps: set('metalWalkway013', 'metalwalkway013', METAL), tile: 1, color: 0xffffff, roughness: 1, metalness: 1, detail: 0 },
+  // smooth coated metal for small props (plate texture reads as a grid at 0.6 m)
+  coated: { maps: {}, tile: 1, color: 0x30343a, roughness: 0.42, metalness: 0.7, detail: 0 },
   seam: { maps: {}, tile: 1, color: 0x0d0f12, roughness: 0.9, metalness: 0.3, detail: 0 },
-  machine: { maps: { map: '2baseColor.jpg', normalMap: '2normal.jpg', roughnessMap: '2roughness.jpg' }, tile: 1, color: 0x6b7078, roughness: 0.8, metalness: 0.9, detail: 0.5 },
 };
 export const DETAIL_NORMAL = '4normal.jpg';
 
 const LINEAR = { normalMap: true, roughnessMap: true, metalnessMap: true, aoMap: true };
+
 
 export function defaultLoader(base = '') {
   const loader = new THREE.TextureLoader();
@@ -47,7 +61,7 @@ export function createMaterials(loadTexture = defaultLoader()) {
     if (!cache.has(url)) {
       const t = loadTexture(url);
       t.wrapS = t.wrapT = THREE.RepeatWrapping;
-      t.anisotropy = 8;
+      t.anisotropy = 16; // clamped to the GPU maximum by the renderer
       t.colorSpace = linear ? THREE.NoColorSpace : THREE.SRGBColorSpace;
       cache.set(url, t);
     }

@@ -21,7 +21,7 @@ function mesh(geometry, material, name) {
 function buildCell(size, mats, glow) {
   const g = new THREE.Group();
   g.name = 'cell';
-  g.add(mesh(new RoundedBoxGeometry(size, size * 0.86, size, 3, size * 0.06), mats.machine, 'cell.shell'));
+  g.add(mesh(new RoundedBoxGeometry(size, size * 0.86, size, 3, size * 0.06), mats.coated, 'cell.shell'));
   const cap = new RoundedBoxGeometry(size * 0.9, size * 0.08, size * 0.9, 2, size * 0.03);
   for (const s of [1, -1]) {
     const c = mesh(cap, mats.host, s > 0 ? 'cell.capTop' : 'cell.capBottom');
@@ -55,7 +55,7 @@ function buildPad(pad, mats, glow) {
   const t = (outer - inner) / 2, o = (outer + inner) / 4;
   bar(outer, t, 0, o, 0); bar(outer, t, 0, -o, 1); bar(t, inner, o, 0, 2); bar(t, inner, -o, 0, 3);
   const plateSize = inner - 0.03;
-  const plate = mesh(new RoundedBoxGeometry(plateSize, 0.1, plateSize, 2, 0.015), mats.machine, 'pad.plate');
+  const plate = mesh(new RoundedBoxGeometry(plateSize, 0.1, plateSize, 2, 0.015), mats.coated, 'pad.plate');
   plate.position.y = -0.05;
   const ring = mesh(new THREE.BoxGeometry(plateSize * 0.7, 0.004, plateSize * 0.7), glow, 'pad.light');
   ring.position.y = 0.051;
