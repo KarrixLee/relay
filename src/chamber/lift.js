@@ -6,7 +6,7 @@ import { createGlassMaterial, GLASS_RENDER_ORDER } from './glass.js';
 import { CAB, LIFT, liftPose } from '../sim/lift.js';
 
 // Lift cabs and their shafts. Original design: a square freight cab with a heavy plated frame,
-// solid kick panels under a teal rail line, thick blue safety glass above, a machinery crown
+// solid kick panels under a teal rail line, clear safety glass above, a machinery crown
 // with twin cable drums, bi-parting glass leaves that run in a pocket inside the front wall,
 // and a control column with three lamps and a six-segment travel bar. It rides rack-style
 // guide rails on the front and back walls of a dark lined shaft banded with guide lights.
@@ -67,8 +67,13 @@ export function createLifts(level, opts = {}) {
   const geometries = [], materials = [];
   const own = (x, list) => (list.push(x), x);
   const glass = own(createGlassMaterial(), materials);
-  glass.opacity = 0.07; // thick but clear: the ride is seen through two or three panes
-  glass.userData.glass.specBoost.value = 0.4; // the studio HDRI must not ghost over a dark shaft
+  // Each pane is a closed box. From either side the nearer face alone gives
+  // a reflection, avoiding stacked tint as the doors slide behind the jambs.
+  glass.side = THREE.FrontSide;
+  glass.color.setHex(0x424b4d);
+  glass.opacity = 0.055;
+  glass.userData.glass.fresnelAlpha.value = 0.42;
+  glass.userData.glass.specBoost.value = 0.28;
   const glow = own(new THREE.MeshBasicMaterial({ name: 'liftLights', vertexColors: true }), materials);
   // dark shaft lining: the wall finish's maps (shared, not owned) at a much lower albedo
   const liningMat = own(mats.wall.clone(), materials);

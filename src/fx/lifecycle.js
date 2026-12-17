@@ -202,12 +202,12 @@ void main() {
     vec2 o = vXZ - g.xy; float d = length(o), ang = atan(o.y, o.x);
     // water lit from below: hot flickering core for the discharge, long cyan tail
     float under = exp(-d * d / (0.3 + 1.4 * k)) * smoothstep(0.0, 0.02, a) * (exp(-a * 4.0) * (0.5 + 0.5 * uFlick) + 0.22 * (1.0 - k) * (1.0 - k));
-    col += uEnergy * under * g.w;
+    col += uEnergy * vec3(0.22, 0.72, 0.85) * under * g.w;
     // electrified ring racing outward with a crackling edge
     float R = 0.35 + 2.3 * (1.0 - exp(-3.0 * a)), ew = 0.035 + 0.06 * k;
     float crack = fxNoise(vec3(ang * 6.0 + g.z, d * 2.0, fr * 0.71));
     float edge = exp(-pow((d - R) / ew, 2.0)) * (0.3 + 1.7 * smoothstep(0.45, 0.72, crack));
-    col += mix(uEnergy, uHot, 0.5) * edge * g.w * 2.2 * smoothstep(0.0, 0.03, a) * (1.0 - smoothstep(0.1, 0.8, a));
+    col += mix(uEnergy * vec3(0.3, 0.8, 0.9), uHot, 0.15) * edge * g.w * 1.3 * smoothstep(0.0, 0.03, a) * (1.0 - smoothstep(0.1, 0.8, a));
 #ifndef FX_LOW
     // crackling filaments across the lit water inside the ring
     if (a < 0.6 && d < R) {
@@ -216,6 +216,8 @@ void main() {
     }
 #endif
   }
+  // Bound additive energy where multiple ripples and discharges overlap.
+  col /= 1.0 + max(col.r, max(col.g, col.b));
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -457,9 +459,10 @@ export function createLifecycleEffects(scene, { cellMesh, level, low = false } =
       V.copy(N).multiplyScalar(rand(1.5, 3.5)); V.x += rand(-1, 1); V.z += rand(-1, 1); V.y += rand(0, 1.5);
       emit('spark', X, V, rand(0, 0.3), rand(0.12, 0.25), hot(2), 0.01, 9.8, 1.5);
     }
-    emit('glow', P, V.set(0, 0, 0), 0.02, 0.4, energy(0.45), half.x * 2.6);
-    if (!low) emit('ring', P, V, 0.06, 0.35, energy(0.3), half.x * 1.9);
+    // A water hit already has its own flash and under-surface radiance.
     const wet = e.reason === 'water' && hazard;
+    emit('glow', P, V.set(0, 0, 0), 0.02, 0.4, energy(wet ? 0.09 : 0.45), half.x * (wet ? 1.7 : 2.6));
+    if (!low) emit('ring', P, V, 0.06, 0.35, energy(0.3), half.x * 1.9);
     slot.arcGain = wet ? 2 : 1.4;
     if (wet) return splash(P);
     // dry discharge: bolts crawl over the faces and snap out into the air, stuttering for ~0.4 s
@@ -488,8 +491,8 @@ export function createLifecycleEffects(scene, { cellMesh, level, low = false } =
     }
     waterEnd = Math.max(waterEnd, clock + 0.3 + RIPPLE_TIME, clock + SPLASH_TIME);
     // flash: a hot white burst, then a cyan bloom that hangs on
-    emit('glow', P, V.set(0, 0, 0), 0, 0.14, hot(0.8), 0.9);
-    emit('glow', P, V, 0.02, 0.6, energy(0.35), 0.7);
+    emit('glow', P, V.set(0, 0, 0), 0, 0.14, hot(0.19), 0.48);
+    emit('glow', P, V, 0.02, 0.6, energy(0.12), 0.6);
     // lightning from the lower cube into the water, endpoints skittering, with branches
     const mains = low ? 3 : 6;
     let first = -1;
@@ -549,7 +552,7 @@ export function createLifecycleEffects(scene, { cellMesh, level, low = false } =
       V.set(rand(-0.3, 0.3), rand(0.3, 0.9), rand(-0.3, 0.3));
       emit('mote', X, V, rand(0.08, 0.4), rand(0.7, 0.8), hot(rand(0.9, 1.6)), rand(0.01, 0.018), -0.4, 1.2);
     }
-    flash(X.set(x, waterY, z), 9, SPLASH_TIME, 1.1, 0.12, 4, 0.75);
+    flash(X.set(x, waterY, z), 2.2, SPLASH_TIME, 1.1, 0.12, 4, 0.75);
   }
 
   const hatch = level?.dispenser?.position ?? [-1, 3, 4.5];

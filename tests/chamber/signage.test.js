@@ -7,7 +7,7 @@ import { level } from '../../src/level.js';
 import { createChamber } from '../../src/chamber/index.js';
 import { tryPlace } from '../../src/sim/placement.js';
 import {
-  createSignage, objectiveFor, glitchSchedule, glitchAt, backlight, ledData, FONT, OBJECTIVES, TICKER, TICKER_SPEED, GLITCH,
+  createSignage, objectiveFor, glitchSchedule, glitchAt, backlight, ledData, FONT, OBJECTIVES, DISTANT_OBJECTIVES, LED_W, TICKER, TICKER_SPEED, GLITCH,
 } from '../../src/chamber/signage.js';
 
 const solid = (id) => level.solids.find((s) => s.id === id);
@@ -161,4 +161,15 @@ test('update allocates nothing per frame', () => {
   // float written to them (16 B each, ~8 per frame). A per-frame object or array adds 40+ B.
   const perFrame = (process.memoryUsage().heapUsed - before) / 20000;
   assert.ok(perFrame < 160, `${perFrame.toFixed(1)} bytes per update`);
+});
+
+test('distant objective glyphs are present in the LED atlas', () => {
+  const { data } = ledData();
+  assert.equal(DISTANT_OBJECTIVES.length, OBJECTIVES.length);
+  DISTANT_OBJECTIVES.forEach((word, i) => {
+    assert.ok(word.length >= 4 && word.length <= 5);
+    for (const ch of word) assert.ok(FONT[ch], ch);
+    const row = 128 + i * 8;
+    assert.ok(data.subarray(row * LED_W, (row + 7) * LED_W).some(Boolean), word);
+  });
 });

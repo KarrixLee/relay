@@ -26,6 +26,7 @@ const body = position => ({p:v(position), velocity:new Vector3(), grounded:false
 const pose = b => ({position:b.p.toArray(), quaternion:b.q.toArray()});
 const describe = b => ({...pose(b),velocity:b.velocity.toArray(), grounded:b.grounded});
 const distance = (p,h) => p.clone().sub(v(h.center)).dot(v(h.normal));
+const normalExtent = (half,h) => Math.abs(h.normal[0])*half[0]+Math.abs(h.normal[1])*half[1]+Math.abs(h.normal[2])*half[2];
 const overlaps = (p,h,box) => xyz.every((k,i)=>p[k]-h[i]<box.max[i]-1e-6 && p[k]+h[i]>box.min[i]+1e-6);
 const wrap = a => Math.atan2(Math.sin(a),Math.cos(a));
 
@@ -182,8 +183,10 @@ export function createSimulation(level, options={}) {
     const hit=raycast(level,o.toArray(),d.toArray(),blockers());
     const point=hit?hit.point:o.clone().addScaledVector(d,50).toArray(), normal=hit?[...hit.normal]:null;
     const bodies=cell?.phase==='free'?[player,cell]:[player];
-    const busy=slots.every(Boolean)&&slots.some(({host:h})=>bodies.some(b=>
-      Math.abs(distance(b.p,h))<(b===player && h.normal[1] ? .9 : .3)-EPS && fits(b.p,h,b===player)));
+    const busy=slots.every(Boolean)&&slots.some(({host:h})=>bodies.some(b=>{
+      const half=b===player?dims:cellHalf(b.q);
+      return Math.abs(distance(b.p,h))<normalExtent(half,h)-EPS && fits(b.p,h,b===player);
+    }));
     const h=!busy&&tryPlace(level,o.toArray(),d.toArray(),slots[1-slot]?.host,blockers());
     if(!h){event('invalid','player',point,{slot,normal});shot('rejected',point,normal);return;}
     const replaced=!!slots[slot];
@@ -205,10 +208,11 @@ export function createSimulation(level, options={}) {
       if(slots.every(Boolean)) {
         for(const a of slots){
           const h=a.host, d=distance(b.p,h), vn=step.dot(v(h.normal));
-          if(d< -EPS || d>Math.abs(vn)+(h.normal[1]?extent[1]:extent[0])+EPS) continue;
+          const depth=normalExtent(extent,h);
+          if(d< -EPS || d>Math.abs(vn)+depth+EPS) continue;
           const end=b.p.clone().addScaledVector(step,vn<0?clamp(-d/vn,0,1):1);
           if(!fits(end,h,isPlayer)) {
-            if(d>=(h.normal[1]?extent[1]:extent[0])-EPS || !fits(b.p,h,isPlayer)) continue;
+            if(d>=depth-EPS || !fits(b.p,h,isPlayer)) continue;
             // Already straddling: stop at the rim instead of leaking through the host.
             const normal=v(h.normal);
             if(h.normal[1]){
@@ -219,7 +223,15 @@ export function createSimulation(level, options={}) {
               step.addScaledVector(right,-step.dot(right));
               b.velocity.addScaledVector(right,-b.velocity.dot(right));
               if(!fits(b.p.clone().add(step),h,isPlayer)){
-                b.velocity.y=step.y=0;
+                // A released cell straddling the sill used to hover here indefinitely.
+                // Slide its remaining fall out over the lip, then resume free fall.
+                // Keep inward travel intact when it would cross the plane this tick.
+                if(free && step.y<0 && d+vn>0){
+                  const clear=depth-d;
+                  step.addScaledVector(normal,Math.max(0,Math.min(-step.y,clear)-vn));
+                  step.y=0;
+                  if(vn<0)b.velocity.addScaledVector(normal,-b.velocity.dot(normal));
+                } else b.velocity.y=step.y=0;
               }
             }
           }

@@ -103,7 +103,8 @@ varying float vV; varying float vA;
 void main() {
   float a = pow(1.0 - abs(vV), 2.0) * vA;
   if (a < 0.003) discard;
-  gl_FragColor = vec4(vec3(0.04, 0.28, 0.26) * a, 1.0);
+  // Retain a cool guide-light trail without flooding the dark window with cyan.
+  gl_FragColor = vec4(vec3(0.055, 0.15, 0.14) * a, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`;

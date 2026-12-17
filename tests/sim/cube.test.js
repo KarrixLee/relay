@@ -279,3 +279,21 @@ test('aiming straight at the cell is still blocked by the cell', () => {
   assert.equal(s.slots[1], null);
   assert.ok(c.events.some(e => e.kind === 'shot' && e.result === 'rejected'));
 });
+
+for(const [z, floor] of [[4.3,2],[4.6,0]]) test(`dropping across a wall rim at z=${z} leaves the link replaceable`,()=>{
+  const c=linked();
+  c.walk(-4,5.8);
+  c.walk(-4,z);
+  c.tick({},30);
+  const drop=c.tick({usePressed:true});
+  assert.equal(drop.held,false);
+  assert.ok(Math.abs(drop.cell.position[2]-(floor===2?-9:3))<.31, 'cell at the mouth of the opening');
+  c.tick({},40);
+  const busy=c.aim(level.hosts[2].center,{fireSlot:0});
+  assert.equal(busy.slots[0].hostId,'A','link protected while collision bounds straddle the host');
+  const s=c.tick({},199);
+  assert.ok(s.cell.grounded,'cell settles clear of the bottom rim');
+  assert.ok(Math.abs(cellBounds(s.cell).min.y-floor)<MM);
+  assert.ok(solidPenetration(s.cell)<MM);
+  assert.equal(c.aim(level.hosts[2].center,{fireSlot:0}).slots[0].hostId,'C');
+});

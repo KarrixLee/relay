@@ -31,6 +31,7 @@ export const OBJECTIVES = [
   ['TEST', 'COMPLETE'],
   ['REPLACEMENT', 'CELL INBOUND'],
 ];
+export const DISTANT_OBJECTIVES = ['LINK', 'CARRY', 'PLACE', 'EXIT', 'DONE', 'WAIT'];
 const STEP = [1, 2, 3, 4, 5, 2];
 export const TICKER = 'TEST CELL 01 \u00b7 EXPERIMENT IN PROGRESS \u00b7 KEEP CLEAR OF LIQUID HAZARD \u00b7 ONE ENERGY CELL PER SUBJECT \u00b7 PORTALS BOND TO WHITE PANELS ONLY \u00b7 OBSERVATION IN EFFECT \u00b7 ';
 export const TICKER_SPEED = 24; // dots per second
@@ -114,7 +115,7 @@ export const FONT = {
   8: '0E11110E11110E', 9: '0E11110F01020C', ' ': '00000000000000', '\u00b7': '0000040E040000', '/': '00010204081000',
   '-': '0000001F000000', '.': '00000000000C0C', ':': '000C0C000C0C00', '!': '04040404040004',
 };
-export const LED_W = 1024, LED_H = 128, TICKER_ROW = 100;
+export const LED_W = 1024, LED_H = 192, TICKER_ROW = 100;
 
 function blit(data, text, x0, row) {
   for (const ch of text) {
@@ -131,6 +132,7 @@ export function ledData() {
   const data = new Uint8Array(LED_W * LED_H);
   OBJECTIVES.forEach((lines, i) => lines.forEach((t, j) => blit(data, t, Math.floor((76 - (t.length * 6 - 1)) / 2), i * 16 + j * 8)));
   blit(data, TICKER, 0, TICKER_ROW);
+  DISTANT_OBJECTIVES.forEach((t, i) => blit(data, t, 0, 128 + i * 8));
   return { data, tickerLen: TICKER.length * 6 };
 }
 
@@ -330,12 +332,14 @@ float backlit(vec2 uv) {
 
 const VERT = /* glsl */ `
 varying vec2 vUv;
+varying vec3 vWorld;
 #ifdef TILES
 attribute float aTile;
 varying float vTile;
 #endif
 void main() {
   vUv = uv;
+  vWorld = (modelMatrix * vec4(position, 1.0)).xyz;
 #ifdef TILES
   vTile = aTile;
 #endif
@@ -346,6 +350,7 @@ const FACE_FRAG = /* glsl */ `
 uniform sampler2D uMap, uLed;
 uniform float uTime, uBright, uSeed, uTicker, uTickLen, uStep, uMix, uFaceU;
 uniform vec4 uGlitch; // roll, tear, split, phase
+varying vec3 vWorld;
 uniform vec2 uObj; // from, to
 uniform vec4 uInset, uTick; // metres x, y, w, h
 uniform vec2 uFace, uPitch; // face size; LED pitch (objective, ticker)
@@ -416,7 +421,9 @@ float dotShape(vec2 f, float aa) {
 }
 
 float textAt(float obj, vec2 c) {
-  float line = step(34.0, c.y), r = c.y - mix(25.0, 34.0, line);
+  // Taller glyphs make the objective readable across the chamber.
+  float line = step(30.0, c.y);
+  float r = floor((c.y - mix(18.0, 30.0, line)) / 1.5);
   if (r < 0.0 || r > 6.0 || c.x < 0.0 || c.x > 75.0) return 0.0;
   return texelFetch(uLed, ivec2(int(c.x), int(obj * 16.0 + line * 8.0 + r)), 0).r;
 }
@@ -426,14 +433,13 @@ vec2 objectiveLit(vec2 c) {
   float jit = hash(vec2(c.y, 7.0)) * 5.0, wipe = uMix * 92.0 - 8.0;
   float obj = c.x + jit < wipe ? uObj.y : uObj.x;
   vec2 lit = vec2(textAt(obj, c), 0.0);
-  if (c.x >= 2.0 && c.x <= 21.0 && c.y >= 2.0 && c.y <= 21.0) lit += picto(obj, ((c - 2.0) + 0.5) / 10.0 * vec2(1.0, -1.0) + vec2(-1.0, 1.0), uTime);
+  if (c.x >= 2.0 && c.x <= 21.0 && c.y >= 2.0 && c.y <= 15.0) lit += picto(obj, vec2((c.x - 1.5) / 10.0 - 1.0, 1.0 - (c.y - 1.5) / 7.0), uTime);
   // step pips
   float k = floor((c.x - 52.0) / 5.0);
   if (k >= 0.0 && k < 5.0 && mod(c.x - 52.0, 5.0) < 3.0 && c.y >= 9.0 && c.y <= 11.0) {
     float cur = step(abs(k - (uStep - 1.0)), 0.1);
     lit.x += k < uStep ? mix(1.0, 0.35 + 0.65 * step(0.5, fract(uTime * 1.4)), cur) : 0.0;
   }
-  if (c.x == 37.0 && c.y >= 25.0 && c.y <= 31.0) lit = vec2(0.0); // dead column driver
   if (c == vec2(68.0, 37.0)) lit.y = step(0.4, hash(vec2(floor(uTime * 9.0), 3.0))); // stuck dot
   lit *= 1.0 - step(uMix, 0.999) * 0.6 * (1.0 - smoothstep(0.0, 3.0, abs(c.x + jit - wipe)));
   lit += step(uMix, 0.999) * (1.0 - smoothstep(0.0, 1.5, abs(c.x + jit - wipe))) * step(c.y, 42.0); // wipe bar
@@ -483,6 +489,19 @@ float inRect(vec2 p, vec4 r) {
   return 1.0 - smoothstep(-aa, aa, max(d.x, d.y));
 }
 
+// At chamber distance individual LED dots are too small to read. Use a large
+// solid glyph per pixel of the same font, centered in the objective screen.
+vec3 distantScreen(vec2 p) {
+  float obj = uMix < 0.5 ? uObj.x : uObj.y;
+  float len = obj == 1.0 || obj == 2.0 ? 5.0 : 4.0;
+  vec2 g = (p - uInset.xy) / uInset.zw * vec2(76.0, 43.0);
+  float width = (len * 6.0 - 1.0) * 2.2;
+  vec2 cell = floor(vec2((g.x - (76.0 - width) * 0.5) / 2.2, (g.y - 5.75) / 4.5));
+  float lit = 0.0;
+  if (cell.x >= 0.0 && cell.x < len * 6.0 - 1.0 && cell.y >= 0.0 && cell.y < 7.0)
+    lit = texelFetch(uLed, ivec2(int(cell.x), int(128.0 + obj * 8.0 + cell.y)), 0).r;
+  return vec3(0.009, 0.016, 0.019) + uTeal * lit * 1.7;
+}
 void main() {
   vec2 uv = vUv, p = vec2(uv.x, 1.0 - uv.y) * uFace;
   vec3 film = texture2D(uMap, vec2(uv.x * uFaceU, uv.y)).rgb;
@@ -494,7 +513,11 @@ void main() {
   float sat = (mx - min(film.r, min(film.g, film.b))) / max(mx, 1e-4);
   vec3 col = film * bl * mix(2.2, 1.1, sat); // dyed film transmits less: keeps teal/amber saturated under AgX
   float mi = inRect(p, uInset), mt = inRect(p, uTick);
-  if (mi > 0.0) col = mix(col, screen(p, false), mi);
+  if (mi > 0.0) {
+    float farView = smoothstep(7.0, 9.0, distance(cameraPosition, vWorld));
+    vec3 led = mix(screen(p, false), distantScreen(p), farView);
+    col = mix(col, led, mi);
+  }
   if (mt > 0.0) col = mix(col, screen(p, true), mt);
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
