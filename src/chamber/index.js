@@ -6,6 +6,7 @@ import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { createMaterials, MATERIAL_SPECS } from './materials.js';
 import { createProps, PAD_SOCKET, DOOR_SLOT } from './props.js';
 import { dressingPlacements, loadDressing, HDRI } from './dressing.js';
+import { buildGlass } from './glass.js';
 
 // Visual shell rules. Every panel front face sits exactly on a solid face; seams are recesses.
 export const PANEL_DEPTH = 0.05; // panel thickness; the dark backing box sits this far behind
@@ -276,7 +277,7 @@ export function cameraBookmarks(level) {
  * opts.loadTexture(url) → THREE.Texture (default TextureLoader).
  * opts.loadModel(url) → Promise<gltf> (default GLTFLoader); pass null to skip sourced dressing (tests).
  * opts.renderer enables the HDRI environment (PMREM). Paths are relative to game/index.html.
- * Returns { root, ready, update(snapshot, dt), cellMesh, doorMeshes, padMesh, water, bookmarks, materials, dispose() }.
+ * Returns { root, ready, update(snapshot, dt), cellMesh, doorMeshes, padMesh, water, glass, bookmarks, materials, dispose() }.
  * `ready` resolves once kits and the HDRI are in; the room is usable before that.
  */
 export function createChamber(scene, level, opts = {}) {
@@ -287,6 +288,7 @@ export function createChamber(scene, level, opts = {}) {
   buildShell(level, mats, root, disposables);
   buildCeiling(level, mats, root, disposables);
   const water = buildTrench(level, root, disposables);
+  const glass = buildGlass(level, mats, root, disposables);
   buildLights(level, root);
   const props = createProps(level, mats);
   root.add(...props.groups);
@@ -316,6 +318,7 @@ export function createChamber(scene, level, opts = {}) {
     doorMeshes: props.doorLeaves,
     padMesh: props.padPlate,
     water,
+    glass,
     bookmarks: cameraBookmarks(level),
     materials: mats,
     update(snapshot /* , dt: cosmetic motion hook, unused so far */) {
@@ -327,7 +330,7 @@ export function createChamber(scene, level, opts = {}) {
       const seen = new Set(disposables);
       root.traverse((o) => {
         if (o.geometry) seen.add(o.geometry);
-        if (o.material) seen.add(o.material);
+        for (const m of [o.material ?? []].flat()) seen.add(m); // glass meshes carry a material array
         o.dispose?.(); // lights and shadow maps
       });
       for (const t of mats.textures) seen.add(t);
