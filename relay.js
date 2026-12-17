@@ -1,3 +1,4 @@
+import { createService } from './src/chamber/service.js';
 import { addAccents } from './src/chamber/accents.js';
 import { createTool } from "./src/tool.js";
 import { AgXToneMapping, Color, DefaultLoadingManager, PCFSoftShadowMap, PerspectiveCamera, Scene, WebGLRenderer } from 'three';
@@ -44,12 +45,16 @@ const hud = createHUD();
 const tool = createTool(renderer, { low });
 const shots = createShotEffects(scene, camera, { low });
 const tether = createTether(scene, { low });
+const service = createService(chamber, level);
 const lifecycle = createLifecycleEffects(scene, { cellMesh: chamber.cellMesh, level, low });
 const liftFx = createLiftEffects(scene, { level, low });
 function resize() {
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
-  renderer.setPixelRatio(low ? 0.75 : Math.min(devicePixelRatio, 1.5));
+  // Both linked views allocate full-size targets. Bound total pixel work on large displays.
+  const pixelBudget = low ? 1_400_000 : 3_200_000;
+  const scale = Math.sqrt(pixelBudget / Math.max(1, innerWidth * innerHeight));
+  renderer.setPixelRatio(Math.min(devicePixelRatio, low ? 0.75 : 1.5, scale));
   renderer.setSize(innerWidth, innerHeight);
   views.resize(canvas.width, canvas.height);
 }
@@ -180,6 +185,7 @@ function frame(now) {
   camera.quaternion.fromArray(state.eye.quaternion);
   liftFx.update(state, frameInfo, camera); // adds the ride vibration to the camera
   camera.updateMatrixWorld();
+  service.update(state, frameInfo.dt);
   shots.update(state, frameInfo, camera);
   tether.update(state, frameInfo, camera);
   views.render(state, frameInfo);
