@@ -314,8 +314,9 @@ function buildTrench(level, root, disposables) {
 function buildLights(level, root, ceiling) {
   const lights = [];
   const add = (l, name) => { l.name = name; root.add(l); lights.push(l); return l; };
-  // cool sky, and a brighter ground term for the bounce off the pale walls onto the tiled ceiling
-  add(new THREE.HemisphereLight(0xe2ebf6, 0x7c8188, 1.45), 'light.bounce');
+  // sky term as before (the floor keeps its look); brighter ground term for the bounce off the
+  // pale walls onto the tiled ceiling
+  add(new THREE.HemisphereLight(0xe6edf5, 0x8a8f97, 1.35), 'light.bounce');
   const key = add(new THREE.DirectionalLight(0xf6f8ff, 3.6), 'light.overhead');
   key.position.set(3, 24, 7);
   key.target.position.set(0, 0, -1);
@@ -412,7 +413,7 @@ export function createChamber(scene, level, opts = {}) {
       pmrem.dispose();
       hdr.dispose();
       scene.environment = envTarget.texture;
-      scene.environmentIntensity = 0.6;
+      scene.environmentIntensity = 0.5;
     }),
   ]);
 
