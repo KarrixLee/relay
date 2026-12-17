@@ -36,7 +36,7 @@ test('each shot event starts exactly one effect, including rejected and blocked'
 for (const low of [false, true]) test(`pools never grow under 50 rapid shots (low=${low})`, () => {
   const { fx, camera, scene } = setup({ low });
   const children = scene.children.length;
-  const buffers = fx.stats.sparks.geometry.attributes.position.array;
+  const buffers = fx.stats.sparks.mesh.geometry.attributes.aA.array;
   const instances = fx.stats.quads.count;
   assert.equal(fx.stats.lightCount, low ? 1 : 2);
   for (let i = 0; i < 50; i++) {
@@ -47,9 +47,28 @@ for (const low of [false, true]) test(`pools never grow under 50 rapid shots (lo
   assert.equal(fx.stats.started, 50);
   assert.equal(fx.stats.effects.length, fx.stats.effectCap);
   assert.equal(scene.children.length, children);
-  assert.equal(fx.stats.sparks.geometry.attributes.position.array, buffers);
+  assert.equal(fx.stats.sparks.mesh.geometry.attributes.aA.array, buffers);
   assert.equal(fx.stats.quads.count, instances);
   assert.equal(scene.children.filter(o => o.isLight).length, fx.stats.lightCount);
   fx.dispose();
   assert.equal(scene.children.length, 0);
+});
+
+test('impacts emit sparks, embers, a ring and a heat glow; dt 0 freezes everything', () => {
+  const { fx, camera } = setup();
+  fx.update(snap, { events: [shot('placed')], dt: 1 / 60, time: 0 }, camera);
+  for (let i = 0; i < 8; i++) fx.update(snap, { events: [], dt: 1 / 60, time: 0 }, camera);
+  assert.equal(fx.stats.rings.emitted, 2, 'ring and heat glow');
+  const emitted = fx.stats.sparks.emitted;
+  assert.ok(emitted >= 70, `impact sparks ${emitted}`);
+  // Paused: no clock advance, no emission, nothing moves.
+  const alive = fx.stats.alive, time = fx.stats.sparks.uniforms.uTime.value;
+  for (let i = 0; i < 30; i++) fx.update(snap, { events: [], dt: 0, time: 0 }, camera);
+  assert.equal(fx.stats.sparks.uniforms.uTime.value, time);
+  assert.equal(fx.stats.sparks.emitted, emitted);
+  assert.equal(fx.stats.alive, alive);
+  // Rejected: a ring too, but no extra lights or pools.
+  fx.update(snap, { events: [shot('rejected', 1)], dt: 1 / 60, time: 0 }, camera);
+  for (let i = 0; i < 8; i++) fx.update(snap, { events: [], dt: 1 / 60, time: 0 }, camera);
+  assert.equal(fx.stats.rings.emitted, 4);
 });
