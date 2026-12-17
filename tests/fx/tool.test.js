@@ -110,3 +110,81 @@ test('reduced motion scales bob and sway to near zero', () => {
   };
   assert.ok(amp(true) < amp(false) * 0.12, `${amp(true)} vs ${amp(false)}`);
 });
+
+test('shroud flares, core kicks and rings whip round on a shot, then settle; revisions alone do nothing', () => {
+  const motion = createToolMotion({ reducedMotion: false });
+  const s = snap(), step = (events = [], dt = 1 / 60, over) => motion.update(over || s, { events, dt });
+  step([], 0);
+  for (let i = 0; i < 60; i++) step();
+  const rest = { ...motion.state, rings: motion.state.ringA };
+  assert.ok(Math.abs(rest.shroudL) < 1e-3 && Math.abs(rest.core) < 1e-4);
+  // Revision change without a shot: no articulation.
+  step([], 1 / 60, snap({ slots: [{ revision: 9 }, null] }));
+  assert.ok(Math.abs(motion.state.shroudL) < 1e-3 && Math.abs(motion.state.core) < 1e-4 && motion.state.recoil === 0);
+  step([{ kind: 'shot', slot: 0, result: 'placed' }]);
+  let peakOpen = 0, peakCore = 0, peakRecoil = 0;
+  const ringStart = motion.state.ringA;
+  for (let i = 0; i < 12; i++) {
+    step();
+    peakOpen = Math.max(peakOpen, motion.state.shroudL);
+    peakCore = Math.max(peakCore, motion.state.core);
+    peakRecoil = Math.max(peakRecoil, motion.state.position.z);
+  }
+  assert.ok(peakOpen > 0.2, `shroud opened ${peakOpen}`);
+  assert.ok(peakCore > 0.015, `core kicked ${peakCore}`);
+  assert.ok(peakRecoil > 0.05, `recoil travel ${peakRecoil}`);
+  assert.ok(motion.state.ringA - ringStart > 1.5, 'rings spun up');
+  // Settles: recoil within 200 ms, shroud back to rest within half a second.
+  for (let i = 0; i < 2; i++) step();
+  assert.ok(Math.abs(motion.state.position.z) < 0.006, `recoil settled ${motion.state.position.z}`);
+  for (let i = 0; i < 20; i++) step();
+  assert.ok(Math.abs(motion.state.shroudL) < 0.01 && Math.abs(motion.state.core) < 0.002);
+});
+
+test('carrying opens the shroud partway and spins the rings faster; dt 0 freezes the mechanism', () => {
+  const motion = createToolMotion({ reducedMotion: false });
+  const held = snap({ held: true });
+  motion.update(held, { events: [], dt: 0 });
+  for (let i = 0; i < 120; i++) motion.update(held, { events: [], dt: 1 / 60 });
+  assert.ok(motion.state.shroudL > 0.08 && motion.state.shroudL < 0.25, `carry shroud ${motion.state.shroudL}`);
+  const a0 = motion.state.ringA;
+  motion.update(held, { events: [], dt: 1 / 60 });
+  assert.ok(motion.state.ringA - a0 > 0.08, 'hum rotation ~7 rad/s');
+  const frozen = JSON.stringify(motion.state);
+  for (let i = 0; i < 10; i++) motion.update(held, { events: [], dt: 0 });
+  assert.equal(JSON.stringify(motion.state), frozen);
+});
+
+test('rejected kicks less, blocked stutters, reduced motion halves the kick', () => {
+  const peak = (result, reducedMotion = false) => {
+    const motion = createToolMotion({ reducedMotion });
+    motion.update(snap(), { events: [], dt: 0 });
+    motion.update(snap(), { events: [{ kind: 'shot', slot: 0, result }], dt: 1 / 60 });
+    let p = 0;
+    for (let i = 0; i < 12; i++) p = Math.max(p, motion.update(snap(), { events: [], dt: 1 / 120 }).position.z);
+    return p;
+  };
+  const placed = peak('placed'), rejected = peak('rejected'), blocked = peak('blocked');
+  assert.ok(rejected < placed && rejected > placed * 0.6, `${rejected} vs ${placed}`);
+  assert.ok(blocked < placed * 0.4);
+  assert.ok(peak('placed', true) < placed * 0.6);
+});
+
+test('rapid fire vents pooled puffs; a single shot and dt 0 do not', () => {
+  const renderer = fakeRenderer();
+  const tool = createTool(renderer, {});
+  const s = snap(), shot = { kind: 'shot', slot: 0, result: 'placed', position: [0, 1, 0], normal: [0, 0, 1] };
+  let time = 0;
+  const frame = (events = [], dt = 1 / 60) => tool.render(s, { events, dt, time: (time += dt) }, true);
+  frame([], 0);
+  frame([shot]);
+  for (let i = 0; i < 60; i++) frame();
+  assert.equal(tool.vents.emitted, 0, 'one shot does not vent');
+  for (let i = 0; i < 8; i++) { frame([shot]); for (let k = 0; k < 5; k++) frame(); }
+  for (let i = 0; i < 30; i++) frame();
+  const n = tool.vents.emitted;
+  assert.ok(n > 5 && n <= 200, `vented ${n}`);
+  for (let i = 0; i < 30; i++) frame([], 0);
+  assert.equal(tool.vents.emitted, n);
+  tool.dispose();
+});
