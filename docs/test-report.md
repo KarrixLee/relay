@@ -12,3 +12,20 @@ Run `npm ci`, `npm test`, `npm run build`, then `~/.pch/bin/pch check game --ser
 ## Limits
 
 The chamber is a desktop prototype. The simulation sweeps an axis-aligned player box, approximates rim fit, and holds the cell at a constrained target. Player-to-cell pushing, a split mesh across the seam, smooth reorientation after a vertical link, nested portal views and a full rigid-body solver are outstanding. Only three marked white surfaces accept shots. Ceiling shots are disabled. Water is static. Audio, player preference controls, a first-time player test, and hardware comparisons remain open. No publication or paid render was requested.
+
+## Effects and physics polish pass (baseline eee5d03)
+
+### Automated
+- `npm test`: 100 tests pass. New suites cover cube contact (horizontal, −30/−45/−60° releases, wall, after a portal, on the plate, re-pickup), jump tuning, the shot event contract, the dispenser state machine with a 30-cycle one-cube ledger, viewmodel springs, pooled shot effects, the grab tether, cube lifecycle effects, portal timelines, glass and the dispenser rig. Worst cube penetration measured is 0.0000 mm; the old carry release sank 13.9 mm.
+- `npm run build` passes. `pch check game --seconds 15`: no console errors, every request served, 60 fps over 10.4 s, no frame over 17 ms. The longest main-thread hold was 2.3 s, at load: chamber shader compilation plus the portal-pass warm-up, so the first portal pair no longer stalls.
+
+### Scripted end-to-end runs (headless Chrome through pch check)
+A harness drove the real modules and frame loop with scripted input; it is not kept in the repository. Every scene had a clean console and held 60 fps with no frame over 17 ms:
+- linked pair; rejected shot (both portals kept, splash at the true hit point); carry with tether; 45° downward release (cube rests at y 0.3000); button dissolve; delivery (cube visible falling in the tube); water dissolve with splash and automatic replacement; close view through a portal.
+- full solve: carry through the portal (one transfer per body), plate powered, door fully open, win, reset, replay.
+- 30-cycle soak, pressing the button twice per cycle: 30 accepted, 30 refused while busy, 30 of each state change; geometries, textures, programs and scene objects identical before and after.
+
+### Not verified
+- Interactive play in a real browser with mouse and keyboard: the Chrome extension could not reach the local server in this session. Feel (jump, carry spring, weapon sway) needs a human pass.
+- Retina-size performance in the real game; the views agent measured 7.8 ms average GPU at 2268×1418 in its harness only.
+- Sound remains out of scope.
