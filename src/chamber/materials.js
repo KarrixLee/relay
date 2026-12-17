@@ -21,7 +21,7 @@ export const MATERIAL_SPECS = {
   ceiling: { maps: set('metalWalkway013', 'metalwalkway013', METAL), tile: 1, color: 0xffffff, roughness: 1, metalness: 1, detail: 0 },
   // drop-in acoustic tiles; UVs pick one 6x6 texture cell per tile (index.js buildCeiling).
   // They face away from the key, so a faint emissive stands in for bounce off the diffusers.
-  ceilingTile: { maps: set('officeCeiling001', 'officeceiling001'), tile: 3.6, color: 0xf0f2f5, roughness: 1, metalness: 0, detail: 0, emissive: 0x3a3e44 },
+  ceilingTile: { maps: set('officeCeiling001', 'officeceiling001'), tile: 3.6, color: 0xd8dce2, roughness: 1, metalness: 0, detail: 0, emissive: 0x1d2024 },
   // smooth coated metal for small props (plate texture reads as a grid at 0.6 m)
   coated: { maps: {}, tile: 1, color: 0x30343a, roughness: 0.42, metalness: 0.7, detail: 0 },
   seam: { maps: {}, tile: 1, color: 0x0d0f12, roughness: 0.9, metalness: 0.3, detail: 0 },
