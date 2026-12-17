@@ -86,43 +86,100 @@ function buildDoor(door, mats) {
   return { group: g, leaves };
 }
 
-// Flush light strip from the pad socket to the door, plus a lock ring above the door.
-function buildIndicators(level, glow) {
+// Floor dots from the pad socket to the door: centres along the strip's old L-shaped route.
+const DOT_STEP = 0.45, DOT_R = 0.075;
+export function trailPoints(level) {
+  const [px, , pz] = level.pad.position;
+  const [dx, , dz] = level.door.position;
+  const legs = [[px - PAD_SOCKET / 2 - 0.2, pz, dx, pz], [dx, pz, dx, dz + 0.45]];
+  const out = [];
+  legs.forEach(([x0, z0, x1, z1], leg) => {
+    const n = Math.max(1, Math.round(Math.hypot(x1 - x0, z1 - z0) / DOT_STEP));
+    for (let k = leg ? 1 : 0; k <= n; k++) out.push([x0 + ((x1 - x0) * k) / n, z0 + ((z1 - z0) * k) / n]); // the corner dot once
+  });
+  return out;
+}
+
+// Inset discs: an instanced metal bezel plus an instanced glass core. The core colour is a
+// shader of uProgress (dots lit so far), so lighting up in sequence costs one uniform per frame.
+function buildTrail(level, mats) {
+  const pts = trailPoints(level);
+  const y = level.pad.position[1];
+  const bezelGeo = new THREE.RingGeometry(DOT_R * 0.92, DOT_R * 1.45, 32).rotateX(-Math.PI / 2);
+  const coreGeo = new THREE.CircleGeometry(DOT_R, 32).rotateX(-Math.PI / 2);
+  coreGeo.setAttribute('aIndex', new THREE.InstancedBufferAttribute(new Float32Array(pts.map((_, i) => i)), 1));
+  const bezelMat = mats.trim.clone();
+  bezelMat.name = 'trailBezel';
+  const uniforms = {
+    uProgress: { value: 0 }, uHead: { value: 0 },
+    uIdle: { value: new THREE.Color(0x5a1410).multiplyScalar(0.9) },
+    uOn: { value: POWERED.clone().multiplyScalar(1.5) },
+  };
+  const coreMat = new THREE.MeshBasicMaterial({ name: 'trailGlow' });
+  coreMat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, uniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float aIndex;\nvarying float vIndex;\nvarying vec2 vDot;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvIndex = aIndex;\nvDot = uv;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uProgress, uHead;\nuniform vec3 uIdle, uOn;\nvarying float vIndex;\nvarying vec2 vDot;')
+      .replace('vec4 diffuseColor = vec4( diffuse, opacity );', `
+  float on = clamp(uProgress - vIndex, 0.0, 1.0);
+  float head = uHead * exp(-pow((uProgress - vIndex - 0.5) * 1.3, 2.0));
+  float r = length(vDot - 0.5) * 2.0;
+  vec3 glow = mix(uIdle, uOn, on) * (1.0 + 1.6 * head) * (1.15 - 0.55 * r * r);
+  vec4 diffuseColor = vec4(mix(glow, vec3(0.015), smoothstep(0.72, 0.86, r)), opacity);`);
+  };
+  coreMat.customProgramCacheKey = () => 'trail-dots';
+  for (const m of [bezelMat, coreMat]) Object.assign(m, { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  const m4 = new THREE.Matrix4();
+  const inst = (geo, mat, name, lift) => {
+    const im = new THREE.InstancedMesh(geo, mat, pts.length);
+    pts.forEach(([x, z], i) => im.setMatrixAt(i, m4.makeTranslation(x, y + lift, z)));
+    im.name = name;
+    im.receiveShadow = true;
+    im.computeBoundingSphere();
+    return im;
+  };
+  const g = new THREE.Group();
+  g.name = 'indicator.trail';
+  const dots = inst(coreGeo, coreMat, 'indicator.trailDots', 0.002);
+  dots.userData.progress = uniforms.uProgress; // dots lit so far (tests, debug)
+  g.add(inst(bezelGeo, bezelMat, 'indicator.trailBezel', 0.0015), dots);
+  return { group: g, uniforms, count: pts.length };
+}
+
+// Dots from the pad to the door, plus a lock ring above the door.
+function buildIndicators(level, mats, glow) {
   const g = new THREE.Group();
   g.name = 'indicators';
-  const [px, py, pz] = level.pad.position;
+  const trail = buildTrail(level, mats);
+  g.add(trail.group);
   const [dx, , dz] = level.door.position;
-  const y = py + 0.002, w = 0.08, edge = PAD_SOCKET / 2;
-  const strip = (x0, z0, x1, z1, i) => {
-    const s = new THREE.Mesh(new THREE.BoxGeometry(Math.abs(x1 - x0) || w, 0.004, Math.abs(z1 - z0) || w), glow);
-    s.name = `indicator.strip${i}`;
-    s.position.set((x0 + x1) / 2, y, (z0 + z1) / 2);
-    g.add(s);
-  };
-  strip(px - edge, pz, dx - w / 2, pz, 0);
-  strip(dx, pz - w / 2, dx, dz + 0.3, 1);
   const lock = new THREE.Mesh(new THREE.RingGeometry(0.22, 0.3, 40), glow);
   lock.name = 'indicator.lock';
   const front = dz + (level.door.depth ?? 0.5) / 2 + 0.01;
   lock.position.set(dx, level.door.position[1] + level.door.height + 0.6, front);
   g.add(lock);
-  return g;
+  return { group: g, trail };
 }
+
+// Sequence speeds in dots per second: a quick travelling switch-on, a slightly quicker fade-out.
+const TRAIL_ON_RATE = 16, TRAIL_OFF_RATE = 22;
 
 export function createProps(level, mats) {
   const glow = (name) => new THREE.MeshStandardMaterial({ name, color: 0x101214, emissive: IDLE, emissiveIntensity: 1.5, roughness: 0.3 });
-  const cellGlow = glow('cellGlow'), padGlow = glow('padGlow'), pathGlow = glow('pathGlow');
-  pathGlow.polygonOffset = true;
-  pathGlow.polygonOffsetFactor = -2;
+  const cellGlow = glow('cellGlow'), padGlow = glow('padGlow'), lockGlow = glow('lockGlow');
 
   const cell = buildCell(level.cell.size ?? 0.6, mats, cellGlow);
   cell.position.fromArray(level.cell.position);
   const pad = buildPad(level.pad, mats, padGlow);
   const door = buildDoor(level.door, mats);
-  const indicators = buildIndicators(level, pathGlow);
+  const indicators = buildIndicators(level, mats, lockGlow);
+  const trail = indicators.trail;
 
   let powered = null;
-  function update(snapshot) {
+  function update(snapshot, dt = 0) {
     // no body while the dispenser destroys a cell: hide it rather than leave a ghost
     cell.visible = snapshot.cell !== null;
     if (snapshot.cell) {
@@ -136,12 +193,15 @@ export function createProps(level, mats) {
     }
     if (snapshot.powered != null && snapshot.powered !== powered) {
       powered = snapshot.powered;
-      for (const m of [cellGlow, padGlow, pathGlow]) {
+      for (const m of [cellGlow, padGlow, lockGlow]) {
         m.emissive.copy(powered ? POWERED : IDLE);
         m.emissiveIntensity = powered ? 3 : 1.5;
       }
     }
+    const p = trail.uniforms.uProgress, target = powered ? trail.count : 0;
+    p.value = target > p.value ? Math.min(target, p.value + TRAIL_ON_RATE * dt) : Math.max(target, p.value - TRAIL_OFF_RATE * dt);
+    trail.uniforms.uHead.value = target > p.value ? 1 : 0;
   }
 
-  return { cell, pad: pad.group, padPlate: pad.plate, doorLeaves: door.leaves, groups: [cell, pad.group, door.group, indicators], update };
+  return { cell, pad: pad.group, padPlate: pad.plate, doorLeaves: door.leaves, groups: [cell, pad.group, door.group, indicators.group], trail, update };
 }
