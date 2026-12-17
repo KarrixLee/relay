@@ -216,3 +216,13 @@ test('sourced kit pieces exist, stay out of walkable air and inside the room', (
     assert.ok(room.clone().expandByScalar(0.01).containsBox(box), `${p.node} at ${p.position} pokes into a wall`);
   }
 });
+
+test('cell mesh hides while no cell body exists and returns with one', () => {
+  const { chamber } = build();
+  chamber.update({ cell: null });
+  assert.equal(chamber.cellMesh.visible, false);
+  chamber.update({ cell: { position: [0, 1, 0], quaternion: [0, 0, 0, 1] } });
+  assert.equal(chamber.cellMesh.visible, true);
+  chamber.update({ padDepth: 0 }); // a snapshot without a cell field keeps it visible
+  assert.equal(chamber.cellMesh.visible, true);
+});

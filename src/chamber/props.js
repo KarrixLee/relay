@@ -123,6 +123,8 @@ export function createProps(level, mats) {
 
   let powered = null;
   function update(snapshot) {
+    // no body while the dispenser destroys a cell: hide it rather than leave a ghost
+    cell.visible = snapshot.cell !== null;
     if (snapshot.cell) {
       cell.position.fromArray(snapshot.cell.position);
       if (snapshot.cell.quaternion) cell.quaternion.fromArray(snapshot.cell.quaternion);

@@ -114,10 +114,11 @@ function reset() {
   until = 0;
 }
 const feedback = {
+  button: 'Dispenser busy',
   invalid: 'Aim inside a clear white panel',
   blocked: 'Release the cell before firing',
   fall: 'Recovered at entrance',
-  lost: 'Cell returned to the entrance',
+  lost: 'Cell lost · delivering a replacement',
   powered: 'Exit powered',
 };
 function advance() {
@@ -134,7 +135,7 @@ function advance() {
   state = sim.snapshot();
   for (const event of state.events) {
     frameEvents.push(event);
-    if (feedback[event.kind]) notify(feedback[event.kind]);
+    if (feedback[event.kind] && !(event.kind === 'button' && event.accepted)) notify(feedback[event.kind]);
     if (event.kind === 'fire') until = 0;
   }
 }
