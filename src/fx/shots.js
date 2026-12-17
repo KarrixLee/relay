@@ -131,20 +131,20 @@ export function createShotEffects(scene, camera, opts = {}) {
     const streaks = Math.round((placed ? 18 : 22) * scale);
     for (let i = 0; i < streaks; i++) {
       sp.x = a.x; sp.y = a.y; sp.z = a.z;
-      scatter(e, (placed ? 1.6 : 2.2) + rand() * (placed ? 3.5 : 4.5), 0.55);
+      scatter(e, (placed ? 0.8 : 1.0) + rand() * (placed ? 1.4 : 1.8), 1.2); // reach = speed / drag, about 0.45 m
       tint(e, rand() * (placed ? 0.6 : 0.9), 2.2);
       sp.life = 0.18 + rand() * (placed ? 0.3 : 0.28); sp.size = 0.025 + rand() * 0.02;
-      sp.drag = 2.4; sp.gravity = 0.6; sp.stretch = 0.05; sp.flicker = placed ? 0.15 : 0.7;
+      sp.drag = 5; sp.gravity = 0.35; sp.stretch = 0.04; sp.flicker = placed ? 0.15 : 0.7;
       sparks.emit();
     }
     // embers: slow, falling, flickering, long-lived
     const embers = Math.round((placed ? 6 : 4) * scale);
     for (let i = 0; i < embers; i++) {
-      sp.x = a.x + (rand() - 0.5) * 0.3; sp.y = a.y + (rand() - 0.5) * 0.3; sp.z = a.z + (rand() - 0.5) * 0.3;
-      scatter(e, 0.4 + rand() * 1.6, 0.8);
+      sp.x = a.x + (rand() - 0.5) * 0.12; sp.y = a.y + (rand() - 0.5) * 0.12; sp.z = a.z + (rand() - 0.5) * 0.12;
+      scatter(e, 0.2 + rand() * 0.6, 1.2);
       tint(e, placed ? 0.25 : 0.6, placed ? 1.1 : 0.8);
       sp.life = 0.9 + rand() * 1.1; sp.size = 0.035 + rand() * 0.02;
-      sp.drag = 0.8; sp.gravity = 0.25; sp.stretch = 0.02; sp.flicker = 0.6;
+      sp.drag = 2; sp.gravity = 0.2; sp.stretch = 0.02; sp.flicker = 0.6;
       sparks.emit();
     }
     // expanding ring on the surface (camera-facing without a normal)
