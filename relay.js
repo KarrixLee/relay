@@ -10,6 +10,9 @@ import { createHUD } from './src/hud.js';
 import { createShotEffects } from './src/fx/shots.js';
 import { createTether } from './src/fx/tether.js';
 import { createLifecycleEffects } from './src/fx/lifecycle.js';
+import { createLifts } from './src/chamber/lift.js';
+import { createLiftEffects } from './src/fx/lift.js';
+import { runOver } from './src/sim/lift.js';
 
 const renderer = new WebGLRenderer({ antialias: true });
 const low = new URLSearchParams(location.search).has('lowq');
@@ -25,14 +28,17 @@ const camera = new PerspectiveCamera(70, 1, 0.025, 100);
 const chamber = createChamber(scene, level, { renderer });
 const dispenser = createDispenser(level, { low, materials: chamber.materials });
 scene.add(dispenser.group);
+const lifts = createLifts(level, { low, materials: chamber.materials });
+scene.add(lifts.group);
 const updateAccents = addAccents(chamber, level);
-const sim = createSimulation(level);
+const sim = createSimulation(level, { arrival: true });
 const views = createViews(renderer, scene, camera, { low });
 const hud = createHUD();
 const tool = createTool(renderer, { low });
 const shots = createShotEffects(scene, camera, { low });
 const tether = createTether(scene, { low });
 const lifecycle = createLifecycleEffects(scene, { cellMesh: chamber.cellMesh, level, low });
+const liftFx = createLiftEffects(scene, { level, low });
 function resize() {
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
@@ -88,7 +94,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) pause
 canvas.addEventListener('contextmenu', e => e.preventDefault());
 canvas.addEventListener('mousedown', e => {
   if (!active) {
-    if (state.won) reset();
+    if (runOver(state)) reset();
     start();
   } else if (dragMode) dragging = true;
   else if (e.button === 0 || e.button === 2) presses.push(e.button ? 'KeyF' : 'KeyQ');
@@ -117,6 +123,7 @@ function reset() {
   frameEvents.length = 0;
   until = 0;
 }
+const hudView = {}, NOT_WON = { won: false }; // the HUD sees the win once the exit cab has gone
 const feedback = {
   button: 'Dispenser busy',
   invalid: 'Aim inside a clear white panel',
@@ -148,26 +155,33 @@ function frame(now) {
   lastTime = now;
   if (active) {
     accumulator += elapsed;
-    while (accumulator >= dt && !state.won) {
+    // With lifts the win lets the exit cab close and drop away before the run is over.
+    while (accumulator >= dt && !runOver(state)) {
       advance();
       accumulator -= dt;
     }
-    if (state.won) pause();
+    if (runOver(state)) pause();
   }
   const frameInfo = { events: frameEvents, dt: active ? elapsed : 0, time: now / 1000 };
   chamber.update(state, frameInfo.dt);
   dispenser.update(state, frameInfo);
+  lifts.update(state, frameInfo);
   lifecycle.update(state, frameInfo);
   updateAccents(state, frameInfo.dt);
   camera.position.fromArray(state.eye.position);
   camera.quaternion.fromArray(state.eye.quaternion);
+  liftFx.update(state, frameInfo, camera); // adds the ride vibration to the camera
   camera.updateMatrixWorld();
   shots.update(state, frameInfo, camera);
   tether.update(state, frameInfo, camera);
   views.render(state, frameInfo);
   if (active) tool.render(state, frameInfo, active);
   frameEvents.length = 0;
-  hud.update(state, active, now < until ? message : '');
+  // Riding locks the controls: say why, and hold the completion screen until the cab has gone.
+  const over = runOver(state), riding = state.lifts.arrival.phase === 'arriving' || (state.won && !over);
+  const hint = state.lifts.arrival.phase === 'arriving' ? 'Lift arriving' : riding ? 'Transfer complete · descending' : '';
+  const shown = state.won && !over ? Object.assign(hudView, state, NOT_WON) : state;
+  hud.update(shown, active, hint || (now < until ? message : ''));
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

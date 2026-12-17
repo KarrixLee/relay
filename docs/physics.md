@@ -52,6 +52,30 @@ Destroying applies only when a cell exists, and its body is removed at once. A h
 
 Snapshot: `dispenser {state, elapsed, hatch, blocked}`. `cell` is null while no body exists, otherwise it carries `phase`. Events: `button {accepted}`, `dispenser {state}`, `dissolve {quaternion, reason: water|replace|lost}` (plus the legacy `lost` for water and lost), `release` (position = hatch centre) and `cellImpact {speed}`.
 
+## Lifts
+
+Opt-in: `createSimulation(level, { arrival: true })` (the game passes it; tests default off and
+see `lifts.*.phase === 'idle'`). Geometry and timings live in `src/sim/lift.js` (`CAB`, `LIFT`),
+cab placement in `level.lifts`.
+
+- Arrival: the player spawns on the arrival cab floor 6 m under the deck. `arriving` lasts 4.45 s:
+  a 3.2 s Hermite rise that reaches the stop at 0.35 m/s, a damped bounce, the doors start at
+  3.65 s and are open after 0.8 s. Then `open`; the player is snapped onto the rest floor.
+- Riding locks movement, jump, fire and use; look still works. The player is carried, not
+  simulated: feet on the cab floor, velocity zero, no fall respawn.
+- Exit: the exit cab waits `open` past the exit door. After the win, once the player is grounded
+  and neither the player nor the cell is within 0.3 m of the doorway, it goes `closing` (0.9 s),
+  holds 0.35 s, `departing` (3 s down), then `gone`; the sim freezes and the run ends. It never
+  closes before the win, and never with the player in the doorway.
+- A reset replays the arrival from t = 2.2 s (the last metre, the stop and the doors, about
+  2.25 s), not the full ride: reset is the recovery button and a 4.45 s lock every time would punish it.
+- Cab floor, walls, jambs, header, roof and door leaves are support/blocking solids that move with
+  the cab. They are not portal hosts and not shot blockers: shots pass through the cab glass, so
+  links open on A, B and C from inside the cab.
+- Snapshot: `lifts: { arrival, exit }`, each `{ phase, t, doors, offset }` with phase one of
+  `idle`, `arriving`, `open`, `closing`, `departing`, `gone`. Events: `lift` with `phase`,
+  `sourceId` (lift id) and `position`, once per phase change.
+
 ## Shot events
 
 Every fire input emits exactly one `shot`: `{slot, sourceId:'player', origin, position, normal, result: placed|rejected|blocked, center?, replaced?}`. Position is the first opaque hit (`raycast` in placement.js; glass is opaque). A miss uses origin + 50·dir with normal null. A blocked shot (fired while holding) uses position = origin and normal null. The HUD events `fire` and `invalid` remain, carry `normal`, and `invalid.position` is the real hit point. A rejected shot never changes either slot. Event `sequence` numbers are unique and increasing, and each event appears in exactly one step's snapshot.
