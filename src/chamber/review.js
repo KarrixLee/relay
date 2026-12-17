@@ -3,7 +3,7 @@
 // URL flags: ?idle (unpowered, door shut), ?view=<bookmark> (one view full frame), ?lowq (no shadows).
 import * as THREE from 'three';
 import { createChamber } from './index.js';
-import { fixtureLevel as level } from './fixture-level.js';
+import { level } from '../level.js';
 
 const q = new URLSearchParams(location.search);
 const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -21,11 +21,12 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x101214);
 const chamber = createChamber(scene, level, { renderer });
 const powered = !q.has('idle');
+const padDepth = powered ? 0.04 : 0;
 chamber.update({
   powered,
   doorFraction: powered ? 1 : 0,
-  padDepth: powered ? 0.04 : 0,
-  cell: { position: powered ? [level.pad.position[0], level.pad.position[1] + 0.3, level.pad.position[2]] : level.cell.position, quaternion: [0, 0.2588, 0, 0.9659] },
+  padDepth,
+  cell: { position: powered ? [level.pad.position[0], level.pad.position[1] - padDepth + level.cell.size / 2, level.pad.position[2]] : level.cell.position, quaternion: [0, 0.2588, 0, 0.9659] },
 });
 
 const names = q.get('view') ? [q.get('view')] : Object.keys(chamber.bookmarks);

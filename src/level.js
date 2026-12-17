@@ -1,12 +1,11 @@
-// Stand-in level until the lead freezes src/level.js. Mirrors PLAN.md §1 coordinates.
-// Schema assumptions (to confirm with the lead) are listed in docs/asset-ledger.md.
+// Shared geometry for the renderer, simulation and tests. Coordinates in metres, Y up.
 // Solids are axis-aligned boxes {id, min, max, surface}; surface picks the visual family.
 // Hosts reference a solid face: {id, solid, center, right, up, normal, width, height}.
 
 const box = (id, surface, min, max) => ({ id, surface, min, max });
 
-export const fixtureLevel = {
-  id: 'relay-spillway-fixture',
+export const level = {
+  id: 'relay-spillway',
   solids: [
     // decks are solid down to the trench floor so their trench faces are real collision
     box('deck.south', 'deck', [-8, -3, 2], [8, 0, 11]),
@@ -24,7 +23,7 @@ export const fixtureLevel = {
     box('frame.B.left', 'trim', [1.6, 2, -10], [2, 5.2, -8.8]),
     box('frame.B.right', 'trim', [6, 2, -10], [6.4, 5.2, -8.8]),
     box('frame.B.top', 'trim', [2, 4.8, -10], [6, 5.2, -8.8]),
-    box('vestibule.floor', 'deck', [-6, 1.5, -13], [-4, 2, -10.5]),
+    box('vestibule.floor', 'deck', [-6, 1.5, -13], [-4, 2, -10]),
     box('vestibule.west', 'wall', [-6.5, 1.5, -13.5], [-6, 5.5, -10.5]),
     box('vestibule.east', 'wall', [-4, 1.5, -13.5], [-3.5, 5.5, -10.5]),
     box('vestibule.back', 'wall', [-6, 1.5, -13.5], [-4, 5.5, -13]),
@@ -44,5 +43,5 @@ export const fixtureLevel = {
   // position = plate top centre at rest; plate top sits at position.y - padDepth
   pad: { id: 'pad', position: [-2, 2, -6.5], radius: 0.6 },
   // position = bottom centre of the opening, mid-thickness of the wall
-  door: { id: 'door', position: [-5, 2, -10.25], width: 2, height: 3, depth: 0.5, normal: [0, 0, 1] },
+  door: { id: 'door', position: [-5, 2, -10.25], width: 2, height: 3, depth: 0.5, leafDepth: 0.12, normal: [0, 0, 1] },
 };

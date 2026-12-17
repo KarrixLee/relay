@@ -4,7 +4,6 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 // Original procedural props. Every pose comes from the snapshot; nothing here owns collision.
 export const PAD_SOCKET = 1.5; // square cutout in the deck panels around the pad (m)
 export const DOOR_SLOT = 0.16; // pocket slot width cut into each door jamb (m)
-const LEAF_DEPTH = 0.12;
 
 const IDLE = new THREE.Color(0x5a1410);
 const POWERED = new THREE.Color(0x38ffc8);
@@ -70,13 +69,13 @@ function buildDoor(door, mats) {
   g.name = 'door';
   g.position.fromArray(door.position);
   const w = door.width / 2;
-  const leafGeo = new RoundedBoxGeometry(w, door.height, LEAF_DEPTH, 2, 0.01);
+  const leafGeo = new RoundedBoxGeometry(w, door.height, door.leafDepth, 2, 0.01);
   const leaves = [-1, 1].map((s) => {
     const pivot = new THREE.Group();
     pivot.name = s < 0 ? 'door.leafL' : 'door.leafR';
     const leaf = mesh(leafGeo, mats.wall, pivot.name + '.panel');
     leaf.position.set((s * w) / 2, door.height / 2, 0);
-    const edge = mesh(new THREE.BoxGeometry(0.04, door.height, LEAF_DEPTH + 0.01), mats.trim, pivot.name + '.edge');
+    const edge = mesh(new THREE.BoxGeometry(0.04, door.height, door.leafDepth + 0.01), mats.trim, pivot.name + '.edge');
     edge.position.set(s * 0.02, door.height / 2, 0);
     pivot.add(leaf, edge);
     pivot.userData.closedX = 0;

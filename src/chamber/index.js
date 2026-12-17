@@ -139,7 +139,10 @@ function buildShell(level, mats, root, disposables) {
     const mesh = new THREE.Mesh(geo, mats[role]);
     mesh.name = `shell.${role}`;
     mesh.userData.shell = role;
-    mesh.castShadow = mesh.receiveShadow = true;
+    // The directional key models light arriving through the luminous roof.
+    // Keep the opaque vestibule roof casting via its backing below.
+    mesh.castShadow = role !== 'ceiling';
+    mesh.receiveShadow = true;
     root.add(mesh);
     disposables.push(geo);
   }
@@ -150,6 +153,7 @@ function buildShell(level, mats, root, disposables) {
     const mesh = new THREE.Mesh(geo, mats.seam);
     mesh.position.set(...s.min.map((v, k) => (v + s.max[k]) / 2));
     mesh.name = `backing.${s.id}`;
+    mesh.castShadow = s.surface === 'ceiling' && s.id !== 'ceiling';
     mesh.userData.shell = 'seam';
     mesh.receiveShadow = true;
     root.add(mesh);
@@ -171,7 +175,7 @@ function buildCeiling(level, mats, root, disposables) {
   if (!c) return;
   const y = c.min[1], x0 = -7.9, x1 = 7.9, z0 = -9.9, z1 = 10.9;
   const ribGeo = boxUV(new RoundedBoxGeometry(x1 - x0, 0.6, 0.3, 2, 0.02), 1);
-  const lightMat = new THREE.MeshStandardMaterial({ name: 'ceilingLight', color: 0xffffff, emissive: 0xf4f7ff, emissiveIntensity: 2.2 });
+  const lightMat = new THREE.MeshBasicMaterial({ name: 'ceilingLight', color: 0xf4f7ff, vertexColors: true });
   disposables.push(ribGeo, lightMat);
   const step = 3;
   const n = Math.floor((z1 - z0) / step);
@@ -180,7 +184,17 @@ function buildCeiling(level, mats, root, disposables) {
     decor(root, new THREE.Mesh(ribGeo, mats.machine), `ceiling.rib${i}`).position.set(0, y - 0.3, z);
     if (i < n) {
       const gap = (z1 - z0 - 0.3) / n - 0.3;
-      const geo = new THREE.BoxGeometry(x1 - x0 - 1.2, 0.04, gap - 0.5);
+      // Let the diffuser fall off near the housing and towards the entry.
+      // These linear intensities only affect the visible fixture, not the key.
+      const w = x1 - x0 - 1.2, d = gap - 0.5;
+      const geo = new THREE.BoxGeometry(w, 0.04, d, 16, 1, 6);
+      const pos = geo.attributes.position, colors = [];
+      for (let j = 0; j < pos.count; j++) {
+        const u = 2 * pos.getX(j) / w, v = 2 * pos.getZ(j) / d;
+        const intensity = (2.5 - 1.2 * i / n) * (1 - 0.64 * u ** 4) * (1 - 0.45 * v ** 4);
+        colors.push(intensity, intensity, intensity);
+      }
+      geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
       disposables.push(geo);
       const l = decor(root, new THREE.Mesh(geo, lightMat), `ceiling.light${i}`);
       l.castShadow = false;
@@ -213,9 +227,9 @@ function buildTrench(level, root, disposables) {
 function buildLights(level, root) {
   const lights = [];
   const add = (l, name) => { l.name = name; root.add(l); lights.push(l); return l; };
-  add(new THREE.HemisphereLight(0xe6edf5, 0x3a3d42, 2.2), 'light.bounce');
-  const key = add(new THREE.DirectionalLight(0xf6f8ff, 3.2), 'light.overhead');
-  key.position.set(3, 24, 5);
+  add(new THREE.HemisphereLight(0xe6edf5, 0x555457, 1.35), 'light.bounce');
+  const key = add(new THREE.DirectionalLight(0xf6f8ff, 3.6), 'light.overhead');
+  key.position.set(3, 24, 7);
   key.target.position.set(0, 0, -1);
   root.add(key.target);
   key.castShadow = true;
@@ -277,6 +291,7 @@ export function createChamber(scene, level, opts = {}) {
   scene.add(root);
 
   const prevEnv = scene.environment;
+  const prevIntensity = scene.environmentIntensity;
   let envTarget = null, disposed = false;
   const loadModel = opts.loadModel === undefined ? (url) => new GLTFLoader().loadAsync(url) : opts.loadModel;
   const ready = Promise.all([
@@ -316,7 +331,13 @@ export function createChamber(scene, level, opts = {}) {
       for (const t of mats.textures) seen.add(t);
       for (const m of Object.values(mats)) if (m.isMaterial) seen.add(m);
       for (const d of seen) d.dispose();
-      if (envTarget) { envTarget.dispose(); scene.environment = prevEnv; }
+      if (envTarget) {
+        if (scene.environment === envTarget.texture) {
+          scene.environment = prevEnv;
+          scene.environmentIntensity = prevIntensity;
+        }
+        envTarget.dispose();
+      }
     },
   };
 }

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createChamber, shellRegions, splitRect, tilePanels, PANEL_DEPTH } from '../../src/chamber/index.js';
-import { fixtureLevel as level } from '../../src/chamber/fixture-level.js';
+import { level } from '../../src/level.js';
 import { dressingPlacements, MODELS } from '../../src/chamber/dressing.js';
 import fs from 'node:fs';
 

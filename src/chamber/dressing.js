@@ -19,13 +19,17 @@ export function dressingPlacements(level) {
   if (hz) {
     const [x0, , zN] = hz.min, [x1, , zS] = hz.max;
     // two pipe runs per trench wall, kit straights run +Y so roll them onto +X
-    for (const [z, wallRot] of [[zS - 0.14, 0], [zN + 0.14, Math.PI]]) {
+    for (const [wall, inward] of [[zN, 1], [zS, -1]]) {
+      // Support origin is the mounting foot. Its ring sits 10 cm along local +Z.
+      const supportRotation = [0, inward === 1 ? 0 : Math.PI, -inward * H];
       for (const y of [-0.55, -0.95]) {
-        for (let x = x0 + 0.1; x + 2 <= x1; x += 2) put('pipes', 'pipe_200cm_metal', [x, y, z], [0, 0, -H]);
+        for (let x = x0; x + 2 <= x1; x += 2) {
+          put('pipes', 'pipe_200cm_metal', [x, y, wall + inward * 0.1], [0, 0, -H]);
+          put('pipes', 'pipe_support_metal', [x + 1, y, wall], supportRotation);
+        }
       }
-      for (let x = x0 + 1.1; x < x1; x += 2) for (const y of [-0.55, -0.95]) put('pipes', 'pipe_support_metal', [x, y, z], [0, wallRot, -H]);
-      // cool service battens on the trench wall, tube pointing into the trench
-      for (const x of [-5, 0, 5]) put('lights', 'mounted_fluorescent_lights_a', [x, -0.25, z + (wallRot ? -0.12 : 0.12)], [wallRot ? -H : H, 0, 0]);
+      // Battens have their own 2 cm offset, independent of the pipe radius.
+      for (const x of [-5, 0, 5]) put('lights', 'mounted_fluorescent_lights_a', [x, -0.25, wall + inward * 0.02], [-inward * H, 0, 0]);
     }
   }
   // overhead duct runs along north and south walls, above every reachable height
