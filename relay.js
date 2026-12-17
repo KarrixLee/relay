@@ -9,6 +9,7 @@ import { createViews } from './src/views/index.js';
 import { createHUD } from './src/hud.js';
 import { createShotEffects } from './src/fx/shots.js';
 import { createTether } from './src/fx/tether.js';
+import { createLifecycleEffects } from './src/fx/lifecycle.js';
 
 const renderer = new WebGLRenderer({ antialias: true });
 const low = new URLSearchParams(location.search).has('lowq');
@@ -31,6 +32,7 @@ const hud = createHUD();
 const tool = createTool(renderer, { low });
 const shots = createShotEffects(scene, camera, { low });
 const tether = createTether(scene, { low });
+const lifecycle = createLifecycleEffects(scene, { cellMesh: chamber.cellMesh, level, low });
 function resize() {
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
@@ -155,6 +157,7 @@ function frame(now) {
   const frameInfo = { events: frameEvents, dt: active ? elapsed : 0, time: now / 1000 };
   chamber.update(state, frameInfo.dt);
   dispenser.update(state, frameInfo);
+  lifecycle.update(state, frameInfo);
   updateAccents(state, frameInfo.dt);
   camera.position.fromArray(state.eye.position);
   camera.quaternion.fromArray(state.eye.quaternion);

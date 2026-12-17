@@ -104,10 +104,12 @@ test('dispose releases every owned geometry and material and removes the root', 
   const { scene, chamber, fx, step } = setup();
   step([dissolve('water', [0, -1.5, -1]), release]);
   const owned = new Set();
-  fx.root.traverse((o) => { if (o.geometry) owned.add(o.geometry); if (o.material) owned.add(o.material); });
+  // meshes may carry a material array (the chamber's glass does)
+  const mats = (o) => [o.material].flat().filter(Boolean);
+  fx.root.traverse((o) => { if (o.geometry) owned.add(o.geometry); mats(o).forEach((m) => owned.add(m)); });
   assert.ok(owned.size > 4);
   const live = new Set();
-  chamber.root.traverse((o) => { if (o.geometry) live.add(o.geometry); if (o.material) live.add(o.material); });
+  chamber.root.traverse((o) => { if (o.geometry) live.add(o.geometry); mats(o).forEach((m) => live.add(m)); });
   for (const t of chamber.materials.textures) live.add(t);
   for (const x of owned) assert.ok(!live.has(x), `${x.name || x.type} is shared with the chamber`);
   const disposed = new Set(), liveDisposed = [];
