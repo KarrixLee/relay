@@ -1,0 +1,46 @@
+# Relay physics and portal acceptance contract
+
+These numbers are proposed demo tuning. They have not been measured in another game. Validate against the final level before locking them. Units are metres, seconds and radians. Use a right-handed world, +Y up, and Three.js cameras looking down local −Z.
+
+## Simulation
+
+- Integrate at 120 Hz from a real-time accumulator. Sample input at tick boundaries, queue each button edge once, and interpolate only for display. Process at most 12 ticks per frame. Discard excess stall time, clear input on blur, and restart the clock on resume. Keep the previous pose in the same portal space as the current pose before interpolation.
+- Player collider is a vertical capsule with total height 1.80 and radius 0.30. The endpoints lie 0.60 above and below its center. Eyes are 1.62 above the soles. Start with ground speed 5 m/s, acceleration 32 m/s², jump speed 5 m/s, world gravity (0, −9.81, 0) m/s². Allow jumps only on grounded press. A support normal needs dot(up) ≥ 0.70. Remove inward velocity on contact and slide along the tangent. Clear stale ground contacts on transfer. Air steering cannot erase or clamp launch velocity.
+- Use swept collision against authoritative solids, including moving doors. For each free-flight interval use p(t) = p₀ + v₀t + ½gt² and v(t) = v₀ + gt. Resolve the earliest event and continue with the unused tick time. Sweep conservatively with gravity, refine roots for planes, and include frame edges. Keep a 1 mm collision tolerance. On an iteration limit, stop at the last safe pose and log a diagnostic. A trigger or render mesh must never accidentally act as a solid.
+- Treat chamber walls, ceiling, platforms, rails and closed doors as solid. Use explicit out-of-bounds and hazard triggers even below gaps. Respawn a lost cube at a clear checkpoint. Reset restores both portal slots, player, cube, switch and door, including velocities, held state, camera and pending events.
+
+## Opening and placement
+
+A portal has a stable slot, host ID, revision and orthonormal frame (right, up, normal, center). Local +Z points into the playable space. For walls use world +Y for up. On floors and ceilings use the shooter's projected heading as up, with the panel's marked axis as fallback for a vertical shot. Right = up × normal. Support vertical walls and horizontal floors or ceilings. Enable placement only where the level explicitly allows it.
+
+1. Raycast from the actual eye through the reticle. The first opaque blocker wins. An existing opening targets its host for replacement in this demo. Reject back faces, unsupported materials and moving hosts.
+2. Fit an ellipse with local semiaxes (1.00, 1.40). Use the convex usable panel boundary. For each normalized inward 2D edge normal (u,v), the center must be at least √((1.00u)² + (1.40v)²) from that edge. Allow tangency to the floor at a wall center height of 1.40. Snap to the nearest feasible center only within 0.20 m. Keep the whole opening clear of cutouts and other portals, including perpendicular corners. Adjacent tiles may share a host only when explicitly grouped.
+3. Validate both the front clearance and a safe exit volume. Reject a change that would strand a player or cube straddling either affected plane. Commit changes atomically on a tick boundary. Invalid shots briefly flash at impact and preserve the prior pair. An unpaired opening is solid.
+4. Test actual body fit against the ellipse and rim throughout approach and departure. Project the swept capsule or oriented cube into the portal plane. For the cube check all eight vertices. For the capsule, both projected segment endpoints must lie inside the ellipse eroded by the radius, using closest distance to the ellipse boundary. Allow exact tangency within tolerance. Use the same test for the exit after reorientation. A centered player can walk through a floor-tangent wall opening. If playtests reveal snagging, adjust the marked approach or opening dimensions and rerun tests.
+
+## Seam and camera
+
+Let A and B map portal-local coordinates to the world. For entry A and exit B, use **M = B · Ry(π) · inverse(A)**. Its rotation Q is proper, with determinant +1. In local space the half turn sends (x,y,z) to (−x,y,−z).
+
+- Map points with M, vectors with Q, and orientation by left-multiplying by the quaternion of Q. Use a rotation matrix or quaternion for velocity. Three.js transformDirection normalizes vectors and would destroy speed. Apply the exact same transform to the virtual camera. Clip its view at the exit plane and mask at the entry rim.
+- When a fitting body starts to overlap the opening, exempt only the covered patch of its host. Check both the real and transformed protruding portions against solids. Split the visual mesh at the plane and draw the other part through M. Both parts share one physical state. Block transfer at the approach side if the destination is obstructed.
+- Cross once when the **center** travels from positive to nonpositive signed distance along the entry normal with inward velocity. Solve for crossing time within the tick. Map the hit point and instantaneous velocity, offset 1 mm along the exit normal, then advance the remaining time with world gravity. Use a per-body side latch until the center is clearly in front, then permit deliberate reversal. Avoid a global cooldown. A blocked aperture behaves as a solid, even at high speed.
+- Keep the collision capsule upright. For vertical transitions, an eye can cross before or after the center. Track the eye's side separately and map its pose exactly once when it crosses. Preserve the rendered view across the seam, then blend residual roll and eye offset to the upright eye pose over approximately 0.2 s, sweeping against the ceiling and walls. Keep pitch and aim continuous. Use quaternion interpolation and retain the last horizontal heading when looking straight up. Mouse input must remain responsive throughout.
+
+## Cube and switch
+
+Use a rigid 0.60 m cube. Sweep translation and bound rotation during each sweep. Rotate linear and angular velocity and orientation with Q. Gravity remains world down. Pick up only along a clear ray within 2.5 m. Hold at a swept target 1.4 m ahead with a damped constraint, limiting force so the cube cannot pull the player through geometry. Map the target through a connected opening when hand and cube occupy opposite sides. Transfer the cube on its own crossing event. Release on broken line of sight or link loss, keeping velocity. A held cube cannot activate a switch. Require stable support on the pad for 0.10 s, then emit a single state transition. Prevent a closing door from crushing a body.
+
+## Required regression checks
+
+Use isolated fixtures before the decorated room. Repeat scripted input at 30, 60 and 144 render frames/s. Compare final tick positions within 2 mm and velocities within 0.002 m/s. Freeze gravity only for the transform fixtures.
+
+| Fixture | Expected result |
+| --- | --- |
+| A at origin, axes +X,+Y,+Z. B at (5,2,0), axes −Z,+Y,+X. Input point (0.2,0.1,−0.3), velocity (1,2,−6) | Point (5.3,2.1,0.2), velocity (6,2,1), speed √41 before seam bias. Reverse mapping recovers both inputs within 10⁻⁶. |
+| Floor entry axes +X,−Z,+Y. Wall exit axes +X,+Y,+Z. Input velocity (2,−8,−3) | Exit (−2,3,8), speed √77. A ceiling exit redirects inward normal speed downward. |
+| Free fall from rest for 1 s, then independent 4 m drop into a floor opening | Fall 4.905 m, velocity −9.81 m/s after 1 s. The 4 m drop gives about 8.859 m/s at crossing. |
+| Start 0.10 m in front at 36 m/s inward, one tick | Cross once, finish 0.201 m out including bias. A solid or unpaired face stops the body. |
+| Reproducible input through a centered wall pair, then a grazing approach, edge shot, overlapping shot, and blocked destination | Clean passage only on valid fit. No clipping, duplicate crossing, lost link, or ejection through adjacent geometry. |
+| Carry, release and send the cube independently. Replace a slot mid-straddle. Reset while falling. | One cube persists. No duplicated impulse, stuck constraint or stale trigger. Unsafe replacement fails. Reset returns the initial state. |
+| Film a marked target through the opening at an oblique angle and cross slowly, then at speed | Target stays on the same sightline at crossing. No mirrored text, blank frame, camera jump, double flip or visible rear wall. |
