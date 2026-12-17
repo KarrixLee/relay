@@ -31,23 +31,26 @@ LIFT.arrive = LIFT.ride + LIFT.settle + LIFT.doorTime;
 
 const smooth = x => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
 
-// Arrival cab offset at time t: cubic Hermite rise ending at vEnd, then a damped bounce.
-export function arrivalOffset(t) {
+// Arrival cab offset at time t into out.offset: cubic Hermite rise ending at vEnd, then a
+// damped bounce. Written, not returned: a returned double is boxed, and the renderer calls
+// this every frame.
+function arrivalOffset(t, out) {
   const { depth, ride, vEnd } = LIFT;
-  if (t <= 0) return -depth;
-  if (t < ride) {
+  if (t <= 0) out.offset = -depth;
+  else if (t < ride) {
     const u = t / ride, m1 = vEnd * ride / depth;
-    return -depth + depth * ((u * u * u - u * u) * m1 + 3 * u * u - 2 * u * u * u);
+    out.offset = -depth + depth * ((u * u * u - u * u) * m1 + 3 * u * u - 2 * u * u * u);
+  } else {
+    const w = 2 * Math.PI * LIFT.bounceHz, tau = t - ride;
+    out.offset = (vEnd / w) * Math.exp(-LIFT.bounceDamp * tau) * Math.sin(w * tau);
   }
-  const w = 2 * Math.PI * LIFT.bounceHz, tau = t - ride;
-  return (vEnd / w) * Math.exp(-LIFT.bounceDamp * tau) * Math.sin(w * tau);
 }
 
 // → {offset, doors} for a lift in a phase at phase time t. Pure; the renderer calls it too.
 export function liftPose(phase, t, out = { offset: 0, doors: 1 }) {
   out.offset = 0; out.doors = 1;
   if (phase === 'arriving') {
-    out.offset = arrivalOffset(t);
+    arrivalOffset(t, out);
     out.doors = smooth((t - LIFT.ride - LIFT.settle) / LIFT.doorTime);
   } else if (phase === 'closing') out.doors = 1 - smooth(t / LIFT.close);
   else if (phase === 'departing') { out.doors = 0; out.offset = -LIFT.depth * smooth(t / LIFT.descend); }
