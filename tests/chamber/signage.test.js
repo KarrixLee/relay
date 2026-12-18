@@ -4,10 +4,13 @@ import * as THREE from 'three';
 import v8 from 'node:v8';
 import vm from 'node:vm';
 import { level } from '../../src/level.js';
+import { level as breach } from '../../src/level2.js';
+import { createBlockout } from '../../src/chamber/blockout.js';
+import { createBreachProps } from '../../src/chamber/breachProps.js';
 import { createChamber } from '../../src/chamber/index.js';
 import { tryPlace } from '../../src/sim/placement.js';
 import {
-  createSignage, objectiveFor, glitchSchedule, glitchAt, backlight, ledData, FONT, OBJECTIVES, DISTANT_OBJECTIVES, LED_W, TICKER, TICKER_SPEED, GLITCH,
+  createSignage, objectiveFor, glitchSchedule, glitchAt, backlight, ledData, FONT, OBJECTIVES, DISTANT_OBJECTIVES, LED_W, TICKER, TICKER_SPEED, GLITCH, SIGNS,
 } from '../../src/chamber/signage.js';
 
 const solid = (id) => level.solids.find((s) => s.id === id);
@@ -187,4 +190,55 @@ test('distant objective glyphs are present in the LED atlas', () => {
     const row = 128 + i * 8;
     assert.ok(data.subarray(row * LED_W, (row + 7) * LED_W).some(Boolean), word);
   });
+});
+
+test('every chamber board fits the LED atlas: font, line widths, ticker, distant words', () => {
+  for (const [id, sign] of Object.entries(SIGNS)) {
+    const n = sign.objectives.length;
+    for (const k of ['distant', 'picto', 'steps']) assert.equal(sign[k].length, n, `${id} ${k}`);
+    assert.ok(n <= 6 && sign.cautions.length === 5, id); // LED rows 0..95; five caution slots
+    for (const line of sign.objectives.flat()) assert.ok(line.length <= 12, `${id} "${line}" wider than the screen`);
+    for (const w of sign.distant) assert.ok(w.length >= 4 && w.length <= 5, w);
+    assert.ok(sign.ticker.length * 6 <= LED_W, `${id} ticker`);
+    for (const ch of [...sign.objectives.flat().join(''), ...sign.ticker, ...sign.distant.join('')]) assert.ok(FONT[ch], `${id} missing glyph ${JSON.stringify(ch)}`);
+    assert.ok(sign.number >= 1 && sign.number <= 8);
+  }
+});
+
+test('Breach board: objective follows the beam, the pit and the exit', () => {
+  const f = SIGNS['relay-breach'].objectiveFor, slots = [{}, {}], at = (z) => ({ position: [0, 0, z] });
+  assert.equal(f(undefined), 0);
+  assert.equal(f({ slots: [{}, null] }), 0);
+  assert.equal(f({ slots, lit: [] }), 1);
+  assert.equal(f({ slots, powered: true, player: at(8) }), 2);
+  assert.equal(f({ slots: [null, null], powered: true, player: at(-12) }), 3);
+  assert.equal(f({ powered: true, won: true }), 4);
+  const s = createSignage(breach, {});
+  s.update({ slots, powered: true, player: at(-16) }, frame(1));
+  assert.equal(s.state.objective, 3);
+});
+
+test('Breach board: one light, on the east wall above head height, clear of props, hosts and the door', () => {
+  const scene = new THREE.Scene();
+  const chamber = createBlockout(scene, breach, { loadTexture: () => new THREE.Texture() });
+  const props = createBreachProps(scene, breach, { chamber, loadModel: null });
+  const s = createSignage(breach, {});
+  const lights = [];
+  s.group.traverse((o) => { if (o.isLight) lights.push(o); });
+  assert.equal(lights.length, 1);
+  const wallX = 10, northZ = -20, ceil = 10;
+  const onEast = (v) => v.x <= wallX + 1e-6 && v.x >= wallX - 0.04 - 1e-6 && v.y >= 2.2 && v.y <= ceil + 1e-6 && v.z > -2.45 && v.z < 1.3; // rib at -2.6, panel A margin
+  const onNorth = (v) => Math.abs(v.z - northZ - 0.02) <= 0.02 + 1e-6 && v.x >= 1.8 && v.y >= 2.2 && v.y < 5;
+  const boxes = props.parts.map((p) => p.box);
+  for (const name of ['signage.hardware', 'signage.board', 'signage.doorSign', 'signage.glass']) {
+    for (const v of verts(s.group.getObjectByName(name))) {
+      assert.ok(onEast(v) || onNorth(v), `${name} off its walls at ${v.toArray()}`);
+      assert.ok(!boxes.some((b) => b.containsPoint(v)), `${name} inside a breach prop at ${v.toArray()}`);
+    }
+  }
+  assert.ok(verts(s.group.getObjectByName('signage.board')).every(onEast), 'board on the east wall');
+  // hull plating (sprung corners, ribs) must not poke through the board
+  const behind = new THREE.Box3(new THREE.Vector3(9.5, 2.3, -2.25), new THREE.Vector3(wallX - 0.045, 5.45, 0.05));
+  chamber.root.traverse((o) => { if (o.isMesh && !o.isInstancedMesh) for (const v of verts(o)) assert.ok(!behind.containsPoint(v), `${o.name} pokes through the board at ${v.toArray()}`); });
+  props.dispose(); chamber.dispose();
 });

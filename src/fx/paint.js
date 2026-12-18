@@ -2,140 +2,171 @@ import * as THREE from 'three';
 import { createSparkPool, rand } from './common.js';
 
 // Poured coatings, render only.
-// - Blobs: one InstancedMesh per coat, glossy drops stretched along their velocity.
-// - Splats: one InstancedMesh per coat, exactly one soft-edged quad per painted floor cell. A Map
-//   key -> coat * CAP + index finds a cell; a cell repainted with the other coat moves across
-//   (swap-remove), a full mesh recycles its oldest splat, a new paintEpoch clears everything.
-// - Splashes: droplets from a common.js spark pool on paint and coatJump events (skipped on low).
-// Nothing allocates per frame; splat bookkeeping only runs on paint events.
-const BLOBS = 128, CAP = 1024, CELL = 0.25;
-const COATS = ['bounce', 'speed'];
+// - Pools: every floor height that takes paint gets one coverage field (RG = bounce, speed) over
+//   the level's footprint. Each painted cell stamps a soft metaball that grows over GROW seconds,
+//   so neighbours melt into one puddle whose edge creeps outward. A glossy shader thresholds the
+//   field into a liquid sheet: wobbly rim, meniscus normal, wet reflections. Opaque with
+//   alpha-to-coverage, lifted LIFT over the deck so floor scraps and hazard paint stay under it.
+// - Stream: glossy spheres on the blobs joined by tubes into one rope that thins as it falls
+//   (two InstancedMeshes per coat).
+// - Splashes: droplets from a common.js spark pool on splash and coatJump events (skipped on low).
+// Nothing allocates per frame; field memory is allocated when a new floor height first gets paint.
+const BLOBS = 128, DROPS = 2048, RES = 12, R = 0.3, GROW = 0.7, LIFT = 0.016;
 export const PAINT_COLORS = [0x2b62ff, 0xff6a1a]; // cobalt and orange: clear of teal and amber links and the red beam
 
-// Lumpy soft-edged disc, white with the shape in every channel. Neighbours overlap into one coat.
-function splatTexture(size = 64) {
-  const data = new Uint8Array(size * size * 4);
-  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
-    const u = (x + 0.5) / size * 2 - 1, v = (y + 0.5) / size * 2 - 1;
-    const d = Math.hypot(u, v), t = Math.atan2(v, u);
-    const r = 0.84 + 0.07 * Math.sin(3 * t + 1) + 0.05 * Math.sin(5 * t + 2.3) + 0.03 * Math.sin(9 * t + 0.4);
-    const a = 1 - smooth(r - 0.22, r, d);
-    const i = (y * size + x) * 4;
-    data[i] = data[i + 1] = data[i + 2] = data[i + 3] = Math.round(255 * a);
-  }
-  const texture = new THREE.DataTexture(data, size, size);
-  texture.magFilter = THREE.LinearFilter;
-  texture.minFilter = THREE.LinearMipmapLinearFilter;
-  texture.generateMipmaps = true;
-  texture.needsUpdate = true;
-  return texture;
+const prof = (d2, r) => (r > 0 && d2 < r * r ? (1 - d2 / (r * r)) ** 2 : 0);
+
+const POOL_VERT = ['#include <project_vertex>', '#include <project_vertex>\nvPW = (modelMatrix * vec4(transformed, 1.0)).xyz;'];
+const POOL_HEAD = /* glsl */`
+uniform sampler2D uField; uniform vec2 uOrigin, uSize; uniform vec3 uBounce, uSpeed;
+varying vec3 vPW;
+float ph(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(ph(i), ph(i + vec2(1, 0)), f.x), mix(ph(i + vec2(0, 1)), ph(i + vec2(1, 1)), f.x), f.y); }
+// coverage at a world xz: field plus a little low-frequency wobble so the rim never traces the grid
+float cover(vec2 p) { vec2 f = texture2D(uField, (p - uOrigin) / uSize).rg;
+  return 2.0 * (f.r + f.g) + (vn(p * 3.1) - 0.5) * 0.28 + (vn(p * 9.7) - 0.5) * 0.12; }
+`;
+const POOL_FRAG = /* glsl */`
+vec2 pw = vPW.xz;
+float c0 = cover(pw);
+float paintA = smoothstep(0.42, 0.5, c0);
+if (paintA < 0.01) discard;
+vec2 mixF = texture2D(uField, (pw - uOrigin) / uSize).rg;
+diffuseColor.rgb = 0.5 * mix(uBounce, uSpeed, smoothstep(0.3, 0.7, mixF.g / max(mixF.r + mixF.g, 1e-4)));
+diffuseColor.a = paintA;
+// rounded edge: height rises over the first part of the field, normal from its slope
+const float E = 0.025;
+float h0 = smoothstep(0.42, 1.1, c0);
+vec3 paintN = normalize(vec3(-(smoothstep(0.42, 1.1, cover(pw + vec2(E, 0.0))) - h0) * 3.0, 1.0, -(smoothstep(0.42, 1.1, cover(pw + vec2(0.0, E))) - h0) * 3.0));
+`;
+
+function poolMaterial(texture, origin, size, colors) {
+  const material = new THREE.MeshStandardMaterial({
+    color: 0xffffff, roughness: 0.06, metalness: 0, envMapIntensity: 1.2,
+    alphaToCoverage: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4,
+  });
+  material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, {
+      uField: { value: texture }, uOrigin: { value: origin }, uSize: { value: size },
+      uBounce: { value: colors[0] }, uSpeed: { value: colors[1] },
+    });
+    shader.vertexShader = 'varying vec3 vPW;\n' + shader.vertexShader.replace(...POOL_VERT);
+    shader.fragmentShader = POOL_HEAD + shader.fragmentShader
+      .replace('#include <color_fragment>', '#include <color_fragment>\n' + POOL_FRAG)
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = normalize((viewMatrix * vec4(paintN, 0.0)).xyz);')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance = diffuseColor.rgb * 0.07;');
+  };
+  return material;
 }
-function smooth(e0, e1, x) { const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); }
 
 export function createPaintEffects(scene, { level, low = false } = {}) {
   const pourers = level?.pourers ?? [];
   const empty = { bounce: 0, speed: 0 };
-  if (!pourers.length) return { update() {}, dispose() {}, stats: () => ({ splats: empty, blobs: empty, total: 0, cells: 0 }) };
+  if (!pourers.length) return { update() {}, dispose() {}, stats: () => ({ blobs: empty, cells: 0, drops: 0, layers: 0 }) };
 
   const colors = PAINT_COLORS.map(hex => new THREE.Color(hex));
-  const mask = splatTexture();
   const objects = [];
 
-  const blobGeometry = new THREE.IcosahedronGeometry(1, 2);
-  const blobs = colors.map(color => {
-    const material = new THREE.MeshStandardMaterial({
-      color, roughness: 0.12, metalness: 0, emissive: color, emissiveIntensity: 0.25,
-    });
-    const mesh = new THREE.InstancedMesh(blobGeometry, material, BLOBS);
+  // ---------- stream ----------
+  const blobGeometry = new THREE.SphereGeometry(1, 12, 8), segGeometry = new THREE.CylinderGeometry(1, 1, 1, 12, 1, true);
+  const streamMaterials = colors.map(color => new THREE.MeshStandardMaterial({
+    color: color.clone().multiplyScalar(0.5), roughness: 0.05, metalness: 0, emissive: color, emissiveIntensity: 0.07, envMapIntensity: 1.2 }));
+  const instanced = (geometry, coat) => {
+    const mesh = new THREE.InstancedMesh(geometry, streamMaterials[coat], BLOBS);
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     mesh.frustumCulled = false;
     mesh.count = 0;
     objects.push(mesh);
     return mesh;
-  });
+  };
+  const blobs = [0, 1].map(coat => instanced(blobGeometry, coat)); // joints and loose drops
+  const segs = [0, 1].map(coat => instanced(segGeometry, coat)); // rope between neighbouring blobs
+  const stream = [...blobs, ...segs];
 
-  // Floor quad facing +y. Instance colour carries a small per-splat shade so the grid doesn't read.
-  const splatGeometry = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
-  const splats = colors.map(color => {
-    const material = new THREE.MeshStandardMaterial({
-      color: 0xffffff, roughness: 0.18, metalness: 0, emissive: color, emissiveIntensity: 0.12,
-      alphaMap: mask, transparent: true, depthWrite: false,
-      polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4,
-    });
-    const mesh = new THREE.InstancedMesh(splatGeometry, material, CAP);
-    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    mesh.setColorAt(0, color);
-    mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
-    mesh.frustumCulled = false;
+  // ---------- pools ----------
+  let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+  for (const s of level.solids) { x0 = Math.min(x0, s.min[0]); z0 = Math.min(z0, s.min[2]); x1 = Math.max(x1, s.max[0]); z1 = Math.max(z1, s.max[2]); }
+  const W = 2 * Math.ceil((x1 - x0) * RES / 2), H = Math.ceil((z1 - z0) * RES); // even width: RG8 rows stay 4-byte aligned
+  const origin = new THREE.Vector2(x0, z0), size = new THREE.Vector2(W / RES, H / RES);
+  const solidById = new Map(level.solids.map(s => [s.id, s]));
+  const plane = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+  const layers = [], layerOf = new Map(); // y (cm) -> layer
+  function layer(y) {
+    const key = Math.round(y * 100);
+    let L = layerOf.get(key);
+    if (L) return L;
+    const bytes = new Uint8Array(W * H * 2), texture = new THREE.DataTexture(bytes, W, H, THREE.RGFormat, THREE.UnsignedByteType);
+    texture.magFilter = texture.minFilter = THREE.LinearFilter;
+    texture.needsUpdate = true;
+    const mesh = new THREE.Mesh(plane, poolMaterial(texture, origin, size, colors));
+    mesh.position.y = y + LIFT;
+    mesh.scale.setScalar(1e-4); // empty: nothing to draw, but still compiled with the rest
     mesh.receiveShadow = true;
-    mesh.count = 0;
-    objects.push(mesh);
-    return mesh;
-  });
-  // Per coat: the cell key and birth order of each splat index.
-  const keys = COATS.map(() => new Array(CAP).fill(null));
-  const births = COATS.map(() => new Float64Array(CAP));
-  const where = new Map(); // key -> coat * CAP + index
-  const st = { epoch: null, serial: 0, dirty0: false, dirty1: false, time: 0 };
+    mesh.frustumCulled = false;
+    scene.add(mesh);
+    L = { y, field: new Float32Array(W * H * 2), bytes, texture, mesh, b: [Infinity, Infinity, -Infinity, -Infinity], dirty: [W, H, -1, -1] };
+    layers.push(L); layerOf.set(key, L);
+    return L;
+  }
+  layer(0); // the decks: created up front so its shader warms behind the loading screen
+
+  // growing drops, one per painted cell; index i in every array
+  const D = { x: new Float32Array(DROPS), z: new Float32Array(DROPS), age: new Float32Array(DROPS), r: new Float32Array(DROPS),
+    clip: new Float32Array(DROPS * 4), coat: new Uint8Array(DROPS), layer: new Array(DROPS), n: 0 };
+  const st = { epoch: null, cells: 0, time: 0 };
+
+  function stamp(L, i, r1) {
+    const x = D.x[i], z = D.z[i], r0 = D.r[i], c = D.coat[i], o = 1 - c, k = i * 4;
+    D.r[i] = r1;
+    const ia = Math.max(0, Math.floor((Math.max(x - r1, D.clip[k]) - x0) * RES)), ib = Math.min(W - 1, Math.ceil((Math.min(x + r1, D.clip[k + 1]) - x0) * RES));
+    const ja = Math.max(0, Math.floor((Math.max(z - r1, D.clip[k + 2]) - z0) * RES)), jb = Math.min(H - 1, Math.ceil((Math.min(z + r1, D.clip[k + 3]) - z0) * RES));
+    const F = L.field, B = L.bytes;
+    for (let j = ja; j <= jb; j++) {
+      const dz = z0 + (j + 0.5) / RES - z;
+      for (let ii = ia; ii <= ib; ii++) {
+        const dx = x0 + (ii + 0.5) / RES - x, d2 = dx * dx + dz * dz, delta = prof(d2, r1) - prof(d2, r0);
+        if (delta <= 0) continue;
+        const p = (j * W + ii) * 2;
+        F[p + c] += delta;
+        F[p + o] = Math.max(0, F[p + o] - delta);
+        B[p] = Math.min(255, F[p] * 127.5); B[p + 1] = Math.min(255, F[p + 1] * 127.5);
+      }
+    }
+    L.texture.needsUpdate = true;
+  }
+  function finish(i) { // grow to full size now and drop from the list (swap-remove)
+    stamp(D.layer[i], i, R);
+    const last = --D.n;
+    if (i === last) return;
+    D.x[i] = D.x[last]; D.z[i] = D.z[last]; D.age[i] = D.age[last]; D.r[i] = D.r[last]; D.coat[i] = D.coat[last]; D.layer[i] = D.layer[last];
+    D.clip.copyWithin(i * 4, last * 4, last * 4 + 4);
+  }
+  function paint(coat, cells, sourceId) {
+    const box = solidById.get(sourceId);
+    for (let k = 0; k + 3 < cells.length; k += 4) {
+      if (D.n >= DROPS) finish(0);
+      const L = layer(cells[k + 2]), i = D.n++, x = cells[k + 1], z = cells[k + 3];
+      D.x[i] = x + (rand() - 0.5) * 0.05; D.z[i] = z + (rand() - 0.5) * 0.05; D.age[i] = 0; D.r[i] = 0; D.coat[i] = coat; D.layer[i] = L;
+      D.clip.set(box ? [box.min[0], box.max[0], box.min[2], box.max[2]] : [-Infinity, Infinity, -Infinity, Infinity], i * 4);
+      const b = L.b;
+      b[0] = Math.min(b[0], x - R); b[1] = Math.min(b[1], z - R); b[2] = Math.max(b[2], x + R); b[3] = Math.max(b[3], z + R);
+      L.mesh.position.set((b[0] + b[2]) / 2, L.y + LIFT, (b[1] + b[3]) / 2);
+      L.mesh.scale.set(b[2] - b[0], 1, b[3] - b[1]);
+      st.cells++;
+    }
+  }
+  function clear() {
+    D.n = 0; st.cells = 0;
+    for (const L of layers) {
+      L.field.fill(0); L.bytes.fill(0); L.texture.needsUpdate = true;
+      L.b.fill(Infinity, 0, 2); L.b.fill(-Infinity, 2); L.mesh.scale.setScalar(1e-4);
+    }
+  }
 
   const splash = low ? null : createSparkPool(256);
   if (splash) objects.push(splash.mesh);
   scene.add(...objects);
-
-  function removeAt(coat, index) {
-    const mesh = splats[coat], last = mesh.count - 1, K = keys[coat];
-    where.delete(K[index]);
-    if (index !== last) {
-      const M = mesh.instanceMatrix.array, C = mesh.instanceColor.array;
-      M.copyWithin(index * 16, last * 16, last * 16 + 16);
-      C.copyWithin(index * 3, last * 3, last * 3 + 3);
-      K[index] = K[last];
-      births[coat][index] = births[coat][last];
-      where.set(K[index], coat * CAP + index);
-    }
-    K[last] = null;
-    mesh.count = last;
-  }
-  function add(coat, key, x, y, z) {
-    const mesh = splats[coat];
-    if (mesh.count >= CAP) { // full: recycle the oldest
-      const B = births[coat];
-      let oldest = 0;
-      for (let i = 1; i < CAP; i++) if (B[i] < B[oldest]) oldest = i;
-      removeAt(coat, oldest);
-    }
-    const i = mesh.count++, M = mesh.instanceMatrix.array, o = i * 16;
-    // Slightly oversized, turned and stretched at random, nudged off the cell centre.
-    const t = rand() * Math.PI * 2, sx = CELL * (2.1 + rand() * 0.3), sz = CELL * (2.1 + rand() * 0.3);
-    const cs = Math.cos(t), sn = Math.sin(t);
-    M[o] = cs * sx; M[o + 1] = 0; M[o + 2] = -sn * sx; M[o + 3] = 0;
-    M[o + 4] = 0; M[o + 5] = 1; M[o + 6] = 0; M[o + 7] = 0;
-    M[o + 8] = sn * sz; M[o + 9] = 0; M[o + 10] = cs * sz; M[o + 11] = 0;
-    M[o + 12] = x + (rand() - 0.5) * 0.04; M[o + 13] = y + 0.004; M[o + 14] = z + (rand() - 0.5) * 0.04; M[o + 15] = 1;
-    const shade = 0.96 + rand() * 0.08, C = mesh.instanceColor.array, c = colors[coat];
-    C[i * 3] = c.r * shade; C[i * 3 + 1] = c.g * shade; C[i * 3 + 2] = c.b * shade;
-    keys[coat][i] = key;
-    births[coat][i] = ++st.serial;
-    where.set(key, coat * CAP + i);
-  }
-  function paint(coat, cells) {
-    for (let k = 0; k + 3 < cells.length; k += 4) {
-      const key = cells[k], found = where.get(key);
-      if (found !== undefined) {
-        const was = found >= CAP ? 1 : 0;
-        if (was === coat) continue; // never stack: one splat per cell
-        removeAt(was, found - was * CAP);
-        if (was) st.dirty1 = true; else st.dirty0 = true;
-      }
-      add(coat, key, cells[k + 1], cells[k + 2], cells[k + 3]);
-    }
-    if (coat) st.dirty1 = true; else st.dirty0 = true;
-  }
-  function clear() {
-    where.clear();
-    for (let coat = 0; coat < 2; coat++) { splats[coat].count = 0; keys[coat].fill(null); }
-  }
-
   function droplets(position, coat, count, speed, up) {
     if (!splash || !position) return;
     const p = splash.p, c = colors[coat];
@@ -150,77 +181,97 @@ export function createPaintEffects(scene, { level, low = false } = {}) {
     }
   }
 
+  // One instance: unit shape scaled by r across and h along direction d.
+  const Q = new Float64Array(8); // put()'s arguments: px py pz dx dy dz r len (typed: no boxing per call)
+  function put(mesh) {
+    if (mesh.count >= BLOBS) return;
+    const px = Q[0], py = Q[1], pz = Q[2], dx = Q[3], dy = Q[4], dz = Q[5], r = Q[6], h = Q[7];
+    // e = normalize(cross(dir, y or x axis)), f = cross(e, dir): (e, dir, f) is right-handed
+    let ex, ey, ez;
+    if (Math.abs(dy) < 0.9) { ex = -dz; ey = 0; ez = dx; } else { ex = 0; ey = dz; ez = -dy; }
+    const el = Math.sqrt(ex * ex + ey * ey + ez * ez) || 1;
+    ex /= el; ey /= el; ez /= el;
+    const fx = ey * dz - ez * dy, fy = ez * dx - ex * dz, fz = ex * dy - ey * dx;
+    const M = mesh.instanceMatrix.array, m = mesh.count++ * 16;
+    M[m] = ex * r; M[m + 1] = ey * r; M[m + 2] = ez * r; M[m + 3] = 0;
+    M[m + 4] = dx * h; M[m + 5] = dy * h; M[m + 6] = dz * h; M[m + 7] = 0;
+    M[m + 8] = fx * r; M[m + 9] = fy * r; M[m + 10] = fz * r; M[m + 11] = 0;
+    M[m + 12] = px; M[m + 13] = py; M[m + 14] = pz; M[m + 15] = 1;
+  }
+  function blobJoined(list, b, coat) {
+    const reach = low ? 1.2 : 0.6; // was blob b joined to the one after it?
+    const o = b * 7, n = o + 7 * (low ? 2 : 1);
+    if (n >= list.length || (list[n + 6] > 0.5 ? 1 : 0) !== coat || (list[o + 6] > 0.5 ? 1 : 0) !== coat) return false;
+    const gx = list[n] - list[o], gy = list[n + 1] - list[o + 1], gz = list[n + 2] - list[o + 2];
+    return gx * gx + gy * gy + gz * gz < reach * reach;
+  }
+
   function update(state, frame) {
     const dt = Math.min(Math.max(frame?.dt || 0, 0), 0.1);
     st.time += dt;
     if (state && state.paintEpoch !== undefined && state.paintEpoch !== st.epoch) {
-      if (st.epoch !== null) { clear(); st.dirty0 = st.dirty1 = true; }
+      if (st.epoch !== null) clear();
       st.epoch = state.paintEpoch;
     }
     const events = frame?.events ?? [];
     for (let k = 0; k < events.length; k++) {
-      const e = events[k];
-      if (e.kind === 'paint') {
-        const coat = e.coat === 'speed' ? 1 : 0;
-        if (e.cells) paint(coat, e.cells);
-      } else if (e.kind === 'splash') {
-        droplets(e.position, e.coat === 'speed' ? 1 : 0, 4, 1.4, 1.4);
-      } else if (e.kind === 'coatJump') {
-        droplets(e.position, e.coat === 'speed' ? 1 : 0, 14, 2.2, 0.8);
-      }
+      const e = events[k], coat = e.coat === 'speed' ? 1 : 0;
+      if (e.kind === 'paint') { if (e.cells) paint(coat, e.cells, e.sourceId); }
+      else if (e.kind === 'splash') droplets(e.position, coat, 4, 1.4, 1.4);
+      else if (e.kind === 'coatJump') droplets(e.position, coat, 14, 2.2, 0.8);
     }
-    for (let coat = 0; coat < 2; coat++) {
-      if (!(coat ? st.dirty1 : st.dirty0)) continue;
-      splats[coat].instanceMatrix.needsUpdate = true;
-      splats[coat].instanceColor.needsUpdate = true;
+    // spread: each drop eases out to full size; finished ones leave the list
+    for (let i = D.n - 1; i >= 0; i--) {
+      D.age[i] += dt;
+      const t = Math.min(1, D.age[i] / GROW);
+      if (t >= 1) finish(i);
+      else stamp(D.layer[i], i, R * (1 - (1 - t) ** 3));
     }
-    st.dirty0 = st.dirty1 = false;
 
-    // Blobs: stretch along velocity, keep the volume. Low quality draws every second one.
-    const list = state?.blobs, total = list ? list.length / 7 : 0, step = low ? 2 : 1;
-    blobs[0].count = blobs[1].count = 0;
+    // Stream: a sphere on every blob plus a tube to the next blob of its tap (the sim lists them
+    // in pour order), so a pour reads as one smooth rope that thins as it speeds up. A blob with no
+    // close neighbour (the tip, or just out of a portal) is a drop stretched along its velocity.
+    // Low quality joins every second blob.
+    const list = state?.blobs, total = list ? list.length / 7 : 0, step = low ? 2 : 1, reach = 0.6 * step;
+    blobs[0].count = blobs[1].count = segs[0].count = segs[1].count = 0;
     for (let b = 0; b < total; b += step) {
-      const o = b * 7, coat = list[o + 6] > 0.5 ? 1 : 0, mesh = blobs[coat];
-      if (mesh.count >= BLOBS) continue;
-      const vx = list[o + 3], vy = list[o + 4], vz = list[o + 5];
-      const speed = Math.sqrt(vx * vx + vy * vy + vz * vz);
-      const stretch = Math.min(2.2, 1 + speed * 0.08), r = 0.055 / Math.sqrt(stretch), len = 0.055 * stretch;
-      let dx = 0, dy = 1, dz = 0;
-      if (speed > 1e-4) { dx = vx / speed; dy = vy / speed; dz = vz / speed; }
-      // e = normalize(cross(dir, y or x axis)), f = cross(e, dir): (e, dir, f) is right-handed
-      let ex, ey, ez;
-      if (Math.abs(dy) < 0.9) { ex = -dz; ey = 0; ez = dx; } else { ex = 0; ey = dz; ez = -dy; }
-      const el = Math.sqrt(ex * ex + ey * ey + ez * ez) || 1;
-      ex /= el; ey /= el; ez /= el;
-      const fx = ey * dz - ez * dy, fy = ez * dx - ex * dz, fz = ex * dy - ey * dx;
-      const i = mesh.count++, M = mesh.instanceMatrix.array, m = i * 16;
-      M[m] = ex * r; M[m + 1] = ey * r; M[m + 2] = ez * r; M[m + 3] = 0;
-      M[m + 4] = dx * len; M[m + 5] = dy * len; M[m + 6] = dz * len; M[m + 7] = 0;
-      M[m + 8] = fx * r; M[m + 9] = fy * r; M[m + 10] = fz * r; M[m + 11] = 0;
-      M[m + 12] = list[o]; M[m + 13] = list[o + 1]; M[m + 14] = list[o + 2]; M[m + 15] = 1;
+      const o = b * 7, coat = list[o + 6] > 0.5 ? 1 : 0;
+      if (blobs[coat].count >= BLOBS) continue;
+      const vx = list[o + 3], vy = list[o + 4], vz = list[o + 5], px = list[o], py = list[o + 1], pz = list[o + 2];
+      const speed = Math.sqrt(vx * vx + vy * vy + vz * vz), r = Math.max(0.02, 0.05 / Math.sqrt(Math.max(1, speed)));
+      const n = (b + step) * 7, next = n < list.length && (list[n + 6] > 0.5 ? 1 : 0) === coat;
+      const gx = next ? list[n] - px : 0, gy = next ? list[n + 1] - py : 0, gz = next ? list[n + 2] - pz : 0;
+      const gap = Math.sqrt(gx * gx + gy * gy + gz * gz), joined = next && gap > 1e-4 && gap < reach;
+      if (joined) { Q[0] = px + gx / 2; Q[1] = py + gy / 2; Q[2] = pz + gz / 2; Q[3] = gx / gap; Q[4] = gy / gap; Q[5] = gz / gap; Q[6] = r; Q[7] = gap + 0.004; put(segs[coat]); } // the cylinder is 1 tall
+      const loose = !joined && !(b >= step && blobJoined(list, b - step, coat));
+      Q[0] = px; Q[1] = py; Q[2] = pz; Q[6] = r;
+      if (loose && speed > 1e-4) { Q[3] = vx / speed; Q[4] = vy / speed; Q[5] = vz / speed; Q[7] = r + speed * 0.012; put(blobs[coat]); }
+      else { Q[3] = 0; Q[4] = 1; Q[5] = 0; Q[7] = r; put(blobs[coat]); }
     }
-    blobs[0].instanceMatrix.needsUpdate = blobs[1].instanceMatrix.needsUpdate = true;
+    for (let k = 0; k < 4; k++) stream[k].instanceMatrix.needsUpdate = true;
     if (splash) splash.update(st.time);
   }
 
   function stats() {
     return {
-      splats: { bounce: splats[0].count, speed: splats[1].count },
       blobs: { bounce: blobs[0].count, speed: blobs[1].count },
-      total: splats[0].count + splats[1].count,
-      cells: where.size,
+      cells: st.cells, drops: D.n, layers: layers.length,
       splashes: splash ? splash.emitted : 0,
-      cap: CAP,
+      coverage: (y, x, z) => { // field per coat at a point, for tests
+        const L = layerOf.get(Math.round(y * 100)), i = Math.floor((x - x0) * RES), j = Math.floor((z - z0) * RES);
+        return L ? [L.field[(j * W + i) * 2], L.field[(j * W + i) * 2 + 1]] : [0, 0];
+      },
     };
   }
 
   function dispose() {
-    scene.remove(...objects);
-    blobGeometry.dispose();
-    splatGeometry.dispose();
-    mask.dispose();
-    for (const mesh of [...blobs, ...splats]) { mesh.material.dispose(); mesh.dispose(); }
+    scene.remove(...objects, ...layers.map(L => L.mesh));
+    blobGeometry.dispose(); segGeometry.dispose();
+    plane.dispose();
+    for (const L of layers) { L.texture.dispose(); L.mesh.material.dispose(); }
+    for (const m of streamMaterials) m.dispose();
+    for (const mesh of [...blobs, ...segs]) mesh.dispose();
     splash?.dispose();
   }
-  return { update, dispose, stats, meshes: { blobs, splats } };
+  return { update, dispose, stats, meshes: { blobs, segs, pools: layers.map(L => L.mesh) } };
 }

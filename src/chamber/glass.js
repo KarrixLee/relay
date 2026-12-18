@@ -14,8 +14,28 @@ export const GLASS_RENDER_ORDER = 2; // after the water (1), so trench water sho
  * Works on any geometry (boxes, tubes). Use side DoubleSide (default here) so both surfaces
  * reflect; give meshes renderOrder GLASS_RENDER_ORDER and castShadow false.
  * Tweak live through material.userData.glass.{fresnelAlpha, specBoost}.value.
+ * lab: true adds a lab-glass surface in world space (no UVs needed): patchy handling haze, faint
+ * horizontal wipe streaks and fine dust that frost the reflections and catch a little light.
+ * Its strength is userData.glass.lab.value (0 turns it off).
  */
-export function createGlassMaterial({ edge = false } = {}) {
+const LAB_HEAD = /* glsl */`
+varying vec3 vLabW;
+uniform float lab;
+float lHash(vec2 p) { return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5453); }
+float lNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(lHash(i), lHash(i + vec2(1, 0)), f.x), mix(lHash(i + vec2(0, 1)), lHash(i + vec2(1, 1)), f.x), f.y); }
+float lFbm(vec2 p) { return 0.55 * lNoise(p) + 0.3 * lNoise(p * 2.3 + 7.1) + 0.15 * lNoise(p * 5.1 + 3.7); }
+// 0..1 surface wear at this fragment, projected on the plane the geometric normal faces
+float labWear() {
+  vec3 n = abs(inverseTransformDirection(normalize(vNormal), viewMatrix));
+  vec2 q = n.x > n.y && n.x > n.z ? vLabW.zy : n.z > n.y ? vLabW.xy : vLabW.xz;
+  float haze = smoothstep(0.42, 0.85, lFbm(q * 1.6));
+  float wipe = smoothstep(0.55, 0.95, lNoise(vec2(q.x * 0.7 + lNoise(q * 0.8) * 1.4, q.y * 13.0))) * smoothstep(0.3, 0.7, lFbm(q * 0.5 + 11.0));
+  float dust = step(0.993, lHash(floor(q * 260.0))) * 0.6;
+  return clamp(haze * 0.6 + wipe * 0.35 + dust, 0.0, 1.0) * lab;
+}
+`;
+export function createGlassMaterial({ edge = false, lab = false } = {}) {
   const m = new THREE.MeshStandardMaterial({
     name: edge ? 'glassEdge' : 'glass',
     color: edge ? 0x2a8a86 : 0x25607a,
@@ -29,10 +49,17 @@ export function createGlassMaterial({ edge = false } = {}) {
   });
   // fresnelAlpha: extra body opacity at grazing angles. specBoost: reflections against the
   // scene's environmentIntensity 0.5, which overrides envMapIntensity for scene.environment.
-  const glass = { fresnelAlpha: { value: edge ? 0.2 : 0.3 }, specBoost: { value: 1.1 } };
+  const glass = { fresnelAlpha: { value: edge ? 0.2 : 0.3 }, specBoost: { value: 1.1 }, lab: { value: 1 } };
   m.userData.glass = glass;
   m.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, glass);
+    if (lab) {
+      shader.vertexShader = 'varying vec3 vLabW;\n' + shader.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\nvLabW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+      shader.fragmentShader = shader.fragmentShader.replace('void main() {', LAB_HEAD + 'void main() {')
+        .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nfloat labW = labWear();\nroughnessFactor = mix(roughnessFactor, 0.55, labW);')
+        // the worn film scatters a little light of its own and thickens the body slightly
+        .replace('#include <opaque_fragment>', 'totalEmissiveRadiance += vec3(0.55, 0.62, 0.66) * labW * 0.016;\ndiffuseColor.a += labW * 0.045;\n#include <opaque_fragment>');
+    }
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nuniform float fresnelAlpha;\nuniform float specBoost;')
       .replace('#include <opaque_fragment>', `
@@ -42,7 +69,7 @@ export function createGlassMaterial({ edge = false } = {}) {
   gl_FragColor = vec4(totalDiffuse * glassA + totalSpecular * specBoost * (1.0 + glassF) + totalEmissiveRadiance, glassA);`)
       .replace('#include <premultiplied_alpha_fragment>', '');
   };
-  m.customProgramCacheKey = () => 'relay-glass';
+  m.customProgramCacheKey = () => (lab ? 'relay-glass-lab' : 'relay-glass');
   return m;
 }
 
@@ -127,7 +154,7 @@ const BOOTH_COLORS = {
 
 /** Builds glass meshes, fixtures and the booth light under root. Returns the glass meshes. */
 export function buildGlass(level, mats, root, disposables) {
-  const face = createGlassMaterial(), edge = createGlassMaterial({ edge: true });
+  const face = createGlassMaterial({ lab: true }), edge = createGlassMaterial({ edge: true });
   disposables.push(face, edge);
   const meshes = [];
   for (const s of level.solids.filter((s) => s.surface === 'glass')) {

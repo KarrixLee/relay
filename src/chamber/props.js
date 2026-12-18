@@ -103,9 +103,8 @@ export function trailPoints(level) {
 
 // Inset discs: an instanced metal bezel plus an instanced glass core. The core colour is a
 // shader of uProgress (dots lit so far), so lighting up in sequence costs one uniform per frame.
-function buildTrail(level, mats) {
-  const pts = trailPoints(level);
-  const y = level.pad.position[1];
+// pts: [[x, y, z]] in order; normals (optional, per dot): the surface each disc lies on (default up).
+export function buildTrail(pts, mats, normals = null) {
   const bezelGeo = new THREE.RingGeometry(DOT_R * 0.92, DOT_R * 1.45, 32).rotateX(-Math.PI / 2);
   const coreGeo = new THREE.CircleGeometry(DOT_R, 32).rotateX(-Math.PI / 2);
   coreGeo.setAttribute('aIndex', new THREE.InstancedBufferAttribute(new Float32Array(pts.map((_, i) => i)), 1));
@@ -133,10 +132,14 @@ function buildTrail(level, mats) {
   };
   coreMat.customProgramCacheKey = () => 'trail-dots';
   for (const m of [bezelMat, coreMat]) Object.assign(m, { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-  const m4 = new THREE.Matrix4();
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
   const inst = (geo, mat, name, lift) => {
     const im = new THREE.InstancedMesh(geo, mat, pts.length);
-    pts.forEach(([x, z], i) => im.setMatrixAt(i, m4.makeTranslation(x, y + lift, z)));
+    pts.forEach(([x, y, z], i) => {
+      const n = normals?.[i];
+      if (!n || n[1] === 1) im.setMatrixAt(i, m4.makeTranslation(x, y + lift, z));
+      else im.setMatrixAt(i, m4.makeRotationFromQuaternion(q.setFromUnitVectors(UP, v.fromArray(n))).setPosition(x + n[0] * lift, y + n[1] * lift, z + n[2] * lift));
+    });
     im.name = name;
     im.receiveShadow = true;
     im.computeBoundingSphere();
@@ -154,7 +157,8 @@ function buildTrail(level, mats) {
 function buildIndicators(level, mats, glow) {
   const g = new THREE.Group();
   g.name = 'indicators';
-  const trail = buildTrail(level, mats);
+  const y = level.pad.position[1];
+  const trail = buildTrail(trailPoints(level).map(([x, z]) => [x, y, z]), mats);
   g.add(trail.group);
   const [dx, , dz] = level.door.position;
   const lock = new THREE.Mesh(new THREE.RingGeometry(0.22, 0.3, 40), glow);
@@ -167,6 +171,12 @@ function buildIndicators(level, mats, glow) {
 
 // Sequence speeds in dots per second: a quick travelling switch-on, a slightly quicker fade-out.
 const TRAIL_ON_RATE = 16, TRAIL_OFF_RATE = 22;
+// Advance a trail's light-up sequence towards all on (powered) or all off.
+export function stepTrail(trail, powered, dt) {
+  const p = trail.uniforms.uProgress, target = powered ? trail.count : 0;
+  p.value = target > p.value ? Math.min(target, p.value + TRAIL_ON_RATE * dt) : Math.max(target, p.value - TRAIL_OFF_RATE * dt);
+  trail.uniforms.uHead.value = target > p.value ? 1 : 0;
+}
 
 export function createProps(level, mats, opts = {}) {
   const glow = (name) => new THREE.MeshStandardMaterial({ name, color: 0x101214, emissive: IDLE, emissiveIntensity: 1.5, roughness: 0.3 });
@@ -202,9 +212,7 @@ export function createProps(level, mats, opts = {}) {
         m.emissiveIntensity = powered ? 3 : 1.5;
       }
     }
-    const p = trail.uniforms.uProgress, target = powered ? trail.count : 0;
-    p.value = target > p.value ? Math.min(target, p.value + TRAIL_ON_RATE * dt) : Math.max(target, p.value - TRAIL_OFF_RATE * dt);
-    trail.uniforms.uHead.value = target > p.value ? 1 : 0;
+    stepTrail(trail, powered, dt);
   }
 
   return { ready: transit.ready, dispose: transit.dispose, cell, pad: pad.group, padPlate: pad.plate, doorLeaves: door.leaves, groups: [cell, pad.group, door.group, indicators.group], trail, update };

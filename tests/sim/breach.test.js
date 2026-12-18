@@ -1,3 +1,4 @@
+import { level as spillway } from '../../src/level.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {level} from '../../src/level2.js';
@@ -129,4 +130,52 @@ test('breach: two tubes and a beam stay cheap per tick', () => {
   c.tick({}, 1200);
   const perTick = (performance.now() - t0) / 1200;
   assert.ok(perTick < 1, `${perTick.toFixed(3)} ms per tick`);
+});
+
+test('every wall panel is deep enough to walk through', () => {
+  // A portal lets a body through its own panel only: anything else within reach behind the face
+  // stops the player short of the plane (Breach shipped with 20 cm panels on the hull).
+  for (const L of [level, spillway]) for (const h of L.hosts) {
+    if (h.normal[1]) continue;
+    const behind = h.center.map((c, i) => c - h.normal[i] * 0.6);
+    for (const b of L.solids) {
+      if (b.id === h.solid) continue;
+      const inside = [0, 1, 2].every(i => behind[i] > b.min[i] && behind[i] < b.max[i]);
+      assert.ok(!inside, `${L.id} ${h.id}: ${b.id} sits behind the panel`);
+    }
+  }
+});
+
+test('breach: walking into A comes out of W; out through B drops into the pit', () => {
+  const c = controls(level);
+  c.walk(6, 7);
+  c.aim(H.A.center, {fireSlot: 0});
+  c.walk(-7, 6); c.walk(-7, 0); c.walk(-4, 0);
+  c.aim(H.W.center, {fireSlot: 1});
+  c.walk(-7, 0); c.walk(-7, 6); c.walk(6, 6);
+  const at = c.sim.snapshot();
+  c.aim([H.A.center[0], at.eye.position[1], H.A.center[2]]);
+  c.tick({moveZ: 1}, 180);
+  assert.ok(c.events.some(e => e.kind === 'transfer' && e.sourceId === 'player'), 'went through A');
+  assert.ok(!c.events.some(e => e.kind === 'burned'));
+  const d = controls(level);
+  d.walk(-7, 6); d.walk(-7, 0); d.walk(-4, 0);
+  d.aim(H.W.center, {fireSlot: 0});
+  d.aim(H.B.center, {fireSlot: 1});
+  const w = d.sim.snapshot();
+  d.aim([H.W.center[0], w.eye.position[1], H.W.center[2]]);
+  d.tick({moveZ: 1}, 240);
+  assert.ok(d.events.some(e => e.kind === 'transfer'));
+  assert.ok(d.events.some(e => e.kind === 'fall' && e.cause === 'pit'));
+});
+
+test('breach: the button drops a fresh cell from the dispenser tube', () => {
+  const c = controls(level);
+  c.walk(-3.6, 9);
+  const s = c.aim(level.button.position, {usePressed: true});
+  assert.equal(s.events.find(e => e.kind === 'button')?.accepted, true);
+  for (let i = 0; i < 1800 && !(c.sim.snapshot().dispenser.state === 'ready' && c.sim.snapshot().cell); i++) c.tick({});
+  const end = c.sim.snapshot();
+  assert.ok(c.events.some(e => e.kind === 'release'), 'released from the tube');
+  assert.ok(Math.hypot(end.cell.position[0] + 6, end.cell.position[2] - 9) < 0.2, 'lands under the hatch');
 });

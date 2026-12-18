@@ -23,40 +23,46 @@ test('Spillway has no pourers: nothing is added', () => {
   const scene = new Scene(), fx = createPaintEffects(scene, { level: spillway });
   fx.update({ blobs: new Float32Array(0), paintEpoch: 1 }, frame([paint('bounce', cells(0, 3))]));
   assert.equal(scene.children.length, 0);
-  assert.equal(fx.stats().total, 0);
-});
-
-test('one splat per unique cell; overwrite moves a cell between coats without growing', () => {
-  const { fx } = setup();
-  const state = { blobs: new Float32Array(0), paintEpoch: 1 };
-  fx.update(state, frame([paint('bounce', cells(0, 10))]));
-  assert.deepEqual(fx.stats().splats, { bounce: 10, speed: 0 });
-  fx.update(state, frame([paint('bounce', cells(5, 10))])); // 5 repeats must not stack
-  assert.deepEqual(fx.stats().splats, { bounce: 15, speed: 0 });
-  fx.update(state, frame([paint('speed', cells(0, 4))]));
-  assert.deepEqual(fx.stats().splats, { bounce: 11, speed: 4 });
-  assert.equal(fx.stats().total, 15);
-  assert.equal(fx.stats().cells, 15);
-  fx.update(state, frame([paint('bounce', cells(0, 2))]));
-  assert.deepEqual(fx.stats().splats, { bounce: 13, speed: 2 });
-  // Every surviving splat still sits at its own cell after the swap-removes.
-  const mesh = fx.meshes.splats[0], xs = new Set();
-  for (let i = 0; i < mesh.count; i++) xs.add(Math.floor(mesh.instanceMatrix.array[i * 16 + 12] / 0.25));
-  assert.deepEqual([...xs].sort((a, b) => a - b), [0, 1, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
-});
-
-test('a full coat recycles its oldest splats; a new epoch clears everything', () => {
-  const { fx } = setup();
-  const state = { blobs: new Float32Array(0), paintEpoch: 1 };
-  fx.update(state, frame([paint('speed', cells(0, 1000)), paint('speed', cells(1000, 100))]));
-  assert.equal(fx.stats().splats.speed, fx.stats().cap);
-  assert.equal(fx.stats().cells, fx.stats().cap);
-  // Cell 0 was the oldest: repainting it is new again, the cap still holds.
-  fx.update(state, frame([paint('speed', cells(0, 1))]));
-  assert.equal(fx.stats().splats.speed, fx.stats().cap);
-  fx.update({ ...state, paintEpoch: 2 }, frame());
-  assert.deepEqual(fx.stats().splats, { bounce: 0, speed: 0 });
   assert.equal(fx.stats().cells, 0);
+});
+
+test('painted cells grow into a pool on their floor height; a new epoch clears it', () => {
+  const { scene, fx } = setup();
+  const state = { blobs: new Float32Array(0), paintEpoch: 1 };
+  assert.equal(fx.stats().layers, 1, 'deck layer exists up front');
+  fx.update(state, frame([paint('bounce', cells(0, 10))]));
+  assert.equal(fx.stats().cells, 10);
+  const mid = fx.stats().coverage(0, 1.25, 0.125)[0];
+  for (let i = 0; i < 60; i++) fx.update(state, frame());
+  const full = fx.stats().coverage(0, 1.25, 0.125)[0];
+  assert.ok(mid < full, `spreads over time (${mid} -> ${full})`);
+  assert.ok(full > 0.5, 'centre is well inside the pool');
+  assert.equal(fx.stats().drops, 0, 'grown drops leave the list');
+  // neighbours melt together: the gap between two cell centres is covered too
+  assert.ok(fx.stats().coverage(0, 1.375, 0.125)[0] > 0.5);
+  // the other coat takes over a repainted cell
+  fx.update(state, frame([paint('speed', cells(4, 2))]));
+  for (let i = 0; i < 60; i++) fx.update(state, frame());
+  const [b, s] = fx.stats().coverage(0, 1.25, 0.125);
+  assert.ok(s > b, `speed over bounce (${s} vs ${b})`);
+  // a new floor height gets its own pool
+  fx.update(state, frame([paint('bounce', ['220:0:0', 0.125, 2.2, -15])]));
+  assert.equal(fx.stats().layers, 2);
+  fx.update({ ...state, paintEpoch: 2 }, frame());
+  assert.deepEqual(fx.stats().coverage(0, 1.25, 0.125), [0, 0]);
+  assert.equal(fx.stats().cells, 0);
+  fx.dispose();
+  assert.equal(scene.children.length, 0);
+});
+
+test('a pool never spills past the floor it landed on', () => {
+  const { fx } = setup();
+  const state = { blobs: new Float32Array(0), paintEpoch: 1 };
+  // deck.start ends at z -4 (the pit edge): a cell at its edge must not paint over the pit
+  fx.update(state, frame([{ kind: 'paint', coat: 'speed', sourceId: 'deck.start', position: [0, 0, -3.9], cells: ['0:0:-16', 0.125, 0, -3.875] }]));
+  for (let i = 0; i < 60; i++) fx.update(state, frame());
+  assert.ok(fx.stats().coverage(0, 0.125, -3.9)[1] > 0.3);
+  assert.equal(fx.stats().coverage(0, 0.125, -4.1)[1], 0);
 });
 
 test('blobs split by coat and splash on paint and coat jumps; low drops splashes', () => {

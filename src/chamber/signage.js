@@ -23,6 +23,7 @@ export const LAYOUT = {
 };
 const PITCH = LAYOUT.inset[2] / 76, TICK_PITCH = LAYOUT.ticker[3] / 9;
 
+// Spillway's content (exported for tests); every chamber's board is a SIGNS entry below.
 export const OBJECTIVES = [
   ['OPEN BOTH', 'PORTALS'],
   ['RETRIEVE THE', 'ENERGY CELL'],
@@ -32,7 +33,6 @@ export const OBJECTIVES = [
   ['REPLACEMENT', 'CELL INBOUND'],
 ];
 export const DISTANT_OBJECTIVES = ['LINK', 'CARRY', 'PLACE', 'EXIT', 'DONE', 'WAIT'];
-const STEP = [1, 2, 3, 4, 5, 2];
 export const TICKER = 'TEST CELL 01 \u00b7 EXPERIMENT IN PROGRESS \u00b7 KEEP CLEAR OF LIQUID HAZARD \u00b7 ONE ENERGY CELL PER SUBJECT \u00b7 PORTALS BOND TO WHITE PANELS ONLY \u00b7 OBSERVATION IN EFFECT \u00b7 ';
 export const TICKER_SPEED = 24; // dots per second
 
@@ -45,6 +45,59 @@ export function objectiveFor(s) {
   if (s?.held) return 2;
   return s?.slots?.[0] && s?.slots?.[1] ? 1 : 0;
 }
+
+// Per-chamber board content and mounting, keyed by level.id. Objective lines are <= 12 LED
+// characters, distant words 4-5; picto picks the screen animation (see picto() in FACE_FRAG);
+// steps lights the progress pips. place(level) → world centres on the wall faces: the board
+// (rotY turns its wall plane, which faces +z unturned) and the door tiles (on a +z-facing wall).
+export const SIGNS = {
+  'relay-spillway': {
+    number: 1, name: 'SPILLWAY', code: 'SPW', objectives: OBJECTIVES, distant: DISTANT_OBJECTIVES, ticker: TICKER,
+    picto: [0, 1, 2, 3, 4, 5], steps: [1, 2, 3, 4, 5, 2], objectiveFor,
+    cautions: [ // [name, code, tile dye, pictogram]: amber = hazard, teal = equipment
+      ['ENERGY CELL', 'EQ-01  HANDLE ONE', 'teal', 'cell'],
+      ['PORTAL DEVICE', 'EQ-02  WHITE PANELS', 'teal', 'portal'],
+      ['DEEP LIQUID', 'HZ-03  DO NOT ENTER', 'amber', 'liquid'],
+      ['DROP EDGE', 'HZ-04  MIND THE GAP', 'amber', 'drop'],
+      ['CELL DISPENSER', 'EQ-05  OVERHEAD', 'teal', 'dispenser'],
+    ],
+    // east wall beside the arrival lift, facing the deck the player steps onto
+    place(level) {
+      const east = level.solids.find((s) => s.id === 'wall.east.low'), north = level.solids.find((s) => s.id === 'wall.north.e');
+      const { spawn, door } = level;
+      return {
+        board: { position: [east.min[0], spawn.position[1] + 2, spawn.position[2] - 2.5], rotY: -Math.PI / 2 },
+        sign: [door.position[0] + door.width / 2 + 1.02, door.position[1] + 1.75, north.max[2]],
+      };
+    },
+  },
+  'relay-breach': {
+    number: 2, name: 'BREACH', code: 'BRC',
+    objectives: [['OPEN BOTH', 'PORTALS'], ['ROUTE BEAM', 'TO RECEIVER'], ['CROSS THE', 'BREACH'], ['PROCEED TO', 'THE EXIT'], ['TEST', 'COMPLETE']],
+    distant: ['LINK', 'BEAM', 'CROSS', 'EXIT', 'DONE'],
+    ticker: 'TEST CELL 02 \u00b7 HULL BREACH IN PROGRESS \u00b7 VACUUM BELOW DECK \u00b7 DO NOT CROSS THE BEAM \u00b7 BLUE COATING BOUNCES \u00b7 ORANGE COATING SPEEDS \u00b7 PORTALS BOND TO WHITE PANELS ONLY \u00b7 ',
+    picto: [0, 6, 7, 3, 4], steps: [1, 2, 3, 4, 5],
+    // the lit receiver powers the exit; then the board waits for the player to clear the pit (z < -10)
+    objectiveFor: (s) => s?.won ? 4 : s?.powered ? (s?.player?.position?.[2] < -10 ? 3 : 2) : s?.slots?.[0] && s?.slots?.[1] ? 1 : 0,
+    cautions: [
+      ['LASER BEAM', 'HZ-01  DO NOT CROSS', 'amber', 'beam'],
+      ['BOUNCE COATING', 'EQ-02  BLUE  LAUNCHES', 'blue', 'bounce'],
+      ['SPEED COATING', 'EQ-03  ORANGE  RUNS', 'orange', 'speed'],
+      ['HULL BREACH', 'HZ-04  VACUUM BELOW', 'amber', 'drop'],
+      ['PORTAL DEVICE', 'EQ-05  WHITE PANELS', 'teal', 'portal'],
+    ],
+    // East wall ahead of spawn, in view as the run starts, above head height (clear of the
+    // walkable volume), between panel A's 1.5 m margin and the hull rib at z -2.6.
+    place(level) {
+      const east = level.solids.find((s) => s.id === 'wall.east.mid'), north = level.solids.find((s) => s.id === 'wall.north.e');
+      const { door } = level;
+      return {
+        board: { position: [east.min[0], 3.9, -1.1], rotY: -Math.PI / 2 },
+        sign: [door.position[0] + door.width / 2 + 1.5, door.position[1] + 1.75, north.max[2]], // clear of the door frame
+      };
+    },
+  },
+};
 
 // ---------- glitch schedule: seeded bursts, pure function of the effect clock ----------
 
@@ -128,12 +181,12 @@ function blit(data, text, x0, row) {
   }
 }
 
-export function ledData() {
+export function ledData(sign = SIGNS['relay-spillway']) {
   const data = new Uint8Array(LED_W * LED_H);
-  OBJECTIVES.forEach((lines, i) => lines.forEach((t, j) => blit(data, t, Math.floor((76 - (t.length * 6 - 1)) / 2), i * 16 + j * 8)));
-  blit(data, TICKER, 0, TICKER_ROW);
-  DISTANT_OBJECTIVES.forEach((t, i) => blit(data, t, 0, 128 + i * 8));
-  return { data, tickerLen: TICKER.length * 6 };
+  sign.objectives.forEach((lines, i) => lines.forEach((t, j) => blit(data, t, Math.floor((76 - (t.length * 6 - 1)) / 2), i * 16 + j * 8)));
+  blit(data, sign.ticker, 0, TICKER_ROW);
+  sign.distant.forEach((t, i) => blit(data, t, 0, 128 + i * 8));
+  return { data, tickerLen: sign.ticker.length * 6 };
 }
 
 // ---------- printed film (browser only) ----------
@@ -143,9 +196,11 @@ const FACE_U = Math.round(FACE.w * PX) / ATLAS; // face occupies u 0..FACE_U
 const TILE_PX = 320, TILE_X = Math.round(FACE.w * PX) + 16; // door tiles column in the atlas
 const INK = '#14191e', FILM = '#f4f7f9';
 const F_TEAL = '#08a5b3', F_AMBER = '#ef8a12'; // film dyes: saturated enough to survive the backlight gain
+const DYE = { teal: F_TEAL, amber: F_AMBER, blue: '#2f6bff', orange: '#ff6a1a' }; // blue/orange = Breach's coatings
 const FONT_STACK = '"DIN Alternate", "DIN Condensed", Bahnschrift, "Roboto Condensed", "Arial Narrow", Arial, sans-serif';
 
-function drawFilm() {
+function drawFilm(sign) {
+  const nn = String(sign.number).padStart(2, '0'), rc = `RC-${nn}`;
   const cv = document.createElement('canvas');
   cv.width = cv.height = ATLAS;
   const c = cv.getContext('2d');
@@ -164,7 +219,7 @@ function drawFilm() {
   rect(0.06, 0.1, 0.045, 2.78, F_TEAL);
   rect(0.06, 2.2, 0.045, 0.68, F_AMBER);
   c.save(); c.translate(m(0.185), m(2.86)); c.rotate(-Math.PI / 2);
-  text('RELAY  TEST CELL  RC-01  \u2022  SPILLWAY', 0, 0, 0.062, { spacing: 0.012 });
+  text(`RELAY  TEST CELL  ${rc}  \u2022  ${sign.name}`, 0, 0, 0.062, { spacing: 0.012 });
   c.restore();
 
   // hero chamber number: original chamfered stencil digits
@@ -186,6 +241,21 @@ function drawFilm() {
       c.beginPath();
       c.moveTo(m(x0 + w - s - 0.02), m(y0 + s + 0.12)); c.lineTo(m(x0 + w - s), m(y0 + s + 0.2));
       c.lineTo(m(x0 + s + 0.02), m(y0 + h - s - 0.12)); c.lineTo(m(x0 + s), m(y0 + h - s - 0.2)); c.closePath(); c.fill();
+    } else if (d !== 1) { // 2-9: thick centre-line paths; bevel joins and explicit corners keep the chamfers
+      const L = x0 + s / 2, R = x0 + w - s / 2, T = y0 + s / 2, B = y0 + h - s / 2, M = y0 + h / 2, k = 0.1;
+      const paths = {
+        2: [[[L, T + k + 0.06], [L, T + k], [L + k, T], [R - k, T], [R, T + k], [R, M - 0.08], [L, B - 0.04], [L, B], [R + s / 2, B]]],
+        3: [[[L - s / 2, T], [R - k, T], [R, T + k], [R, M - k], [R - k, M], [L + 0.1, M]], [[R - k, M], [R, M + k], [R, B - k], [R - k, B], [L - s / 2, B]]],
+        4: [[[L + 0.02, y0], [L, M + 0.1], [R + s / 2, M + 0.1]], [[R - 0.05, M - 0.16], [R - 0.05, y0 + h]]],
+        5: [[[R + s / 2, T], [L, T], [L, M - 0.03], [R - k, M - 0.03], [R, M - 0.03 + k], [R, B - k], [R - k, B], [L - s / 2, B]]],
+        6: [[[R, T], [L + k, T], [L, T + k], [L, B - k], [L + k, B], [R - k, B], [R, B - k], [R, M + k], [R - k, M], [L, M]]],
+        7: [[[L, T + 0.08], [L, T], [R, T], [R, T + 0.16], [L + 0.1, y0 + h]]],
+        8: [[[L + k, T], [R - k, T], [R, T + k], [R, M - k], [R - k, M], [L + k, M], [L, M - k], [L, T + k], [L + k, T]],
+          [[L + k, M], [R - k, M], [R, M + k], [R, B - k], [R - k, B], [L + k, B], [L, B - k], [L, M + k], [L + k, M]]],
+        9: [[[L, B], [R - k, B], [R, B - k], [R, T + k], [R - k, T], [L + k, T], [L, T + k], [L, M - k], [L + k, M], [R, M]]],
+      };
+      c.strokeStyle = INK; c.lineWidth = m(s); c.lineJoin = 'bevel'; c.lineCap = 'butt';
+      for (const pts of paths[d]) { c.beginPath(); pts.forEach(([px, py], i) => (i ? c.lineTo(m(px), m(py)) : c.moveTo(m(px), m(py)))); c.stroke(); }
     } else {
       const sx = x0 + w - s - 0.04;
       c.moveTo(m(sx), m(y0)); c.lineTo(m(sx + s), m(y0)); c.lineTo(m(sx + s), m(y0 + h)); c.lineTo(m(sx), m(y0 + h)); c.closePath();
@@ -196,31 +266,24 @@ function drawFilm() {
     c.fillStyle = FILM;
     c.fillRect(m(x0 - 0.01), m(y0 + h * 0.5 - 0.012), m(w + 0.02), m(0.024));
   };
-  digit(0, 0.26, 0.23, 0.46, 1.0, 0.13);
-  digit(1, 0.76, 0.23, 0.46, 1.0, 0.13);
+  digit(+nn[0], 0.26, 0.23, 0.46, 1.0, 0.13);
+  digit(+nn[1], 0.76, 0.23, 0.46, 1.0, 0.13);
 
   // progress: a vertical column of eight cells, lit from the bottom
   for (let i = 0; i < 8; i++) {
     const y = 1.23 - (i + 1) * 0.125 + 0.02;
-    if (i === 0) rect(1.285, y, 0.06, 0.105, F_TEAL);
+    if (i < sign.number) rect(1.285, y, 0.06, 0.105, F_TEAL);
     else { c.strokeStyle = INK; c.lineWidth = m(0.008); c.strokeRect(m(1.289), m(y + 0.004), m(0.052), m(0.097)); }
   }
-  text('01', 1.315, 1.31, 0.048, { align: 'center' });
+  text(nn, 1.315, 1.31, 0.048, { align: 'center' });
   text('/08', 1.315, 1.355, 0.03, { align: 'center', weight: 600 });
 
   // caution column: own pictograms, amber = hazard, teal = equipment
   text('CAUTION', 1.42, 0.17, 0.05, { spacing: 0.016 });
   rect(1.42, 0.19, 0.57, 0.008, INK);
-  const icons = [
-    ['ENERGY CELL', 'EQ-01  HANDLE ONE', F_TEAL, 'cell'],
-    ['PORTAL DEVICE', 'EQ-02  WHITE PANELS', F_TEAL, 'portal'],
-    ['DEEP LIQUID', 'HZ-03  DO NOT ENTER', F_AMBER, 'liquid'],
-    ['DROP EDGE', 'HZ-04  MIND THE GAP', F_AMBER, 'drop'],
-    ['CELL DISPENSER', 'EQ-05  OVERHEAD', F_TEAL, 'dispenser'],
-  ];
-  icons.forEach(([name, code, col, kind], i) => {
+  sign.cautions.forEach(([name, code, dye, kind], i) => {
     const x = 1.42, y = 0.235 + i * 0.205, s = 0.165;
-    c.fillStyle = col;
+    c.fillStyle = DYE[dye];
     c.beginPath(); c.roundRect(m(x), m(y), m(s), m(s), m(0.022)); c.fill();
     drawIcon(c, kind, m(x + s / 2), m(y + s / 2), m(s));
     text(name, x + s + 0.025, y + 0.07, 0.046, {});
@@ -236,14 +299,14 @@ function drawFilm() {
   rect(0.25, 1.395, 0.06, 0.045, F_TEAL);
 
   text('CURRENT OBJECTIVE', 0.26, 1.505, 0.042, { spacing: 0.012 });
-  text('LIVE FEED  RC-01', 1.99, 1.505, 0.03, { align: 'right', weight: 600, color: '#4a535b' });
+  text(`LIVE FEED  ${rc}`, 1.99, 1.505, 0.03, { align: 'right', weight: 600, color: '#4a535b' });
   // inset cut-outs: shader draws the LED screens here
   const [ix, iy, iw, ih] = LAYOUT.inset, [tx, ty, tw, th] = LAYOUT.ticker;
   rect(ix - 0.012, iy - 0.012, iw + 0.024, ih + 0.024, INK);
   rect(tx - 0.012, ty - 0.012, tw + 0.024, th + 0.024, INK);
   rect(0.25, 2.8, 1.74, 0.004, INK);
   text('AUTHORISED TEST SUBJECTS ONLY  \u2022  RELAY OPERATIONS', 0.26, 2.865, 0.034, { weight: 600, spacing: 0.006 });
-  text('RC-01/SPW', 1.99, 2.865, 0.034, { align: 'right' });
+  text(`${rc}/${sign.code}`, 1.99, 2.865, 0.034, { align: 'right' });
 
   drawDoorTiles(c, text);
   return cv;
@@ -271,6 +334,20 @@ function drawIcon(c, kind, cx, cy, s) {
     c.beginPath(); c.arc(18, -28, 7, 0, Math.PI * 2); c.fill();
     line([16, -18], [22, 2]); line([22, 2], [14, 16]); line([22, 2], [32, 12]); line([18, -12], [6, -4]); line([18, -12], [30, -16]);
     line([8, 30], [16, 38], [24, 30]);
+  } else if (kind === 'beam') { // emitter, beam, burn where it lands
+    c.fillRect(-40, -14, 20, 28);
+    c.lineWidth = 9; line([-20, 0], [24, 0]);
+    c.lineWidth = 6; line([30, -6], [40, -18]); line([30, 6], [40, 18]); line([32, 0], [44, 0]);
+    line([-8, 22], [0, 32], [8, 22]); line([-8, -22], [0, -32], [8, -22]);
+  } else if (kind === 'bounce') { // body launched up off a coated floor
+    c.fillRect(-38, 26, 76, 10);
+    c.beginPath(); c.arc(0, -30, 8, 0, Math.PI * 2); c.fill();
+    line([0, 18], [0, -14]); line([-12, -4], [0, -16], [12, -4]);
+    line([-26, 16], [-18, 6]); line([26, 16], [18, 6]);
+  } else if (kind === 'speed') { // speed lines and a double chevron over a coated floor
+    c.fillRect(-38, 28, 76, 8);
+    line([-38, -12], [-12, -12]); line([-32, 2], [-6, 2]); line([-38, 16], [-12, 16]);
+    line([-2, -20], [16, 2], [-2, 24]); line([16, -20], [34, 2], [16, 24]);
   } else if (kind === 'dispenser') {
     line([-20, -38], [-20, 30]); line([20, -38], [20, 30]); line([-28, -38], [28, -38]);
     c.fillRect(-11, -10, 22, 22);
@@ -351,7 +428,7 @@ uniform sampler2D uMap, uLed;
 uniform float uTime, uBright, uSeed, uTicker, uTickLen, uStep, uMix, uFaceU;
 uniform vec4 uGlitch; // roll, tear, split, phase
 varying vec3 vWorld;
-uniform vec2 uObj; // from, to
+uniform vec2 uObj, uPicto, uDist; // from, to: objective, its pictogram, its distant word length
 uniform vec4 uInset, uTick; // metres x, y, w, h
 uniform vec2 uFace, uPitch; // face size; LED pitch (objective, ticker)
 uniform vec3 uTeal, uAmber;
@@ -406,11 +483,32 @@ vec2 picto(float id, vec2 q, float t) {
     if (pr > 0.5) d = min(d, sdSeg(q, b, mix(b, c, pr * 2.0 - 1.0)));
     return vec2(on(abs(length(q) - 0.84), 0.06) + on(d, 0.07), 0.0);
   }
-  // replacement cell falling through the tube
-  float tube = on(min(abs(q.x - 0.46), abs(q.x + 0.46)), 0.05) * step(-0.95, q.y);
-  vec2 c = q - vec2(0.0, 1.3 - fract(t / 1.3) * 2.6);
-  float cube = on(sdBox(c, vec2(0.22)), 0.0) * step(abs(q.y), 0.95);
-  return vec2(tube * 0.6, cube);
+  if (id < 5.5) { // replacement cell falling through the tube
+    float tube = on(min(abs(q.x - 0.46), abs(q.x + 0.46)), 0.05) * step(-0.95, q.y);
+    vec2 c = q - vec2(0.0, 1.3 - fract(t / 1.3) * 2.6);
+    float cube = on(sdBox(c, vec2(0.22)), 0.0) * step(abs(q.y), 0.95);
+    return vec2(tube * 0.6, cube);
+  }
+  if (id < 6.5) { // beam draws in off a panel into the receiver, which lights
+    float pr = clamp(mod(t, 2.2) / 0.9, 0.0, 1.0);
+    vec2 a = vec2(-0.66, -0.5), b = vec2(0.05, -0.5), c = vec2(0.55, 0.32);
+    float d = sdSeg(q, a, mix(a, b, clamp(pr * 2.0, 0.0, 1.0)));
+    if (pr > 0.5) d = min(d, sdSeg(q, b, mix(b, c, pr * 2.0 - 1.0)));
+    float em = on(sdBox(q - vec2(-0.82, -0.5), vec2(0.13, 0.17)), 0.0);
+    float panel = on(sdSeg(q, vec2(-0.16, -0.62), vec2(0.26, -0.38)), 0.05);
+    float ring = on(abs(length(q - c) - 0.3), 0.06), core = step(1.0, pr) * on(length(q - c), 0.14);
+    return vec2(em * 0.7 + panel * 0.7 + ring + core, on(d, 0.06));
+  }
+  // a body arcs over the gap between two decks, a dotted trail behind it
+  float f = clamp(mod(t, 1.8) / 1.2, 0.0, 1.0);
+  float decks = on(sdBox(q - vec2(-0.72, -0.8), vec2(0.28, 0.1)), 0.0) + on(sdBox(q - vec2(0.72, -0.8), vec2(0.28, 0.1)), 0.0);
+  float trail = 0.0;
+  for (int k = 1; k < 4; k++) {
+    float g = f - float(k) * 0.12;
+    trail += step(0.0, g) * on(length(q - vec2(mix(-0.62, 0.62, g), -0.5 + 3.9 * g * (1.0 - g))), 0.06) * 0.5;
+  }
+  float body = on(length(q - vec2(mix(-0.62, 0.62, f), -0.5 + 3.9 * f * (1.0 - f))), 0.14);
+  return vec2(decks + trail, body);
 }
 
 float dotShape(vec2 f, float aa) {
@@ -431,9 +529,10 @@ float textAt(float obj, vec2 c) {
 // teal, amber intensity of the objective screen at dot c
 vec2 objectiveLit(vec2 c) {
   float jit = hash(vec2(c.y, 7.0)) * 5.0, wipe = uMix * 92.0 - 8.0;
-  float obj = c.x + jit < wipe ? uObj.y : uObj.x;
+  bool to = c.x + jit < wipe;
+  float obj = to ? uObj.y : uObj.x;
   vec2 lit = vec2(textAt(obj, c), 0.0);
-  if (c.x >= 2.0 && c.x <= 21.0 && c.y >= 2.0 && c.y <= 15.0) lit += picto(obj, vec2((c.x - 1.5) / 10.0 - 1.0, 1.0 - (c.y - 1.5) / 7.0), uTime);
+  if (c.x >= 2.0 && c.x <= 21.0 && c.y >= 2.0 && c.y <= 15.0) lit += picto(to ? uPicto.y : uPicto.x, vec2((c.x - 1.5) / 10.0 - 1.0, 1.0 - (c.y - 1.5) / 7.0), uTime);
   // step pips
   float k = floor((c.x - 52.0) / 5.0);
   if (k >= 0.0 && k < 5.0 && mod(c.x - 52.0, 5.0) < 3.0 && c.y >= 9.0 && c.y <= 11.0) {
@@ -492,8 +591,7 @@ float inRect(vec2 p, vec4 r) {
 // At chamber distance individual LED dots are too small to read. Use a large
 // solid glyph per pixel of the same font, centered in the objective screen.
 vec3 distantScreen(vec2 p) {
-  float obj = uMix < 0.5 ? uObj.x : uObj.y;
-  float len = obj == 1.0 || obj == 2.0 ? 5.0 : 4.0;
+  float obj = uMix < 0.5 ? uObj.x : uObj.y, len = uMix < 0.5 ? uDist.x : uDist.y;
   vec2 g = (p - uInset.xy) / uInset.zw * vec2(76.0, 43.0);
   float width = (len * 6.0 - 1.0) * 2.2;
   vec2 cell = floor(vec2((g.x - (76.0 - width) * 0.5) / 2.2, (g.y - 5.75) / 4.5));
@@ -635,21 +733,18 @@ function frame(parts, x, y, w, h, lip) {
  * createSignage(level, { low, materials }) → { group, update(snapshot, frame), dispose(), state, forceGlitch(kind) }
  * frame = { events, dt, time }; the effect clock advances by frame.dt only.
  */
-export function createSignage(level, { low = false } = {}) {
-  const wall = level.solids.find((s) => s.id === 'wall.north.e');
-  const wz = wall.max[2];
-  // The board hangs on the east wall beside the arrival lift, facing the deck the player steps onto.
-  // Its pieces are built on a local wall plane (x along the wall, +z out) and baked through `mount`.
-  const east = level.solids.find((s) => s.id === 'wall.east.low');
+export function createSignage(level, { low = false, sign = SIGNS[level.id] ?? SIGNS['relay-spillway'] } = {}) {
+  // The group sits on the door wall (door tiles built at z = 0 there). The board's pieces are
+  // built on a local wall plane (x along the wall, +z out) and baked through `mount`.
+  const at = sign.place(level), [bx, by, bz] = at.board.position, wz = at.sign[2];
   const ceiling = level.solids.find((s) => s.id === 'ceiling');
   const mount = new THREE.Object3D();
   mount.name = 'signage.mount';
-  mount.position.set(east.min[0], 0, level.spawn.position[2] - 2.5 - wz);
-  mount.rotation.y = -Math.PI / 2;
+  mount.position.set(bx, 0, bz - wz);
+  mount.rotation.y = at.board.rotY;
   mount.updateMatrix();
-  const board = { x: 0, y: level.spawn.position[1] + 2 };
-  const door = level.door;
-  const sign = { x: door.position[0] + door.width / 2 + 1.02, y: door.position[1] + 1.75, w: 3 * TILE + 4 * TILE_GAP, h: TILE + 2 * TILE_GAP };
+  const board = { x: 0, y: by };
+  const plate = { x: at.sign[0], y: at.sign[1], w: 3 * TILE + 4 * TILE_GAP, h: TILE + 2 * TILE_GAP };
   const group = new THREE.Group();
   group.name = 'signage';
   group.position.z = wz;
@@ -671,15 +766,15 @@ export function createSignage(level, { low = false } = {}) {
   boardParts.push(colored(new THREE.CylinderGeometry(0.017, 0.017, ductY - top - 0.12, 12).translate(cx, (top + 0.12 + ductY) / 2, 0.019), FIN.conduit));
   for (let y = top + 0.5; y < ductY - 0.1; y += 0.55) slab(boardParts, cx, y, 0.06, 0.025, 0, 0.038, FIN.bracket, 0.003);
   for (const g of boardParts) parts.push(g.applyMatrix4(mount.matrix));
-  slab(parts, sign.x, sign.y, sign.w + 0.04, sign.h + 0.04, 0, 0.012, FIN.housing, 0.005);
+  slab(parts, plate.x, plate.y, plate.w + 0.04, plate.h + 0.04, 0, 0.012, FIN.housing, 0.005);
   for (let k = 0; k < 3; k++) {
-    const tx = sign.x + (k - 1) * (TILE + TILE_GAP);
+    const tx = plate.x + (k - 1) * (TILE + TILE_GAP);
     for (const s of [-1, 1]) {
-      slab(parts, tx, sign.y + s * (TILE / 2 + 0.008), TILE + 0.032, 0.016, 0.01, 0.03, FIN.lip, 0.004);
-      slab(parts, tx + s * (TILE / 2 + 0.008), sign.y, 0.016, TILE, 0.01, 0.03, FIN.lip, 0.004);
+      slab(parts, tx, plate.y + s * (TILE / 2 + 0.008), TILE + 0.032, 0.016, 0.01, 0.03, FIN.lip, 0.004);
+      slab(parts, tx + s * (TILE / 2 + 0.008), plate.y, 0.016, TILE, 0.01, 0.03, FIN.lip, 0.004);
     }
   }
-  for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) screw(parts, sign.x + a * (sign.w / 2 - 0.004), sign.y + b * (sign.h / 2 - 0.004), 0.012);
+  for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) screw(parts, plate.x + a * (plate.w / 2 - 0.004), plate.y + b * (plate.h / 2 - 0.004), 0.012);
   const hardwareGeo = mergeGeometries(parts);
   parts.forEach((g) => g.dispose());
   const hardwareMat = new THREE.MeshStandardMaterial({ name: 'signage.hardware', vertexColors: true, metalness: 0.85, roughness: 0.36 });
@@ -689,11 +784,11 @@ export function createSignage(level, { low = false } = {}) {
 
   // textures
   const browser = typeof document !== 'undefined';
-  const film = browser ? new THREE.CanvasTexture(drawFilm()) : new THREE.DataTexture(new Uint8Array([240, 244, 247, 255]), 1, 1);
+  const film = browser ? new THREE.CanvasTexture(drawFilm(sign)) : new THREE.DataTexture(new Uint8Array([240, 244, 247, 255]), 1, 1);
   film.colorSpace = THREE.SRGBColorSpace;
   film.anisotropy = 8;
   film.needsUpdate = true;
-  const led = ledData();
+  const led = ledData(sign);
   const ledTex = new THREE.DataTexture(led.data, LED_W, LED_H, THREE.RedFormat, THREE.UnsignedByteType);
   ledTex.needsUpdate = true;
   disposables.push(film, ledTex);
@@ -702,7 +797,7 @@ export function createSignage(level, { low = false } = {}) {
   const fu = {
     uMap: { value: film }, uLed: { value: ledTex }, uTime: { value: 0 }, uBright: { value: 1 }, uSeed: { value: 0 },
     uTicker: { value: 0 }, uTickLen: { value: led.tickerLen }, uStep: { value: 1 }, uMix: { value: 1 }, uFaceU: { value: FACE_U },
-    uGlitch: { value: new THREE.Vector4() }, uObj: { value: new THREE.Vector2() },
+    uGlitch: { value: new THREE.Vector4() }, uObj: { value: new THREE.Vector2() }, uPicto: { value: new THREE.Vector2() }, uDist: { value: new THREE.Vector2(4, 4) },
     uInset: { value: new THREE.Vector4(...LAYOUT.inset) }, uTick: { value: new THREE.Vector4(...LAYOUT.ticker) },
     uFace: { value: new THREE.Vector2(FACE.w, FACE.h) }, uPitch: { value: new THREE.Vector2(PITCH, TICK_PITCH) },
     uTeal: { value: TEAL.clone() }, uAmber: { value: AMBER.clone() },
@@ -715,7 +810,7 @@ export function createSignage(level, { low = false } = {}) {
   // door tiles
   const tiles = [];
   for (let k = 0; k < 3; k++) {
-    const g = new THREE.PlaneGeometry(TILE, TILE).translate(sign.x + (k - 1) * (TILE + TILE_GAP), sign.y, 0.021);
+    const g = new THREE.PlaneGeometry(TILE, TILE).translate(plate.x + (k - 1) * (TILE + TILE_GAP), plate.y, 0.021);
     g.setAttribute('aTile', new THREE.BufferAttribute(new Float32Array(4).fill(k), 1));
     tiles.push(g);
   }
@@ -733,7 +828,7 @@ export function createSignage(level, { low = false } = {}) {
   // cover glass: shared Relay glass, diffuse reflections to keep the sign legible from the entry
   const glassGeo = mergeGeometries([
     new THREE.PlaneGeometry(FACE.w + 0.03, FACE.h + 0.03).translate(board.x, board.y, PROUD.glass).applyMatrix4(mount.matrix),
-    new THREE.PlaneGeometry(sign.w, sign.h).translate(sign.x, sign.y, 0.026),
+    new THREE.PlaneGeometry(plate.w, plate.h).translate(plate.x, plate.y, 0.026),
   ]);
   const glassMat = createGlassMaterial();
   glassMat.name = 'signage.glass';
@@ -759,7 +854,7 @@ export function createSignage(level, { low = false } = {}) {
     };
     const haloGeo = mergeGeometries([
       quad(board.x, board.y, FACE.w / 2 + LIP, FACE.h / 2 + LIP, 1.2, 0).applyMatrix4(mount.matrix),
-      quad(sign.x, sign.y, sign.w / 2, sign.h / 2, 0.42, 1),
+      quad(plate.x, plate.y, plate.w / 2, plate.h / 2, 0.42, 1),
     ]);
     haloMat = new THREE.ShaderMaterial({
       name: 'signage.halo', vertexShader: HALO_VERT, fragmentShader: HALO_FRAG,
@@ -809,7 +904,7 @@ export function createSignage(level, { low = false } = {}) {
     const b = backlight(g, t);
     state.bright = b;
 
-    const obj = objectiveFor(snapshot);
+    const obj = sign.objectiveFor(snapshot);
     if (state.objective < 0) { state.objective = state.from = obj; state.mix = 1; }
     else if (obj !== state.objective) { state.from = state.mix < 0.5 ? state.from : state.objective; state.objective = obj; state.mix = 0; }
     state.mix = Math.min(1, state.mix + dt / 0.7);
@@ -823,8 +918,10 @@ export function createSignage(level, { low = false } = {}) {
     fu.uGlitch.value.set(g.kind === GLITCH.roll ? on : 0, (g.kind === GLITCH.tear || g.kind === GLITCH.roll ? on : 0) || Math.max(0, 1 - state.mix * 3), // glitch-in
       g.kind === GLITCH.tear ? on : 0, g.phase);
     fu.uObj.value.set(state.from, state.objective);
+    fu.uPicto.value.set(sign.picto[state.from], sign.picto[state.objective]);
+    fu.uDist.value.set(sign.distant[state.from].length, sign.distant[state.objective].length);
     fu.uMix.value = state.mix;
-    fu.uStep.value = STEP[state.objective];
+    fu.uStep.value = sign.steps[state.objective];
     fu.uTicker.value = state.ticker;
     du.uOpen.value = state.open;
     du.uBright.value = 0.8 + 0.2 * b; // the door sign shares the circuit but rides it out

@@ -49,6 +49,7 @@ kbd{font:600 12px var(--mono);color:white}
 @media(max-height:510px){#intro{bottom:88px}h1{font-size:36px;margin:5px 0}p{margin-bottom:10px}.enter{padding:10px 14px}.controls{padding-top:8px;bottom:3%}}
 #loading{position:fixed;inset:0;z-index:20;display:flex;flex-direction:column;justify-content:flex-end;padding:0 var(--edge) 14vh;background:radial-gradient(120% 90% at 20% 100%,#0e2a30 0,#0b1419 60%);transition:opacity .6s ease,visibility 0s .6s}
 #loading.done{opacity:0;visibility:hidden}
+#fade{position:fixed;inset:0;z-index:30;background:#000;pointer-events:none;opacity:0;transition:opacity .9s ease}#fade.on{opacity:1}
 #loading .label{margin-bottom:14px}
 #loading .bar{position:relative;height:3px;max-width:560px;background:#ffffff1f;overflow:hidden}
 #loading .fill{position:absolute;inset:0;background:var(--teal);transform-origin:left;transform:scaleX(0);transition:transform .35s ease;box-shadow:0 0 10px var(--teal)}
@@ -58,6 +59,7 @@ kbd{font:600 12px var(--mono);color:white}
 </style>
 </head>
 <body>
+<div id="fade" class="on" aria-hidden="true"></div>
 <div id="loading" role="status" aria-live="polite"><div class="label">Relay · Chamber 01</div><div class="bar"><div class="fill" id="loadFill"></div><div class="sweep"></div></div><div class="status" id="loadStatus">Loading</div></div>
 <main id="hud">
 <a id="credits" href="credits.txt" target="_blank" rel="noopener">CREDITS ↗</a>

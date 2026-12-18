@@ -67,7 +67,7 @@ export function createLifts(level, opts = {}) {
   const mats = opts.materials ?? ownMats;
   const geometries = [], materials = [];
   const own = (x, list) => (list.push(x), x);
-  const glass = own(createGlassMaterial(), materials);
+  const glass = own(createGlassMaterial({ lab: true }), materials);
   // Each pane is a closed box. From either side the nearer face alone gives
   // a reflection, avoiding stacked tint as the doors slide behind the jambs.
   glass.side = THREE.FrontSide;

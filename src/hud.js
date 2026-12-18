@@ -29,7 +29,7 @@ export function createHUD(chamber = SPILLWAY) {
       show(phase, won ? 'Chamber complete' : entered ? 'Paused' : 'Transfer test');
       show(title, won ? 'Transfer complete' : chamber.title ?? 'Spillway');
       show(brief, won ? chamber.done ?? 'The cell is in place and the exit is powered.' : entered ? objective : chamber.brief ?? initialBrief);
-      show(action, won ? (chamber.next ? 'Click for next round · R to replay' : 'Press R to replay') : entered ? 'Click to resume' : 'Click to enter');
+      show(action, won ? (chamber.next ? 'Next chamber · R to replay' : 'Press R to replay') : entered ? 'Click to resume' : 'Click to enter');
     },
   };
 }

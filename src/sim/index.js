@@ -18,7 +18,9 @@ const PHASE = { destroying: 0.55, preparing: 0.55, dispensing: 0.65, open: 0.15,
 const CRADLE = 4.61, SLATS = 0.05, DROP_AT = 0.8;
 // Poured coatings: floor-only paint on a 0.25 m grid. Bounce scales jump speed (1.7 ≈ 2.9× the height);
 // speed raises the run cap and its acceleration; off the paint extra speed bleeds at `slide` while pushing.
-const PAINT = { cell: 0.25, bounce: 1.7, speed: 2.2, speedAccel: 40, slide: 12, blobs: 64, life: 4, radius: 0.3, smear: 0.06 };
+const PAINT = { cell: 0.25, bounce: 1.7, speed: 2.2, speedAccel: 40, slide: 12, blobs: 64, life: 4, radius: 0.3, smear: 0.06, pool: 1.1, poolRate: 12 };
+// A pour pools: each tap's landing radius grows with the square root of what it has poured
+// (area ~ volume), from `radius` up to `pool`, `poolRate` blobs per radius² step.
 // Beams: hops through linked openings, slow while touching, lethal after `lethal` s of contact.
 const BEAM = { hops: 5, range: 60, slow: 0.5, lethal: 2, recover: 0.5 };
 
@@ -128,7 +130,7 @@ export function createSimulation(level, options={}) {
     respawn(); held=false; heldThrough=null;
     cell={...body(seed.position),phase:'free'}; slots=[null,null]; events=[];
     beams=[]; contact=clearFor=0; touching=false; paint=new Map(); paintEpoch++; seedRand=1;
-    taps=pourers.map(def=>({def,acc:0,next:0,blobs:[]}));
+    taps=pourers.map(def=>({def,acc:0,next:0,blobs:[],poured:0,wx:0,wz:0}));
     tick=support=padDepth=doorFraction=0; won=powered=false;
     dispenser={state:'ready',elapsed:0,hatch:0,blocked:false}; entered=0;
     // The first arrival plays in full; a reset replays its last metre and the stop.
@@ -486,8 +488,9 @@ export function createSimulation(level, options={}) {
   function paintAt(x,y,z){ return paint.get(paintKey(x,y,z))??null; }
   // Stamp an ellipse stretched along the blob's horizontal travel onto a floor top. Painting a cell
   // that already has this kind changes nothing, so a steady stream only grows the patch.
-  function splat(q,vel,kind,box){
-    const vh=Math.hypot(vel.x,vel.z), a=PAINT.radius+PAINT.smear*vh, b=PAINT.radius;
+  function splat(q,vel,kind,box,tap){
+    const r=Math.min(PAINT.pool,PAINT.radius*Math.sqrt(1+tap.poured++/PAINT.poolRate));
+    const vh=Math.hypot(vel.x,vel.z), a=r+PAINT.smear*vh, b=r;
     const ux=vh>1e-6?vel.x/vh:1, uz=vh>1e-6?vel.z/vh:0, c=PAINT.cell, cells=[];
     for(let i=Math.floor((q.x-a)/c);i<=Math.floor((q.x+a)/c);i++)
       for(let j=Math.floor((q.z-a)/c);j<=Math.floor((q.z+a)/c);j++){
@@ -506,9 +509,11 @@ export function createSimulation(level, options={}) {
       const {def,blobs}=tap;
       tap.acc+=def.rate*DT;
       for(;tap.acc>=1;tap.acc--){
-        const jitter=(k=.12)=>(rand()-.5)*k, dir=v(def.direction).normalize(), w=def.spread??.12;
-        const blob={p:v(def.position).add(new Vector3(jitter(w),0,jitter(w))),
-          vel:dir.multiplyScalar(def.speed??1).add(new Vector3(jitter(),jitter(),jitter())),age:0,screened:false,kind:def.kind};
+        // the outlet wanders slowly (low-passed noise) so the stream sways as one rope, not a spray
+        tap.wx+=(rand()-.5-tap.wx)*.06; tap.wz+=(rand()-.5-tap.wz)*.06;
+        const dir=v(def.direction).normalize(), w=5*(def.spread??.12);
+        const blob={p:v(def.position).add(new Vector3(tap.wx*w,0,tap.wz*w)),
+          vel:dir.multiplyScalar(def.speed??1).add(new Vector3(tap.wx*.36,(rand()-.5)*.12,tap.wz*.36)),age:0,screened:false,kind:def.kind,tap};
         if(blobs.length<PAINT.blobs) blobs.push(blob); else blobs[tap.next++%PAINT.blobs]=blob;
       }
       for(let k=blobs.length-1;k>=0;k--) if(!moveBlob(blobs[k])) blobs.splice(k,1);
@@ -544,7 +549,7 @@ export function createSimulation(level, options={}) {
     // Every landing splashes; only fresh cells repaint. Paint behind a grate just vanishes.
     if(!b.screened){
       event('splash',hit.box.id,b.p,{coat:b.kind});
-      if(hit.axis==='y'&&b.vel.y<0) splat(b.p,b.vel,b.kind,hit.box);
+      if(hit.axis==='y'&&b.vel.y<0) splat(b.p,b.vel,b.kind,hit.box,b.tap);
     }
     return false;
   }

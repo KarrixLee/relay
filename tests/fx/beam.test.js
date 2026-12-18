@@ -79,13 +79,22 @@ test('contact sparks near the body; low quality drops the light, motes and scorc
   const before = fx.stats.sparks;
   for (let i = 0; i < 10; i++) fx.update(touching, frame(), camera);
   assert.ok(fx.stats.sparks - before >= 4);
+  // arcs crackle off the contact (a tick can drop out, so look over several) and the light follows
+  let arcs = 0;
+  for (let i = 0; i < 30; i++) { fx.update(touching, frame(), camera); arcs = Math.max(arcs, fx.stats.arcs); }
+  assert.ok(arcs > 20, `contact arcs drawn (${arcs} segments)`);
+  assert.ok(fx.stats.light.position.distanceTo(camera.position) < 2, 'light jumps to the contact');
+  let deeper = 0;
+  for (let i = 0; i < 30; i++) { fx.update({ ...touching, contact: 1.8 }, frame(), camera); deeper = Math.max(deeper, fx.stats.arcs); }
+  assert.ok(deeper > arcs, 'more arcs as contact nears the limit');
   fx.update(onWall, frame([{ kind: 'burned' }]), camera);
+  assert.equal(fx.stats.arcs, 0, 'arcs end with contact');
 
   const low = setup({ low: true });
   assert.equal(lights(low.scene), 0);
   for (let i = 0; i < 10; i++) low.fx.update(onWall, frame(), low.camera);
   assert.equal(low.fx.stats.scorch, 0);
-  assert.equal(low.scene.children.length, 3, 'beam, glows, sparks');
+  assert.equal(low.scene.children.length, 4, 'beam, glows, sparks, arcs');
 });
 
 test('beam allocates nothing per frame and releases everything on dispose', async () => {

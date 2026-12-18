@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import * as THREE from 'three';
 import { createBlockout, emitterParts, receiverParts } from '../../src/chamber/blockout.js';
+import { hullParts } from '../../src/chamber/hull.js';
 import { level } from '../../src/level2.js';
 
 const build = () => {
@@ -52,7 +53,7 @@ test('draw calls stay within the chamber budget', () => {
   let draws = 0;
   chamber.root.traverse((o) => { if ((o.isMesh || o.isPoints) && o.visible) draws += [o.material].flat().length; });
   console.log(`blockout draw calls: ${draws}`);
-  assert.ok(draws <= 28, `${draws} draws`);
+  assert.ok(draws <= 40, `${draws} draws`);
 });
 
 test('door leaves follow doorFraction, cell follows the snapshot, lamp follows power', () => {
@@ -96,5 +97,83 @@ test('emitter sits on the beam line at projector scale, receiver shares its part
   const roles = (parts) => new Set(parts.map(([r]) => r));
   for (const r of ['coated', 'machine', 'trim', 'seam', 'heat', 'lens', 'lamp']) {
     assert.ok(roles(e).has(r) && roles(receiverParts(0.6, -2.45)).has(r), r);
+  }
+});
+
+test('hull stays within its budget: 40 draws, 300k triangles, 2 lights', () => {
+  const { chamber } = build();
+  const hull = chamber.root.getObjectByName('hull');
+  let draws = 0, tris = 0, lights = 0;
+  hull.traverse((o) => {
+    if (o.isLight) lights++;
+    if (!o.isMesh && !o.isLineSegments) return;
+    draws++;
+    if (o.isMesh) tris += (o.geometry.index?.count ?? o.geometry.attributes.position.count) / 3;
+  });
+  console.log(`hull: ${draws} draws, ${Math.round(tris)} triangles, ${lights} lights`);
+  assert.ok(draws <= 40 && tris <= 300_000 && lights <= 2, `${draws} draws, ${tris} tris, ${lights} lights`);
+});
+
+// Every vertex of the hull's geometry, with its role.
+const hullVerts = () => {
+  const { parts, glass } = hullParts(level);
+  const out = [];
+  for (const [role, g] of [...parts, ...[...glass.caps, ...glass.edges].map((g) => ['glass', g])]) {
+    const p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const v = [p.getX(i), p.getY(i), p.getZ(i)];
+      assert.ok(v.every(Number.isFinite), `${role} has a NaN vertex`);
+      out.push([role, v]);
+    }
+  }
+  return out;
+};
+
+test('hull geometry stays out of the keep-out volumes', () => {
+  const verts = hullVerts();
+  const bad = (why, pick) => {
+    const hit = verts.find(([, v]) => pick(v));
+    assert.ok(!hit, `${why}: ${hit?.[0]} at ${hit?.[1].map((c) => c.toFixed(3))}`);
+  };
+  const inside = (v, x0, x1, z0, z1) => v[0] > x0 && v[0] < x1 && v[2] > z0 && v[2] < z1;
+  // walkable air: 6 cm to 2.2 m over each deck, more than 3 cm off the walls (floor scatter is under 6 cm)
+  for (const [z0, z1, top] of [[-4, 12, 0], [-14, -10, 0], [-20, -14, 2.2]]) {
+    bad(`walkable air over the deck at ${z0}`, (v) => inside(v, -9.97, 9.97, z0 + 0.03, z1 - 0.03) && v[1] > top + 0.06 && v[1] < top + 2.2);
+  }
+  // the pit rim is the collision edge: nothing over the pit near deck height
+  bad('over the pit rim', (v) => inside(v, -9.75, 9.75, -9.97, -4.03) && v[1] > -0.03 && v[1] < 3);
+  // beam lines, radius 0.4 (wall faces excepted: the beam starts and ends on them)
+  for (const [y, z] of [[0.45, 4], [4.65, -7]]) bad(`beam line y ${y} z ${z}`, (v) => Math.abs(v[0]) < 9.9 && Math.hypot(v[1] - y, v[2] - z) < 0.4);
+  // paint streams, the cell dispenser tube and the button
+  for (const [p, r, y1] of [[level.pourers[0].position, 1, 4], [level.pourers[1].position, 1, 5.5], [[-6, 0, 9], 0.6, 9.6], [[-3.6, 0, 10.6], 0.6, 1.5]]) {
+    bad(`clear column at ${p}`, (v) => Math.hypot(v[0] - p[0], v[2] - p[2]) < r && v[1] > 0.005 && v[1] < y1);
+  }
+  // 0.3 m in front of every host face
+  for (const h of level.hosts) {
+    const a = h.normal.findIndex((c) => c !== 0), u = h.right, w = h.up;
+    bad(`in front of host ${h.id}`, (v) => {
+      const d = v.map((c, k) => c - h.center[k]);
+      const n = d[a] * h.normal[a], du = d.reduce((s, c, k) => s + c * u[k], 0), dv = d.reduce((s, c, k) => s + c * w[k], 0);
+      return n > 0.001 && n < 0.3 && Math.abs(du) < h.width / 2 && Math.abs(dv) < h.height / 2;
+    });
+  }
+});
+
+test('every breach gets its own tear, and the floor pit keeps a straight rim', () => {
+  const { parts } = hullParts(level);
+  // the hot-edge ribbon of each tear, in its own bounding box: no two the same shape
+  const sig = (g) => {
+    g.computeBoundingBox();
+    const { min, max } = g.boundingBox, p = g.attributes.position, size = max.clone().sub(min);
+    return Array.from({ length: 24 }, (_, i) => ['x', 'y', 'z'].map((k) => Math.round(((p.getComponent(i * 2, 'xyz'.indexOf(k)) - min[k]) / (size[k] || 1)) * 20)).join()).join(';');
+  };
+  const glow = parts.filter(([r]) => r === 'glow').map(([, g]) => sig(g));
+  // ceiling tears and window one ribbon each, both pit edges ragged; only the straight deck-plate glow repeats
+  assert.ok(new Set(glow).size >= level.breaches.length + 3, `${new Set(glow).size} distinct tears`);
+  const deck = parts.filter(([r]) => r === 'deck');
+  for (const [, g] of deck) {
+    g.computeBoundingBox();
+    const b = g.boundingBox;
+    assert.ok(b.min.z >= -4 - 1e-6 || b.max.z <= -10 + 1e-6, 'deck plates stop at the pit edges');
   }
 });

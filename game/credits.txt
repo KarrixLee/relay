@@ -66,3 +66,16 @@ HD Portal Gun by Sam54123 (https://sketchfab.com/Sam54123)
 https://sketchfab.com/3d-models/hd-portal-gun-0dca649f7ffc4e4f9cd1d9d239e7c42d
 CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
 Adapted for the chamber with placement and animation. Embedded images resized and encoded as WebP.
+
+Chamber 02 · Breach
+
+"Metal Plates 001" by ambientCG (ambientCG, https://ambientcg.com/a/MetalPlates001), licensed CC0 1.0 Universal (https://creativecommons.org/publicdomain/zero/1.0/). Changed by Patch: 1K JPEG maps selected from the zip, credit added to each file.
+"Metal Plates 013" by ambientCG (ambientCG, https://ambientcg.com/a/MetalPlates013), licensed CC0 1.0 Universal (https://creativecommons.org/publicdomain/zero/1.0/). Changed by Patch: 1K JPEG maps selected from the zip, credit added to each file.
+"Foil 002" by ambientCG (ambientCG, https://ambientcg.com/a/Foil002), licensed CC0 1.0 Universal (https://creativecommons.org/publicdomain/zero/1.0/). Changed by Patch: 1K JPEG maps selected from the zip, credit added to each file.
+"Painted Metal 016" by ambientCG (ambientCG, https://ambientcg.com/a/PaintedMetal016), licensed CC0 1.0 Universal (https://creativecommons.org/publicdomain/zero/1.0/). Changed by Patch: 1K JPEG maps selected from the zip, credit added to each file.
+"Modular Industrial Pipes 01" by Jorge Camacho (Poly Haven, https://polyhaven.com/a/modular_industrial_pipes_01), licensed CC0 1.0 Universal (https://creativecommons.org/publicdomain/zero/1.0/). Changed by Patch: packed the 1K glTF into one GLB, pivot moved to the bottom centre, credit added to the file, simplified LODs added.
+"Space Skyboxes" by StumpyStrust (OpenGameArt, https://opengameart.org/content/space-skyboxes-0), licensed CC0 1.0 Universal (https://creativecommons.org/publicdomain/zero/1.0/). Changed: the "blue" set's faces downscaled from 2048 to 1024 and saved as JPEG.
+"Land ocean ice cloud hires" (Blue Marble) by NASA Goddard Space Flight Center / NASA Visible Earth (https://commons.wikimedia.org/wiki/File:Land_ocean_ice_cloud_hires.jpg), public domain (NASA). Changed: downscaled from 8192 to 4096 wide.
+"The earth at night" by NASA Earth Observatory, Suomi NPP data, 2012 (https://commons.wikimedia.org/wiki/File:The_earth_at_night.jpg), public domain (NASA). Changed: downscaled from 13500 to 2048 wide.
+"Painted Metal 001" by ambientCG (ambientCG, https://ambientcg.com/a/PaintedMetal001), licensed CC0 1.0 Universal (https://creativecommons.org/publicdomain/zero/1.0/). Changed by Patch: 1K JPEG maps selected from the zip, credit added to each file.
+"Metal 011" by ambientCG (ambientCG, https://ambientcg.com/a/Metal011), licensed CC0 1.0 Universal (https://creativecommons.org/publicdomain/zero/1.0/). Changed by Patch: 1K JPEG maps selected from the zip, credit added to each file.

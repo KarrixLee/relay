@@ -69,7 +69,7 @@ export function createDispenser(level, opts = {}) {
   const mats = opts.materials ?? ownMats;
   const geometries = [], materials = [];
   const own = (x, list) => (list.push(x), x);
-  const glass = opts.glassMaterial ?? own(createGlassMaterial(), materials); // shared with the window and rail
+  const glass = opts.glassMaterial ?? own(createGlassMaterial({ lab: true }), materials); // shared with the window and rail
   const chrome = own(new THREE.MeshStandardMaterial({ name: 'dispenserChrome', color: 0xd6dbe0, metalness: 1, roughness: 0.18 }), materials);
   const status = own(new THREE.MeshStandardMaterial({
     name: 'dispenserStatus', color: 0x0b0d0f, roughness: 0.35, emissive: STATUS_COLORS.ready, emissiveIntensity: 2.4,

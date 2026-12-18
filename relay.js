@@ -6,11 +6,14 @@ import { AgXToneMapping, Color, DefaultLoadingManager, PCFSoftShadowMap, Perspec
 import { level as spillway } from './src/level.js';
 import { level as breach } from './src/level2.js';
 import { createBlockout } from './src/chamber/blockout.js';
+import { createSpace } from './src/chamber/space.js';
+import { createBreachProps } from './src/chamber/breachProps.js';
 import { createBeamEffects } from './src/fx/beam.js';
 import { createPaintEffects } from './src/fx/paint.js';
 import { createScreenEffects } from './src/fx/screen.js';
 import { createChamber } from './src/chamber/index.js';
 import { createDispenser } from './src/chamber/dispenser.js';
+import { createSignage } from './src/chamber/signage.js';
 import { createSimulation } from './src/sim/index.js';
 import { createViews } from './src/views/index.js';
 import { createHUD } from './src/hud.js';
@@ -48,6 +51,9 @@ const setLoad = (fraction, text) => { loadFill.style.transform = `scaleX(${fract
 DefaultLoadingManager.onProgress = (url, done, total) => { if (!loaded) setLoad(0.8 * done / total, `Loading assets ${done} / ${total}`); };
 const renderer = new WebGLRenderer({ antialias: true });
 const low = new URLSearchParams(location.search).has('lowq');
+// Dev: ?view=px,py,pz,tx,ty,tz holds the title camera still at that pose, HUD hidden, for screenshots.
+const VIEW = new URLSearchParams(location.search).get('view')?.split(',').map(Number);
+if (VIEW?.length === 6) document.getElementById('hud').style.display = 'none';
 renderer.shadowMap.enabled = !low;
 renderer.shadowMap.type = PCFSoftShadowMap;
 renderer.toneMapping = AgXToneMapping;
@@ -60,9 +66,13 @@ const camera = new PerspectiveCamera(70, 1, 0.025, 100);
 // Spillway's dressing, dispenser and lifts are its own; Breach is a lighter blockout.
 const IDLE = { update() {}, ready: Promise.resolve(), group: null };
 const chamber = isSpillway ? createChamber(scene, level, { renderer }) : createBlockout(scene, level, { renderer, low });
-const dispenser = isSpillway ? createDispenser(level, { low, materials: chamber.materials }) : IDLE;
+const space = isSpillway ? IDLE : createSpace(scene, level, { renderer, low });
+const breachProps = isSpillway ? IDLE : createBreachProps(scene, level, { renderer, low, materials: chamber.materials, chamber });
+const dispenser = level.dispenser ? createDispenser(level, { low, materials: chamber.materials }) : IDLE;
 const lifts = isSpillway ? createLifts(level, { low, materials: chamber.materials }) : IDLE;
-for (const part of [dispenser, lifts]) if (part.group) scene.add(part.group);
+// Every chamber shows the level board (src/chamber/signage.js SIGNS); Spillway's chamber builds its own.
+const signage = isSpillway ? IDLE : createSignage(level, { low });
+for (const part of [dispenser, lifts, signage]) if (part.group) scene.add(part.group);
 const updateAccents = isSpillway ? addAccents(chamber, level) : () => {};
 const sim = createSimulation(level, { arrival: isSpillway });
 const views = createViews(renderer, scene, camera, { low });
@@ -107,6 +117,22 @@ function clearInput() {
   dx = dy = accumulator = 0;
   dragging = false;
 }
+// A finished run fades to black and loads the next chamber; that page fades back in from black.
+const fade = document.getElementById('fade');
+let leaving = false;
+function moveOn(wait) {
+  if (leaving) return;
+  leaving = true;
+  setTimeout(() => {
+    if (!runOver(state)) return void (leaving = false); // replayed with R meanwhile
+    fade.classList.add('on');
+    setTimeout(() => { location.search = `?chamber=${chamberDef.next}&arrive`; }, 950);
+  }, wait);
+}
+if (new URLSearchParams(location.search).has('arrive')) {
+  history.replaceState(null, '', `?chamber=${chamberIndex + 1}`);
+  requestAnimationFrame(() => requestAnimationFrame(() => fade.classList.remove('on')));
+} else fade.classList.remove('on');
 function pause() {
   active = false;
   clearInput();
@@ -138,7 +164,7 @@ canvas.addEventListener('contextmenu', e => e.preventDefault());
 canvas.addEventListener('mousedown', e => {
   if (!active) {
     if (runOver(state)) {
-      if (chamberDef.next) return void (location.search = `?chamber=${chamberDef.next}`);
+      if (chamberDef.next) return void moveOn(0);
       reset();
     }
     start();
@@ -217,12 +243,13 @@ function frame(now) {
       advance();
       accumulator -= dt;
     }
-    if (runOver(state)) pause();
+    if (runOver(state)) { pause(); if (chamberDef.next) moveOn(1800); }
   }
   const frameInfo = { events: frameEvents, dt: active ? elapsed : 0, time: now / 1000 };
   chamber.update(state, frameInfo.dt);
   dispenser.update(state, frameInfo);
   lifts.update(state, frameInfo);
+  signage.update(state, frameInfo);
   lifecycle.update(state, frameInfo);
   updateAccents(state, frameInfo.dt);
   camera.position.fromArray(state.eye.position);
@@ -231,9 +258,12 @@ function frame(now) {
   camera.quaternion.fromArray(state.eye.quaternion).multiply(roll);
   liftFx.update(state, frameInfo, camera); // adds the ride vibration to the camera
   if (preview) {
-    const drift = Math.sin(now * 0.00016), { position: [px, py, pz], target } = chamberDef.preview;
-    camera.position.set(px + drift * .38, py, pz);
-    camera.lookAt(...target);
+    if (VIEW?.length === 6) { camera.position.set(VIEW[0], VIEW[1], VIEW[2]); camera.lookAt(VIEW[3], VIEW[4], VIEW[5]); }
+    else {
+      const drift = Math.sin(now * 0.00016), { position: [px, py, pz], target } = chamberDef.preview;
+      camera.position.set(px + drift * .38, py, pz);
+      camera.lookAt(...target);
+    }
   }
   camera.updateMatrixWorld();
   // A death holds the camera on the fall, then fades in at the respawn; the sim waits meanwhile.
@@ -245,6 +275,8 @@ function frame(now) {
   service.update(state, ambientDt);
   shots.update(state, frameInfo, camera);
   tether.update(state, frameInfo, camera);
+  space.update(state, frameInfo, camera);
+  breachProps.update(state, frameInfo, camera);
   beam.update(state, frameInfo, camera);
   paint.update(state, frameInfo);
   views.render(state, frameInfo);
@@ -259,7 +291,7 @@ function frame(now) {
 }
 
 const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
-Promise.allSettled([chamber.ready, lifts.ready, service.ready, tool.ready]).then(async results => {
+Promise.allSettled([chamber.ready, lifts.ready, service.ready, tool.ready, space.ready, breachProps.ready]).then(async results => {
   for (const result of results) {
     if (result.status === 'rejected') console.warn('Model load failed', result.reason);
   }

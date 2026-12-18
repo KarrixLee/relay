@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createSparkPool, rand } from './common.js';
+import { additive, createRibbons, createSparkPool, glowTexture, rand } from './common.js';
 
 // Beam render: reads snapshot.beams / lit / contact, owns no rules.
 // - Beam: one InstancedMesh (8 segments max). Each instance is a camera-facing capsule built in
@@ -10,9 +10,12 @@ import { createSparkPool, rand } from './common.js';
 // - Impacts: sparks and embers from a common.js pool, plus a scorch mark that chars while the beam
 //   holds and cools after it leaves (skipped on low).
 // - Dust motes drift round the beam and catch its light (skipped on low).
-// - One PointLight, always in the scene, at the main impact (skipped on low).
+// - One PointLight, always in the scene, at the main impact (skipped on low); while the player is
+//   in the beam it jumps to the contact point and flickers with the arcs.
+// - Contact arcs: jagged, forking bolts crawling over the body and the floor from where the beam
+//   crosses it. Re-shaped on crackle ticks; more, brighter and longer as contact rises.
 // Nothing is added for a level without emitters. Nothing allocates per frame.
-const MAX = 8, MOTES = 110, SCORCH = 8, HALF_WIDTH = 0.1;
+const MAX = 8, MOTES = 110, SCORCH = 8, HALF_WIDTH = 0.1, ARC_PTS = 10, ARC_SEGS = 400;
 export const BEAM_COLOR = 0xff2a16; // warm red: apart from teal/amber links and orange speed paint
 
 class Float1 { constructor(value) { this.value = value; } } // see common.js: avoids boxing
@@ -310,6 +313,12 @@ export function createBeamEffects(scene, { level, low = false } = {}) {
     light.castShadow = false;
     objects.push(light);
   }
+  // Contact arcs: one ribbon draw, glow and core passes.
+  const arcTexture = glowTexture(32);
+  const arcs = createRibbons(low ? ARC_SEGS / 2 : ARC_SEGS, additive(arcTexture, { vertexColors: true }));
+  const arcStyle = arcs.style, arcPts = Array.from({ length: ARC_PTS + 1 }, () => new THREE.Vector3());
+  const arcFrom = new THREE.Vector3(), arcTo = new THREE.Vector3(), bulge = new THREE.Vector3();
+  objects.push(arcs.mesh);
   scene.add(...objects);
 
   const charge = new Float64Array(receivers.length);
@@ -319,7 +328,8 @@ export function createBeamEffects(scene, { level, low = false } = {}) {
     return { d, p: new THREE.Vector3().fromArray(e.position).addScaledVector(d, 0.005) }; // flush with the lens
   });
   const acc = new Float64Array(MAX * 2); // spark and ember emission per segment
-  const st = { time: 0, dt: 0, frame: 0, glows: 0, contactAcc: 0, hasContact: false, mainSet: false, bestD: 0 };
+  const st = { time: 0, dt: 0, frame: 0, glows: 0, contactAcc: 0, hasContact: false, mainSet: false, bestD: 0,
+    arcClock: 0, arcsLit: 0, zap: 0, w: 0, k: 0, light: 0 };
   const a = new THREE.Vector3(), b = new THREE.Vector3(), dir = new THREE.Vector3(), nrm = new THREE.Vector3();
   const eye = new THREE.Vector3(), probe = new THREE.Vector3(), best = new THREE.Vector3(), tmp = new THREE.Vector3();
   const t1 = new THREE.Vector3(), t2 = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), xAxis = new THREE.Vector3(1, 0, 0);
@@ -386,12 +396,13 @@ export function createBeamEffects(scene, { level, low = false } = {}) {
     sp.vx = dx * s; sp.vy = dy * s; sp.vz = dz * s;
   }
   // Presets (ints, so no doubles cross the call): 0 impact spark, 1 ember, 2 contact, 3 burn burst.
+  // Contact sparks run white-hot: they are the electrical short, not the beam's own impact.
   function spark(p, n, kind) {
     const ember = kind === 1;
     let speed, life, size, whiteMix, k;
     if (kind === 0) { speed = 2 + rand() * 2.5; life = 0.08 + rand() * 0.14; size = 0.012 + rand() * 0.008; whiteMix = 0.5 + rand() * 0.4; k = 2.4; }
     else if (ember) { speed = 0.15 + rand() * 0.35; life = 0.9 + rand() * 1.2; size = 0.03 + rand() * 0.02; whiteMix = 0.3; k = 1; }
-    else if (kind === 2) { speed = 1 + rand() * 2; life = 0.15 + rand() * 0.2; size = 0.016; whiteMix = 0.5; k = 2; }
+    else if (kind === 2) { speed = 1.5 + rand() * 3; life = 0.12 + rand() * 0.25; size = 0.014 + rand() * 0.01; whiteMix = 0.75; k = 3.2; }
     else { speed = 1.5 + rand() * 2.5; life = 0.25 + rand() * 0.35; size = 0.022; whiteMix = 0.6; k = 2.4; }
     sp.x = p.x + (rand() - 0.5) * 0.03; sp.y = p.y + (rand() - 0.5) * 0.03; sp.z = p.z + (rand() - 0.5) * 0.03;
     sp.vx = speed; // scatter reads the speed from here
@@ -441,6 +452,57 @@ export function createBeamEffects(scene, { level, low = false } = {}) {
     scorch.count = count;
     scorch.instanceMatrix.needsUpdate = true;
     markAttr.needsUpdate = true;
+  }
+
+  // One bolt from arcFrom to arcTo, bowed and jittered, as glow and core ribbons, with an optional
+  // fork. Width tapers toward the eye so a bolt that lands on the lens is a hairline, not a smear.
+  // Raw field math throughout: doubles passed to calls (set, distanceTo, jaggedArc) get boxed.
+  function bolt(fork) {
+    const fx = arcFrom.x, fy = arcFrom.y, fz = arcFrom.z, dx = arcTo.x - fx, dy = arcTo.y - fy, dz = arcTo.z - fz;
+    const len = Math.sqrt(dx * dx + dy * dy + dz * dz), jit = 0.2 * len, bow = (rand() - 0.3) * 0.25 * len;
+    let bx = rand() - 0.5, by = rand() - 0.5, bz = rand() - 0.5;
+    const bl = Math.sqrt(bx * bx + by * by + bz * bz) || 1;
+    bx /= bl; by /= bl; bz /= bl;
+    for (let i = 0; i <= ARC_PTS; i++) {
+      const u = i / ARC_PTS, env = Math.sin(Math.PI * u), bend = bow * env, j = i > 0 && i < ARC_PTS ? jit * env : 0, p = arcPts[i];
+      p.x = fx + dx * u + bx * bend + (rand() - 0.5) * j;
+      p.y = fy + dy * u + by * bend + (rand() - 0.5) * j;
+      p.z = fz + dz * u + bz * bend + (rand() - 0.5) * j;
+    }
+    for (let pass = 0; pass < 2; pass++) {
+      const glowPass = pass === 0, k = st.zap * (glowPass ? 0.5 : 2.4);
+      arcStyle.r = k; arcStyle.g = glowPass ? k * 0.12 : k * 0.82; arcStyle.b = glowPass ? k * 0.16 : k * 0.86;
+      for (let i = 0; i < ARC_PTS; i++) {
+        const p = arcPts[i], ex = p.x - eye.x, ey = p.y - eye.y, ez = p.z - eye.z;
+        const near = (Math.sqrt(ex * ex + ey * ey + ez * ez) - 0.1) / 1.2;
+        arcStyle.width = st.w * (glowPass ? 5 : 1) * (near > 1 ? 1 : near < 0.35 ? 0.35 : near);
+        arcs.segment(p, arcPts[i + 1], eye);
+      }
+    }
+    if (!fork) return;
+    const from = arcPts[2 + (rand() * (ARC_PTS - 4) | 0)], r = len * 0.5; // a short fork off the trunk
+    arcFrom.copy(from);
+    arcTo.x = from.x + (rand() - 0.5) * r; arcTo.y = from.y + (rand() - 0.5) * r; arcTo.z = from.z + (rand() - 0.5) * r;
+    st.w *= 0.6;
+    bolt(false);
+  }
+  // Re-shapes every contact arc from st.k; called on crackle ticks only, so a shape holds 1-3 frames.
+  // The arcs onto the gun and across the view are drawn in screen space by screen.js, over the
+  // viewmodel; these are the ones that belong in the world (and show through portals).
+  function zapArcs() {
+    const k = st.k;
+    arcs.begin();
+    st.arcsLit = 0;
+    if (rand() >= 0.18) { // otherwise a whole-frame dropout: it crackles
+      // crawling over the body around the contact
+      for (let i = 0, n = 3 + Math.round(6 * k); i < n; i++) {
+        const r = 0.4 + 0.5 * k;
+        arcFrom.copy(contactPoint);
+        arcTo.x = contactPoint.x + (rand() - 0.5) * r; arcTo.y = contactPoint.y + (rand() * 1.4 - 0.4) * r; arcTo.z = contactPoint.z + (rand() - 0.5) * r;
+        st.zap = 0.8 + rand(); st.w = 0.006 + 0.004 * k; bolt(rand() < 0.5); st.arcsLit++;
+      }
+    }
+    arcs.end();
   }
 
   function update(state, frame, camera) {
@@ -547,17 +609,30 @@ export function createBeamEffects(scene, { level, low = false } = {}) {
       glow(a, nrm);
     }
 
-    // Player contact: sparks where the beam crosses the body. Screen edge and shake live elsewhere.
+    // Player contact: a crackling short where the beam crosses the body, arcing up onto the gun and
+    // the view. The screen-space side (edge arcs, jitter, flashes) lives in screen.js.
+    let zapping = false;
     if (contact && st.bestD < Infinity) {
       st.hasContact = true;
       contactPoint.copy(best);
-      gp.kind = 0; gp.charge = 0; gp.size = 0.22; gp.k = 0.7 * flick; glowTint(hot);
-      glow(contactPoint, up);
       const k = Math.min(1, state.contact / 2);
-      st.contactAcc += dt * (20 + 50 * k) * (low ? 0.4 : 1);
+      gp.kind = 1; gp.charge = 0; gp.size = 0.3 + 0.25 * k; gp.k = (0.8 + 0.6 * rand()) * (0.6 + 0.6 * k); glowTint(white);
+      glow(contactPoint, up);
+      st.contactAcc += dt * (24 + 60 * k) * (low ? 0.4 : 1);
       tmp.subVectors(eye, contactPoint).normalize();
       for (; st.contactAcc >= 1; st.contactAcc--) spark(contactPoint, tmp, 2);
-    } else st.contactAcc = 0;
+      st.arcClock -= dt;
+      if (dt > 0 && st.arcClock <= 0) {
+        st.arcClock = 0.02 + 0.035 * rand();
+        st.k = k;
+        zapArcs();
+        st.light = st.arcsLit ? 2.5 + 3 * k * rand() : 0.4;
+      }
+      zapping = true;
+    } else {
+      st.contactAcc = 0;
+      if (st.arcClock !== 0) { st.arcClock = 0; arcs.begin(); arcs.end(); }
+    }
     const events = frame?.events ?? NONE;
     for (let k = 0; k < events.length; k++) {
       if (events[k].kind !== 'burned' || !st.hasContact) continue;
@@ -570,7 +645,10 @@ export function createBeamEffects(scene, { level, low = false } = {}) {
     glows.instanceColor.needsUpdate = true;
     shapeAttr.needsUpdate = true;
     if (marks) drawScorch();
-    if (light) {
+    if (light && zapping) {
+      light.position.copy(contactPoint).addScaledVector(tmp, 0.4);
+      light.intensity = st.light;
+    } else if (light) {
       light.position.copy(mainPoint);
       light.intensity = st.mainSet ? 1.6 * flick : 0;
     }
@@ -582,6 +660,7 @@ export function createBeamEffects(scene, { level, low = false } = {}) {
 
   function dispose() {
     scene.remove(...objects);
+    arcTexture.dispose();
     for (const o of objects) {
       if (o.isLight) { o.dispose(); continue; }
       o.geometry.dispose();
@@ -595,6 +674,7 @@ export function createBeamEffects(scene, { level, low = false } = {}) {
     get glows() { return glows.count; },
     get scorch() { return scorch ? scorch.count : 0; },
     get sparks() { return sparks.emitted; },
+    get arcs() { return arcs.count; },
     light, beam, objects,
   };
   return { update, dispose, stats };

@@ -6,73 +6,17 @@ import { createMaterials, MATERIAL_SPECS } from './materials.js';
 import { buildCell, buildDoor } from './props.js';
 import { boxUV } from './index.js';
 import { HDRI } from './dressing.js';
-import { createGlassMaterial, GLASS_RENDER_ORDER } from './glass.js';
+import { createHull, hullSolid, slab, box } from './hull.js';
 
-// Blockout renderer for chamber 2 (src/level2.js): plain boxes per solid, merged by material,
-// a breached hull open to space, and Relay's own housings for the beam and paint machinery.
-// Render only: the sim keeps every solid (ceiling, glass) as a barrier, holes here are visual.
+// Renderer for chamber 2 (src/level2.js): hosts and props merged by material, the hull from
+// hull.js (walls, ceiling, decks, breaches), and Relay's own housings for the beam and paint
+// machinery. Space beyond the hull is space.js. Render only: the sim keeps every solid as a barrier.
 
 const HOST_INSET = 0.004; // host faces are recessed this much so the white plate sits flush
 const HOST_BAND = 0.08; // trim border around each host, clipped to its solid's face
-const CEIL = { x: [-10, 10], z: [-20, 12], tile: 4 };
-const BROKEN_TILES = [[1, 5], [1, 3], [3, 1]]; // [ix, iz] of the 4 m ceiling tiles torn open
 const SUN = new THREE.Vector3(-0.35, 0.9, 0.15).normalize(); // light pours in through the holes
-const PLANET = new THREE.Vector3(-0.75, -0.5, -0.45).normalize(); // low west: window and pit
-const PLANET_R = 0.3; // angular radius (rad)
-const SKY_R = 90, STAR_R = 85; // inside relay's camera far plane (100)
 const IDLE = new THREE.Color(0x5a1410), POWERED = new THREE.Color(0x38ffc8);
 const TINT = { bounce: 0x2f8cff, speed: 0xff8a1f };
-
-const rng = (seed) => () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-const box = (min, max) => new THREE.BoxGeometry(...min.map((v, k) => max[k] - v)).translate(...min.map((v, k) => (v + max[k]) / 2));
-
-// Shape in (u, v) = axes (n+1, n+2), extruded along axis n from `offset` by `depth`.
-// Cyclic axes keep the winding, so front faces stay front faces.
-function slab(shape, n, offset, depth) {
-  const g = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false, curveSegments: 1 });
-  const u = (n + 1) % 3, v = (n + 2) % 3;
-  for (const name of ['position', 'normal']) {
-    const a = g.attributes[name];
-    for (let i = 0; i < a.count; i++) {
-      const w = [0, 0, 0];
-      w[u] = a.getX(i); w[v] = a.getY(i); w[n] = a.getZ(i) + (name === 'position' ? offset : 0);
-      a.setXYZ(i, ...w);
-    }
-  }
-  return g;
-}
-
-// A pane filling rect [u0, u1, v0, v1] with a jagged hole: alternating shard tips and
-// valleys around a star-shaped outline, so the polygon never self-intersects.
-export function brokenPane(rect, rnd, minIn, maxIn, points = 36) {
-  const [u0, u1, v0, v1] = rect;
-  const shape = new THREE.Shape([[u0, v0], [u1, v0], [u1, v1], [u0, v1]].map((p) => new THREE.Vector2(...p)));
-  const cu = (u0 + u1) / 2 + (rnd() - 0.5) * 0.2 * (u1 - u0), cv = (v0 + v1) / 2 + (rnd() - 0.5) * 0.2 * (v1 - v0);
-  const hole = [];
-  for (let i = 0; i < points; i++) {
-    const a = ((i + 0.35 * (rnd() - 0.5)) / points) * Math.PI * 2, du = Math.cos(a), dv = Math.sin(a);
-    const edge = Math.min(du > 1e-6 ? (u1 - cu) / du : du < -1e-6 ? (u0 - cu) / du : Infinity,
-      dv > 1e-6 ? (v1 - cv) / dv : dv < -1e-6 ? (v0 - cv) / dv : Infinity);
-    const inset = minIn + (maxIn - minIn) * (i % 2 ? 0.45 + 0.55 * rnd() : 0.15 * rnd());
-    const r = Math.max(edge - inset, edge * 0.15);
-    hole.push(new THREE.Vector2(cu + du * r, cv + dv * r));
-  }
-  shape.holes.push(new THREE.Path(hole));
-  return shape;
-}
-
-// Torn plating hanging below height y0 in plane n = offset, along the other horizontal axis.
-function teeth(n, offset, r0, r1, y0, rnd) {
-  const V = (n + 1) % 3 === 1 ? (r, y) => new THREE.Vector2(y, r) : (r, y) => new THREE.Vector2(r, y);
-  const out = [];
-  for (let r = r0; r < r1 - 0.2;) {
-    const w = Math.min(0.3 + rnd() * 0.6, r1 - r);
-    const tip = V(r + w * (0.3 + 0.4 * rnd()), y0 - 0.2 - rnd() * 0.9);
-    out.push(slab(new THREE.Shape([V(r, y0), V(r + w, y0), tip]), n, offset, 0.05));
-    r += w;
-  }
-  return out;
-}
 
 // Housing parts in a local frame facing +Z, placed so z = 0 sits on `anchor` facing `dir`.
 function place(parts, anchor, dir) {
@@ -211,15 +155,14 @@ function hostRect(h, a) {
   return [h.center[u] - ext(u), h.center[u] + ext(u), h.center[v] - ext(v), h.center[v] + ext(v)];
 }
 
-// Shell, hosts, grate, ceiling, breach edges and machinery as [role, geometry] pairs.
+// Hosts, grate, door frame and machinery as [role, geometry] pairs (the hull is hull.js).
 export function blockoutParts(level) {
   const out = [];
   const put = (role, g) => out.push([role, g]);
-  const rnd = rng(11);
   const ceilingTop = level.solids.find((s) => s.id === 'ceiling')?.min[1] ?? 10;
   for (const s of level.solids) {
     if (s.surface === 'glass' || s.surface === 'prop') continue; // props are collision for drawn machinery
-    if (s.id === 'ceiling') continue; // tiled below, with holes
+    if (hullSolid(s, level)) continue; // walls, ceiling and decks: hull.js
     if (s.surface === 'grate') {
       const [x0, y0, z0] = s.min, [x1, y1, z1] = s.max, f = 0.1;
       put('coated', box([x0, y0, z0], [x1, y1, z0 + f])); put('coated', box([x0, y0, z1 - f], [x1, y1, z1]));
@@ -252,38 +195,6 @@ export function blockoutParts(level) {
     put(s.surface, box(min, max));
   }
 
-  // ceiling: 4 m tiles, a few torn open to space, with ribs along the grid lines
-  const nx = (CEIL.x[1] - CEIL.x[0]) / CEIL.tile, nz = (CEIL.z[1] - CEIL.z[0]) / CEIL.tile;
-  for (let ix = 0; ix < nx; ix++) {
-    for (let iz = 0; iz < nz; iz++) {
-      const x0 = CEIL.x[0] + ix * CEIL.tile, z0 = CEIL.z[0] + iz * CEIL.tile;
-      const broken = BROKEN_TILES.some(([a, b]) => a === ix && b === iz);
-      if (broken) put('ceiling', slab(brokenPane([z0, z0 + CEIL.tile, x0, x0 + CEIL.tile], rnd, 0.05, 1.1, 28), 1, ceilingTop, 0.5));
-      else put('ceiling', box([x0, ceilingTop, z0], [x0 + CEIL.tile, ceilingTop + 0.5, z0 + CEIL.tile]));
-    }
-  }
-  for (let ix = 1; ix < nx; ix++) {
-    const x = CEIL.x[0] + ix * CEIL.tile;
-    put('machine', box([x - 0.12, ceilingTop - 0.3, CEIL.z[0]], [x + 0.12, ceilingTop, CEIL.z[1]]));
-  }
-  for (let iz = 1; iz < nz; iz++) {
-    const z = CEIL.z[0] + iz * CEIL.tile;
-    put('machine', box([CEIL.x[0], ceilingTop - 0.25, z - 0.1], [CEIL.x[1], ceilingTop, z + 0.1]));
-  }
-
-  // pit: torn hull plating hangs below the deck and wall edges around the breach
-  const pit = { z0: -10, z1: -4, x0: -10, x1: 10, y: -3 };
-  for (const g of [...teeth(2, pit.z1 - 0.05, pit.x0, pit.x1, pit.y, rnd), ...teeth(2, pit.z0, pit.x0, pit.x1, pit.y, rnd),
-    ...teeth(0, pit.x0 - 0.05, pit.z0, pit.z1, pit.y, rnd), ...teeth(0, pit.x1, pit.z0, pit.z1, pit.y, rnd)]) put('machine', g);
-
-  // window frame on the room side, around the breached glass
-  const glass = level.solids.find((s) => s.surface === 'glass');
-  if (glass) {
-    const [gx, y0, z0] = [-10, glass.min[1], glass.min[2]], [y1, z1] = [glass.max[1], glass.max[2]], f = 0.14;
-    put('machine', box([gx, y0 - f, z0 - f], [gx + 0.08, y0, z1 + f])); put('machine', box([gx, y1, z0 - f], [gx + 0.08, y1 + f, z1 + f]));
-    put('machine', box([gx, y0, z0 - f], [gx + 0.08, y1, z0])); put('machine', box([gx, y0, z1], [gx + 0.08, y1, z1 + f]));
-  }
-
   // door frame: jambs and header just outside the opening
   const d = level.door, dz = d.position[2] + d.depth / 2, [dx, dy] = d.position, w = d.width / 2;
   put('machine', box([dx - w - 0.2, dy, dz], [dx - w, dy + d.height + 0.2, dz + 0.1]));
@@ -305,86 +216,6 @@ export function blockoutParts(level) {
   out.push(['lamp', new THREE.RingGeometry(0.2, 0.3, 40).translate(dx, dy + d.height + 0.6, dz + 0.01)]);
   for (const p of level.pourers ?? []) out.push(...tubeParts(p, ceilingTop));
   return out;
-}
-
-const SKY_VERT = `varying vec3 vDir;
-void main() { vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
-const SKY_FRAG = `uniform vec3 uSun, uPlanet; uniform float uR; varying vec3 vDir;
-void main() {
-  vec3 d = normalize(vDir);
-  float band = exp(-pow(dot(d, vec3(0.28, 0.86, -0.42)) * 2.6, 2.0));
-  float n = sin(d.x * 5.1 + sin(d.y * 3.7) * 1.6) * sin(d.z * 4.3 + sin(d.x * 6.1) * 1.2) * 0.5 + 0.5;
-  float m = sin(d.y * 9.0 + d.z * 4.0 + n * 3.0) * 0.5 + 0.5;
-  vec3 col = vec3(0.004, 0.006, 0.012) + band * (vec3(0.02, 0.035, 0.06) + n * n * vec3(0.12, 0.04, 0.16) + m * n * vec3(0.0, 0.07, 0.08));
-  float s = max(dot(d, uSun), 0.0);
-  col += vec3(1.0, 0.93, 0.82) * (pow(s, 3000.0) * 30.0 + pow(s, 60.0) * 0.2);
-  vec3 atm = vec3(0.35, 0.6, 1.0);
-  float b = dot(d, uPlanet), sr = sin(uR), disc = b * b - (1.0 - sr * sr);
-  if (disc > 0.0 && b > 0.0) {
-    vec3 p = normalize(d * (b - sqrt(disc)) - uPlanet);
-    float lit = clamp(dot(p, uSun) * 1.2 + 0.04, 0.0, 1.0);
-    float bands = sin(p.y * 18.0 + sin(p.x * 7.0 + p.z * 3.0) * 1.5) * 0.5 + 0.5;
-    vec3 surf = mix(vec3(0.08, 0.15, 0.26), vec3(0.34, 0.44, 0.56), bands);
-    float rim = pow(1.0 - max(dot(p, -d), 0.0), 3.0);
-    col = surf * lit + atm * rim * (lit + 0.08) * 0.9;
-  } else {
-    float ang = acos(clamp(b, -1.0, 1.0)) - uR;
-    col += atm * exp(-max(ang, 0.0) * 26.0) * 0.4 * (0.25 + 0.75 * max(dot(normalize(d - uPlanet * b), uSun), 0.0));
-  }
-  gl_FragColor = vec4(col, 1.0);
-  #include <tonemapping_fragment>
-  #include <colorspace_fragment>
-}`;
-const STAR_VERT = `attribute float aSize; attribute vec3 aColor; varying vec3 vColor;
-void main() { vColor = aColor; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_PointSize = aSize; }`;
-const STAR_FRAG = `varying vec3 vColor;
-void main() { float a = smoothstep(0.5, 0.05, length(gl_PointCoord - 0.5)); gl_FragColor = vec4(vColor * a, 1.0);
-  #include <tonemapping_fragment>
-  #include <colorspace_fragment>
-}`;
-
-// Backdrop that rides on whichever camera draws it (main or portal view): always at infinity.
-const follow = (o) => {
-  o.frustumCulled = false;
-  o.onBeforeRender = (r, s, camera) => o.matrixWorld.setPosition(camera.matrixWorld.elements[12], camera.matrixWorld.elements[13], camera.matrixWorld.elements[14]);
-  return o;
-};
-
-function buildSpace(disposables) {
-  const skyGeo = new THREE.SphereGeometry(SKY_R, 48, 24);
-  const skyMat = new THREE.ShaderMaterial({
-    name: 'space.sky', vertexShader: SKY_VERT, fragmentShader: SKY_FRAG, side: THREE.BackSide, depthWrite: false,
-    uniforms: { uSun: { value: SUN }, uPlanet: { value: PLANET }, uR: { value: PLANET_R } },
-  });
-  const sky = follow(new THREE.Mesh(skyGeo, skyMat));
-  sky.name = 'space.sky';
-  sky.renderOrder = -10;
-
-  const rnd = rng(5), N = 2200, pos = [], col = [], size = [];
-  const v = new THREE.Vector3();
-  while (size.length < N) {
-    v.set(rnd() * 2 - 1, rnd() * 2 - 1, rnd() * 2 - 1);
-    const l = v.length();
-    if (l > 1 || l < 0.1) continue;
-    v.divideScalar(l);
-    if (v.dot(PLANET) > Math.cos(PLANET_R + 0.02)) continue; // the planet hides what is behind it
-    const bright = rnd() < 0.02, k = bright ? 2.5 + rnd() * 2 : 0.25 + rnd() ** 3 * 1.1, warm = rnd();
-    pos.push(...v.toArray().map((c) => c * STAR_R));
-    col.push(k * (0.8 + 0.2 * warm), k * 0.9, k * (1.05 - 0.25 * warm));
-    size.push(bright ? 3.5 + rnd() * 1.5 : 1.2 + rnd() * 1.2);
-  }
-  const starGeo = new THREE.BufferGeometry();
-  starGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  starGeo.setAttribute('aColor', new THREE.Float32BufferAttribute(col, 3));
-  starGeo.setAttribute('aSize', new THREE.Float32BufferAttribute(size, 1));
-  const starMat = new THREE.ShaderMaterial({
-    name: 'space.stars', vertexShader: STAR_VERT, fragmentShader: STAR_FRAG,
-    transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
-  });
-  const stars = follow(new THREE.Points(starGeo, starMat));
-  stars.name = 'space.stars';
-  disposables.push(skyGeo, skyMat, starGeo, starMat);
-  return [sky, stars];
 }
 
 function buildLights(level, low) {
@@ -458,21 +289,6 @@ export function createBlockout(scene, level, { renderer, low = false, loadTextur
     disposables.push(geo);
   }
 
-  // broken window: shards round the frame, centre open (the glass solid still blocks in the sim)
-  const glass = level.solids.find((s) => s.surface === 'glass');
-  if (glass) {
-    const shardMat = createGlassMaterial();
-    shardMat.opacity = 0.2;
-    const rect = [glass.min[1], glass.max[1], glass.min[2], glass.max[2]];
-    const geo = slab(brokenPane(rect, rng(3), 0.08, 1.7, 40), 0, (glass.min[0] + glass.max[0]) / 2 - 0.015, 0.03);
-    const shards = new THREE.Mesh(geo, shardMat);
-    shards.name = 'glass.breach.shards';
-    shards.renderOrder = GLASS_RENDER_ORDER;
-    root.add(shards);
-    disposables.push(geo, shardMat);
-  }
-
-  root.add(...buildSpace(disposables));
   root.add(...buildLights(level, low));
 
   const door = buildDoor(level.door, mats);
@@ -481,6 +297,8 @@ export function createBlockout(scene, level, { renderer, low = false, loadTextur
   cell.position.fromArray(level.cell.position);
   disposables.push(cellGlow);
   root.add(door.group, cell);
+  const hull = createHull(level, { materials: mats, loadTexture, low });
+  root.add(hull.root);
   scene.add(root);
 
   const prevEnv = scene.environment, prevIntensity = scene.environmentIntensity;
@@ -501,7 +319,8 @@ export function createBlockout(scene, level, { renderer, low = false, loadTextur
     materials: mats,
     cellMesh: cell,
     doorMeshes: door.leaves,
-    update(snapshot) {
+    update(snapshot, dt = 0) {
+      hull.update(dt);
       if (!snapshot) return;
       cell.visible = snapshot.cell != null;
       if (snapshot.cell) {
@@ -522,6 +341,7 @@ export function createBlockout(scene, level, { renderer, low = false, loadTextur
     dispose() {
       disposed = true;
       scene.remove(root);
+      hull.dispose();
       const seen = new Set(disposables);
       root.traverse((o) => {
         if (o.geometry) seen.add(o.geometry);
