@@ -145,6 +145,13 @@ test('breach: beam contact slows, and kills after 2 s', () => {
   assert.ok(burned, 'burned after staying in the beam');
   assert.ok(burned.from?.position, 'carries the death pose');
   assert.equal(c.sim.snapshot().contact, 0);
+  // a death sends the cell (on the pad here) back: a new one comes down at the dispenser
+  assert.ok(c.events.slice(before).some(e => e.kind === 'dissolve' && e.reason === 'death'), 'cell reset on death');
+  const back = c.tick({}, 600).cell;
+  assert.ok(Math.hypot(back.position[0] - level.cell.position[0], back.position[2] - level.cell.position[2]) < 0.3, 'new cell at the dispenser');
+  // the cell (on the pad here) goes back to the dispenser on a death
+  assert.ok(c.events.slice(before).some(e => e.kind === 'dissolve' && e.reason === 'death'), 'cell reset on death');
+  assert.equal(c.tick({}).shutterFraction < 1, true, 'B starts shutting');
 });
 
 test('breach: two tubes and a beam stay cheap per tick', () => {

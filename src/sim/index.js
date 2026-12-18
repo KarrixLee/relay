@@ -141,7 +141,8 @@ export function createSimulation(level, options={}) {
   let player,cell,bots=[],yaw,pitch,held,heldThrough,yawOffset,trapped,tick,slots,events,sequence=0,revision=0;
   let shutterFraction=0,powered,padDepth,doorFraction,won,support,solids,dispenser,entered,releasedAt,cabs,replay=false;
   const emitters=level.emitters??[], receivers=level.receivers??[], pourers=level.pourers??[];
-  let beams,contact,clearFor,touching,taps,paint,paintEpoch=0,seedRand,drainedLink=0;
+  let beams,contact,clearFor,touching,taps,paint,paintEpoch=0,seedRand,drainedLink=0,died=false; // died: a death this tick; the cell goes back to the dispenser at the end of it
+
   // Security units and checkpoints (chamber 3; src/sim/security.js). A death puts the player back
   // at the last checkpoint reached, if any; a reset at spawn.
   const checkpoints=level.checkpoints??[];
@@ -170,7 +171,7 @@ export function createSimulation(level, options={}) {
       if(r.knocked){ r.q.multiply(new Quaternion().setFromAxisAngle(new Vector3(0,0,1),Math.PI/2)); r.p.y=r.def.position[1]+ROBOT.half[0]; }
     }
     cell={...body(seed.position),phase:'free'}; slots=[null,null]; events=[];
-    beams=[]; contact=clearFor=0; touching=false; paint=new Map(); paintEpoch++; seedRand=1; drainedLink=0;
+    beams=[]; contact=clearFor=0; touching=false; paint=new Map(); paintEpoch++; seedRand=1; drainedLink=0; died=false;
     taps=pourers.map(def=>({def,acc:0,next:0,blobs:[],poured:0,wx:0,wz:0}));
     tick=support=padDepth=doorFraction=shutterFraction=0; won=powered=false;
     dispenser={state:'ready',elapsed:0,hatch:0,blocked:false}; entered=0;
@@ -608,7 +609,7 @@ export function createSimulation(level, options={}) {
     if(cell){
       if(held===cell){held=false;heldThrough=null;}
       event('dissolve',seed.id,cell.p,{quaternion:cell.q.toArray(),reason});
-      if(reason!=='replace') event('lost',seed.id,cell.p,{reason});
+      if(reason!=='replace'&&reason!=='death') event('lost',seed.id,cell.p,{reason});
       cell=null; support=0;
     }
     // Without a dispenser a new cell appears at its seed position at once.
@@ -798,7 +799,7 @@ export function createSimulation(level, options={}) {
         if(held) release();
         contact=0; touching=false;
         const from=lastSight();
-        respawn(); event('burned','player',player.p,{from});
+        respawn(); died=true; event('burned','player',player.p,{from});
       }
     }else if((clearFor+=DT)>=BEAM.recover) contact=0;
   }
@@ -854,7 +855,7 @@ export function createSimulation(level, options={}) {
     if(!riding&&((water&&inside(player.p,water))||player.p.y< -3)){
       if(held)release();
       const from=lastSight(), cause=water&&inside(player.p,water)?'water':'pit';
-      respawn();event('fall','player',player.p,{from,cause});
+      respawn();died=true;event('fall','player',player.p,{from,cause});
     }
     if(cell?.phase==='free'){
       if(water&&inside(cell.p,water)) trigger('water');
@@ -885,7 +886,7 @@ export function createSimulation(level, options={}) {
       if(held) release();
       const from=lastSight();
       const by=security.by;
-      respawn(); security.calm(); event('shocked','player',player.p,{from,by});
+      respawn(); died=true; security.calm(); event('shocked','player',player.p,{from,by});
     }
     // Power needs every source the room has: the pad (if any) and every beam receiver.
     const want=(!pad||support>=12)&&receivers.every(r=>r.lit);
@@ -908,6 +909,7 @@ export function createSimulation(level, options={}) {
     if(powered||!blocked)doorFraction=clamp(doorFraction+(powered?1:-1)*DT*1.5,0,1);
     dispense();
     if(!won&&inside(player.p,exit)){won=true;event('won',exit.id,player.p);}
+    if(died){died=false;trigger('death');}
     return snapshot();
   }
   reset();
