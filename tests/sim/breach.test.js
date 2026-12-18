@@ -132,6 +132,7 @@ test('breach: a resting cell blocks the beam', () => {
 
 test('breach: beam contact slows, and kills after 2 s', () => {
   const c = enter();
+  paintRunway(c); c.walk(0, 10); // C and W linked: the death closes them
   c.walk(0, 4.3);
   c.walk(0, 4);
   let s = c.tick({}, 2);
@@ -139,6 +140,7 @@ test('breach: beam contact slows, and kills after 2 s', () => {
   const v0 = c.tick({moveX: 1}, 30).player.velocity[0];
   assert.ok(Math.abs(v0) <= 2.5 + 1e-6, `slowed to ${v0}`);
   c.tick({moveX: -1}, 30);
+  assert.ok(c.tick({}).slots.every(Boolean), 'linked before dying');
   const before = c.events.length, epoch0 = c.sim.snapshot().paintEpoch;
   c.tick({}, 240);
   const burned = c.events.slice(before).find(e => e.kind === 'burned');
@@ -148,6 +150,7 @@ test('breach: beam contact slows, and kills after 2 s', () => {
   // a death sends the cell (on the pad here) back: a new one comes down at the dispenser
   assert.ok(c.events.slice(before).some(e => e.kind === 'dissolve' && e.reason === 'death'), 'cell reset on death');
   assert.ok(c.sim.snapshot().paintEpoch > epoch0, 'floors wiped');
+  assert.deepEqual(c.sim.snapshot().slots, [null, null], 'both portals closed');
   const back = c.tick({}, 600).cell;
   assert.ok(Math.hypot(back.position[0] - level.cell.position[0], back.position[2] - level.cell.position[2]) < 0.3, 'new cell at the dispenser');
 });
