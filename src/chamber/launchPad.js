@@ -2,13 +2,14 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 // Launch pads (level.launchers, Breach: one on the landing that throws you back over the pit).
-// The dish sits flush over a well; under it an orange two-link arm and a heavy coil spring set it.
-// A launch punches the dish up and tipped toward the throw, then the spring rings it back down.
-// The dish is a mag-launch face: steel rim, a radial hazard ring, three coil rings that ripple outward
-// at rest, four coil heads on the rim, a lens at the core, chevrons on the floor sweeping toward
-// where it throws, and a faint lift column. A 'launch' event fires a single flare (rings, core,
-// column), so it can never flash faster than once a launch. Reduced motion: no ripple, no sweep,
-// no idle column. Emissive materials only: no lights. At rest everything on the deck stays under 5 cm (walkable air).
+// The dish is four concentric steel tiers set flush in the deck: lens core, two coil rings and the
+// outer hazard ring with its rim and coil heads. A launch pops them up one by one, core first, into
+// a stepped cone (each tier's steel collar slides out of the deck), holds, then drops them back
+// outer first, each settling with a small bounce. Coil rings ripple outward at rest; chevrons on
+// the floor sweep toward the throw; a faint lift column stands over it. A launch lights each seam
+// as its tier pops and holds it, then everything fades once: one flare per launch, never a strobe.
+// Reduced motion: no ripple, no sweep, no idle column, no bounce. Emissive only: no lights.
+// At rest everything on the deck stays under 5 cm (walkable air).
 // createLaunchPads(scene, level, { materials, low }) → { root, ready, update(state, frame), dispose }
 
 const COIL = new THREE.Color(0x9fe8ff), CHEVRON = new THREE.Color(0xffb02e);
@@ -73,7 +74,6 @@ export function createLaunchPads(scene, level, { materials = {}, low = false } =
   const steel = own(materials.machine?.clone() ?? new THREE.MeshStandardMaterial());
   Object.assign(steel, { name: 'launchSteel', metalness: 0.6, roughness: 0.45 });
   steel.color.set(0xa3aab2);
-  const paint = own(new THREE.MeshPhysicalMaterial({ name: 'launchPaint', color: 0xe2701a, roughness: 0.38, metalness: 0.05, clearcoat: 0.9, clearcoatRoughness: 0.18 })); // the arm's enamel (as the swing arm's)
   const dark = own(new THREE.MeshStandardMaterial({ name: 'launchDark', color: 0x1b1d21, roughness: 0.55, metalness: 0.6 }));
   const faceTex = own(dishFace());
   const face = own(new THREE.MeshStandardMaterial({ name: 'launchFace', map: faceTex, color: faceTex ? 0xffffff : 0x202226, roughness: 0.7, metalness: 0.3,
@@ -91,19 +91,14 @@ export function createLaunchPads(scene, level, { materials = {}, low = false } =
     return m;
   };
 
-  // a link from a to b: unit-length geometry along +y, stretched and turned each frame
-  const linkMesh = (w, d, mat) => {
-    const m = new THREE.Mesh(own(new THREE.BoxGeometry(w, 1, d).translate(0, 0.5, 0)), mat);
-    m.castShadow = true;
-    return m;
+  // a flat annulus of the dish face, its UVs planar over the whole dish so the texture lines up
+  const faceRing = (r0, r1, R) => {
+    const g = r0 > 0 ? new THREE.RingGeometry(r0, r1, seg, 1) : new THREE.CircleGeometry(r1, seg);
+    const pos = g.attributes.position, uv = g.attributes.uv;
+    for (let k = 0; k < pos.count; k++) uv.setXY(k, pos.getX(k) / (2 * R) + 0.5, pos.getY(k) / (2 * R) + 0.5);
+    return own(g.rotateX(-Math.PI / 2));
   };
-  const UP = new THREE.Vector3(0, 1, 0), va = new THREE.Vector3(), vb = new THREE.Vector3();
-  const wristAt = new THREE.Vector3(), kneeAt = new THREE.Vector3(), ramEnd = new THREE.Vector3();
-  const setLink = (m, a, b) => {
-    vb.subVectors(b, a); const len = vb.length();
-    m.position.copy(a); m.scale.set(1, len, 1); m.quaternion.setFromUnitVectors(UP, vb.divideScalar(len));
-  };
-  const jointGeo = (r, len) => own(new THREE.CylinderGeometry(r, r, len, 24).rotateZ(Math.PI / 2)); // axis along x
+  const POP = [0.62, 0.46, 0.3, 0.14]; // how high each tier stands at full pop, core first
 
   const pads = defs.map((def) => {
     const g = new THREE.Group();
@@ -111,48 +106,37 @@ export function createLaunchPads(scene, level, { materials = {}, low = false } =
     g.position.fromArray(def.position);
     root.add(g);
     const R = def.radius + 0.2; // the dish runs a little past the trigger radius
-    const [HW, D] = def.well ?? [R + 0.2, 1.1];
+    const edge = R + 0.15; // outside the rim
     const dir = new THREE.Vector2(def.target[0] - def.position[0], def.target[2] - def.position[2]).normalize();
-    const heading = Math.atan2(dir.x, dir.y); // rotation about y taking +z to the throw direction
-    // rig: everything that faces the throw (+z local = toward the target)
-    const rig = new THREE.Group();
-    rig.rotation.y = heading;
+    const rig = new THREE.Group(); // +z local = toward the target
+    rig.rotation.y = Math.atan2(dir.x, dir.y);
     g.add(rig);
 
-    // ---- the well: collar flush on the deck, a lit band and a bolted base plate down in it ----
-    const collar = [];
-    for (const s of [-1, 1]) {
-      collar.push(new THREE.BoxGeometry(2 * HW + 0.24, 0.012, 0.12).translate(0, 0.006, s * (HW + 0.06)));
-      collar.push(new THREE.BoxGeometry(0.12, 0.012, 2 * HW).translate(s * (HW + 0.06), 0.006, 0));
-    }
-    g.add(merged(collar, steel, 'launch.collar'));
-    const band = [];
-    for (const s of [-1, 1]) {
-      band.push(new THREE.BoxGeometry(2 * HW - 0.04, 0.03, 0.01).translate(0, -0.32, s * (HW - 0.006)));
-      band.push(new THREE.BoxGeometry(0.01, 0.03, 2 * HW - 0.04).translate(s * (HW - 0.006), -0.32, 0));
-    }
-    const bandMat = glow('launchWell', COIL);
-    g.add(merged(band, bandMat, 'launch.wellBand'));
-    // liner: steel walls with vertical ribs, and a floor, so the well reads as machinery
-    const liner = [new THREE.BoxGeometry(2 * HW, 0.02, 2 * HW).translate(0, -D + 0.01, 0)];
-    for (const s of [-1, 1]) {
-      liner.push(new THREE.BoxGeometry(2 * HW, D, 0.08).translate(0, -D / 2, s * (HW - 0.04)), new THREE.BoxGeometry(0.08, D, 2 * HW).translate(s * (HW - 0.04), -D / 2, 0)); // 8 cm: over the hull's cut dressing
-      for (const k of [-0.6, 0, 0.6]) liner.push(new THREE.BoxGeometry(0.06, D - 0.05, 0.05).translate(k * HW, -D / 2, s * (HW - 0.1)), new THREE.BoxGeometry(0.05, D - 0.05, 0.06).translate(s * (HW - 0.1), -D / 2, k * HW));
-    }
-    g.add(merged(liner, steel, 'launch.liner'));
-    g.add(merged([new THREE.BoxGeometry(1.3, 0.06, 1.5).translate(0, -D + 0.05, -0.15)], dark, 'launch.basePlate'));
-
-    // ---- the dish (moves): face, rim, coil heads, coil rings, lens, and a dark body under it ----
-    const dish = new THREE.Group();
-    dish.name = 'launch.dish';
-    rig.add(dish);
-    const disc = new THREE.Mesh(own(new THREE.CircleGeometry(R, seg).rotateX(-Math.PI / 2).translate(0, 0.004, 0)), face);
-    disc.name = 'launch.face'; disc.receiveShadow = true;
-    dish.add(disc);
-    const lip = new THREE.LatheGeometry([[R - 0.02, 0.004], [R + 0.02, 0.03], [R + 0.07, 0.04], [R + 0.12, 0.03], [R + 0.15, 0.002], [R + 0.15, -0.12], [0.001, -0.12]].map(([r, y]) => new THREE.Vector2(r, y)), seg);
-    const ribs = [];
-    for (let i = 0; i < 8; i++) ribs.push(new THREE.BoxGeometry(0.035, 0.014, 0.42).translate(0, 0.01, 0.42).rotateY((i / 8) * Math.PI * 2 + Math.PI / 8));
-    dish.add(merged([lip, ...ribs], steel, 'launch.rim'));
+    // ---- the tiers: [inner, outer] radius; each has its face, a steel collar down into the deck,
+    // a bevel at its outer lip and a glowing seam at its inner edge ----
+    const bounds = [[0, 0.2], [0.2, 0.45], [0.45, 0.7], [0.7, R]];
+    const tiers = bounds.map(([r0, r1], k) => {
+      const tier = new THREE.Group();
+      tier.name = `launch.tier${k}`;
+      rig.add(tier);
+      const top = new THREE.Mesh(faceRing(r0, r1, R).translate(0, 0.004, 0), face);
+      top.receiveShadow = true;
+      tier.add(top);
+      const collar = [new THREE.CylinderGeometry(r1, r1, POP[k] + 0.1, seg, 1, true).translate(0, -(POP[k] + 0.1) / 2, 0),
+        new THREE.TorusGeometry(r1 - 0.012, 0.014, 6, seg).rotateX(Math.PI / 2).translate(0, 0.006, 0)];
+      if (k === 3) { // outer tier: the rim lip, four coil heads, screws
+        collar.push(new THREE.LatheGeometry([[R - 0.02, 0.004], [R + 0.02, 0.03], [R + 0.07, 0.04], [R + 0.12, 0.03], [R + 0.15, 0.002], [R + 0.15, -0.3]].map(([r, y]) => new THREE.Vector2(r, y)), seg));
+      }
+      const m = merged(collar, steel, `launch.collar${k}`);
+      m.castShadow = true;
+      tier.add(m);
+      let seam = null;
+      if (k > 0) { // the seam light where this tier meets the one inside it
+        seam = glow(`launchSeam${k}`, COIL);
+        tier.add(new THREE.Mesh(own(new THREE.TorusGeometry(r0 + 0.012, 0.014, 6, seg).rotateX(Math.PI / 2).translate(0, 0.012, 0)), seam));
+      }
+      return { group: tier, seam };
+    });
     const heads = [], tips = [], screws = [];
     for (let i = 0; i < 4; i++) {
       const a = (i / 4) * Math.PI * 2 + Math.PI / 4, x = Math.sin(a) * (R + 0.06), z = Math.cos(a) * (R + 0.06);
@@ -160,56 +144,26 @@ export function createLaunchPads(scene, level, { materials = {}, low = false } =
       tips.push(new THREE.CylinderGeometry(0.04, 0.04, 0.006, 16).translate(x, 0.047, z));
     }
     for (let i = 0; i < 16; i++) { const a = (i / 16) * Math.PI * 2; screws.push(new THREE.CylinderGeometry(0.012, 0.012, 0.006, 6).translate(Math.sin(a) * (R + 0.07), 0.041, Math.cos(a) * (R + 0.07))); }
-    // under the dish: a cross of steel ribs and the wrist socket the arm drives
-    const under = [new THREE.BoxGeometry(2 * R, 0.08, 0.14).translate(0, -0.16, 0), new THREE.BoxGeometry(0.14, 0.08, 2 * R).translate(0, -0.16, 0),
-      new THREE.CylinderGeometry(0.2, 0.24, 0.1, 24).translate(0, -0.2, 0)];
-    dish.add(merged([...heads, ...screws, ...under], dark, 'launch.heads'));
+    tiers[3].group.add(merged([...heads, ...screws], dark, 'launch.heads'));
     const tipMat = glow('launchTips', COIL);
-    dish.add(merged(tips, tipMat, 'launch.tips'));
-    const rings = [0.22, 0.42, 0.62].map((r, k) => {
-      const mat = glow(`launchCoil${k}`, COIL);
-      const ring = new THREE.Mesh(own(new THREE.TorusGeometry(r * (R / 0.95), 0.014, 6, seg).rotateX(Math.PI / 2).translate(0, 0.014, 0)), mat);
-      ring.name = `launch.coil${k}`;
-      dish.add(ring);
-      return mat;
-    });
+    tiers[3].group.add(merged(tips, tipMat, 'launch.tips'));
     const lensMat = glow('launchLens', COIL);
-    dish.add(new THREE.Mesh(own(new THREE.CylinderGeometry(0.11, 0.13, 0.02, 32).translate(0, 0.01, 0)), lensMat),
+    tiers[0].group.add(new THREE.Mesh(own(new THREE.CylinderGeometry(0.11, 0.13, 0.02, 32).translate(0, 0.01, 0)), lensMat),
       new THREE.Mesh(own(new THREE.TorusGeometry(0.135, 0.012, 6, 32).rotateX(Math.PI / 2).translate(0, 0.016, 0)), steel));
 
-    // ---- the spring: a heavy coil from the base plate to the dish's socket, stretched each frame ----
-    const turns = 6, coil = new THREE.Curve();
-    coil.getPoint = (u, out = new THREE.Vector3()) => out.set(Math.cos(u * turns * Math.PI * 2) * 0.3, u, Math.sin(u * turns * Math.PI * 2) * 0.3);
-    const spring = new THREE.Mesh(own(new THREE.TubeGeometry(coil, low ? 120 : 240, 0.035, 8)), steel);
-    spring.name = 'launch.spring'; spring.castShadow = true;
-    rig.add(spring);
-
-    // ---- the arm: orange enamel, two boxed links on a hub behind the spring, folding as it sets ----
-    const base = new THREE.Vector3(0, -D + 0.28, -0.62);
-    const hub = merged([new THREE.CylinderGeometry(0.2, 0.24, 0.22, 24).translate(0, -D + 0.11, -0.62), new THREE.BoxGeometry(0.5, 0.06, 0.5).translate(0, -D + 0.09, -0.62)], dark, 'launch.hub');
-    rig.add(hub);
-    const L1 = 0.8, L2 = 0.8;
-    const upper = linkMesh(0.2, 0.22, paint), fore = linkMesh(0.16, 0.18, paint);
-    upper.name = 'launch.armUpper'; fore.name = 'launch.armFore';
-    const shoulder = new THREE.Mesh(jointGeo(0.16, 0.36), steel), knee = new THREE.Mesh(jointGeo(0.13, 0.3), steel), wrist = new THREE.Mesh(jointGeo(0.1, 0.26), steel);
-    const ram = linkMesh(0.07, 0.07, dark), rod = linkMesh(0.035, 0.035, steel); // a damper from the hub to the knee
-    shoulder.position.copy(base);
-    rig.add(upper, fore, shoulder, knee, wrist, ram, rod);
-
-    const pad = { def, rings, lensMat, tipMat, bandMat, chevs: null, colMat: null, column: null, flare: 0, since: Infinity, dish, spring, upper, fore, knee, wrist, ram, rod, base, L1, L2, D };
-
-    // chevrons on the floor, from the well toward the throw
+    const pad = { def, tiers, lensMat, tipMat, chevs: null, colMat: null, column: null, flare: 0, since: Infinity };
+    // chevrons on the floor, from the rim toward the throw
     pad.chevs = [0, 1, 2].map((k) => {
       const mat = glow(`launchChevron${k}`, CHEVRON);
       const shape = new THREE.Shape([[-0.22, 0], [0, -0.2], [0.22, 0], [0.22, 0.08], [0, -0.12], [-0.22, 0.08]].map(([x, y]) => new THREE.Vector2(x, y)));
       Object.assign(mat, { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-      const m = new THREE.Mesh(own(new THREE.ShapeGeometry(shape).rotateX(-Math.PI / 2).translate(0, 0.005, HW + 0.3 + k * 0.2)), mat);
+      const m = new THREE.Mesh(own(new THREE.ShapeGeometry(shape).rotateX(-Math.PI / 2).translate(0, 0.005, edge + 0.3 + k * 0.2)), mat);
       m.name = `launch.chevron${k}`;
       rig.add(m);
       return mat;
     });
     // label plate past the chevrons, read facing the pad (the way you arrive over the pit)
-    const plate = new THREE.Mesh(own(new THREE.PlaneGeometry(0.9, 0.28).rotateX(-Math.PI / 2).translate(0, 0.004, HW + 0.95)), plateMat);
+    const plate = new THREE.Mesh(own(new THREE.PlaneGeometry(0.9, 0.28).rotateX(-Math.PI / 2).translate(0, 0.004, edge + 0.95)), plateMat);
     plate.name = 'launch.plate';
     rig.add(plate);
     // lift column: an open additive tube over the dish
@@ -219,33 +173,27 @@ export function createLaunchPads(scene, level, { materials = {}, low = false } =
     pad.column.name = 'launch.column';
     pad.column.renderOrder = 2;
     g.add(pad.column);
-    pose(pad, 0);
     return pad;
   });
 
-  // The punch: out in 0.1 s, held 0.15 s, then the spring rings down (calm: eases down, no ring).
-  function extension(s) {
-    if (s < 0.1) return 1 - (1 - s / 0.1) ** 3;
-    if (s < 0.25) return 1;
-    const u = s - 0.25;
-    return calm ? Math.max(0, 1 - u / 0.8) ** 2 : Math.max(-0.06, Math.exp(-u * 4.5) * Math.cos(u * 8));
-  }
-  function pose(p, e) {
-    const lift = 0.55 * e, tilt = 0.32 * Math.max(0, e);
-    p.dish.position.set(0, lift, 0);
-    p.dish.rotation.x = tilt; // +x rotation dips the far (+z) edge: the face turns toward the throw
-    wristAt.set(0, lift - 0.25, 0);
-    // two-link IK in the y-z plane: the knee folds up and back (away from the throw)
-    va.subVectors(wristAt, p.base); const d = Math.min(va.length(), p.L1 + p.L2 - 1e-3);
-    const a = Math.acos((p.L1 * p.L1 + d * d - p.L2 * p.L2) / (2 * p.L1 * d)), base = Math.atan2(va.y, va.z);
-    kneeAt.set(0, p.base.y + Math.sin(base + a) * p.L1, p.base.z + Math.cos(base + a) * p.L1);
-    setLink(p.upper, p.base, kneeAt); setLink(p.fore, kneeAt, wristAt);
-    p.knee.position.copy(kneeAt); p.wrist.position.copy(wristAt);
-    const ramBase = vb.set(0, -p.D + 0.25, 0.4).clone();
-    ramEnd.lerpVectors(ramBase, kneeAt, 0.55);
-    setLink(p.ram, ramBase, ramEnd); setLink(p.rod, ramEnd, kneeAt);
-    p.spring.position.set(0, -p.D + 0.06, 0);
-    p.spring.scale.y = Math.max(0.2, lift - 0.25 - (-p.D + 0.06));
+  // Tier k pops at 0.07k s (0.09 s up, a touch past and back), all hold to 0.55 s, then they drop
+  // outer first, 0.08 s apart, each landing with a small bounce. Calm: no overshoot or bounce.
+  const OUT = 0.07, RISE = 0.09, HOLD = 0.55, IN = 0.08, FALL = 0.5;
+  function height(k, s) {
+    const up = (s - OUT * k) / RISE;
+    if (up <= 0) return 0;
+    const down = (s - HOLD - IN * (3 - k)) / FALL;
+    if (down <= 0) {
+      const u = Math.min(up, 1), c = 1.7; // ease-out-back
+      return POP[k] * (calm ? 1 - (1 - u) ** 3 : 1 + (c + 1) * (u - 1) ** 3 + c * (u - 1) ** 2);
+    }
+    if (down >= 1) return 0;
+    if (calm) return POP[k] * (1 - down) ** 2;
+    // drop under gravity to the deck in the first 45%, then two shrinking bounces
+    const d = down;
+    if (d < 0.45) return POP[k] * (1 - (d / 0.45) ** 2);
+    const b = d < 0.8 ? [(d - 0.45) / 0.35, 0.12] : [(d - 0.8) / 0.2, 0.04];
+    return POP[k] * b[1] * 4 * b[0] * (1 - b[0]);
   }
 
   let t = 0;
@@ -255,14 +203,16 @@ export function createLaunchPads(scene, level, { materials = {}, low = false } =
     for (const e of frame?.events ?? []) if (e.kind === 'launch') { const p = pads.find((x) => x.def.id === e.sourceId); if (p) { p.flare = 1; p.since = 0; } }
     for (const p of pads) {
       p.since += dt;
-      if (p.since < 3) pose(p, extension(p.since));
-      p.flare = Math.max(0, p.flare - dt / 0.6);
+      if (p.since < 2) p.tiers.forEach((tier, k) => { tier.group.position.y = height(k, p.since); });
+      if (p.since > HOLD) p.flare = Math.max(0, p.flare - dt / 0.6); // lit through the hold, then one fade
       const f = p.flare * p.flare;
       // at rest: a slow ripple outward through the coils (1 cycle in 1.6 s), the chevrons in turn
-      p.rings.forEach((m, k) => { m.emissiveIntensity = (calm ? 1.1 : 0.7 + 0.9 * Math.max(0, Math.sin((t / 1.6 - k / 3) * Math.PI * 2))) + 5 * f; });
+      // seams: at rest a slow ripple outward (1 cycle in 1.6 s); a launch lights each as its tier
+      // pops and holds it (lit stays lit), and the flare fades them all together
+      p.tiers.forEach((tier, k) => { if (!tier.seam) return; const lit = p.since >= OUT * k ? f : 0;
+        tier.seam.emissiveIntensity = (calm ? 1.1 : 0.7 + 0.9 * Math.max(0, Math.sin((t / 1.6 - (k - 1) / 3) * Math.PI * 2))) + 5 * lit; });
       p.lensMat.emissiveIntensity = (calm ? 1.4 : 1.2 + 0.5 * Math.sin(t * Math.PI * 2 / 1.6)) + 6 * f;
       p.tipMat.emissiveIntensity = 1.4 + 3 * f;
-      p.bandMat.emissiveIntensity = 0.9 + 2 * f;
       p.chevs.forEach((m, k) => { m.emissiveIntensity = calm ? 1.2 : 0.35 + 1.6 * Math.max(0, Math.cos((t / 1.2 - k / 3) * Math.PI * 2)) ** 3; });
       p.colMat.opacity = (calm ? 0 : 0.05 + 0.02 * Math.sin(t * 2.1)) + 0.4 * f;
       p.column.visible = p.colMat.opacity > 0.004;

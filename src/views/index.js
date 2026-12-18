@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mapPose } from '../sim/frames.js';
 import { createCapMaterial, createFaceMaterial, createRimMaterial, createSparkGeometry, createSparkMaterial, AXES } from './materials.js';
 import { createSlotTimeline, trackSlot, sample, LINK } from './timeline.js';
+import { createSpeedBlur } from '../fx/speedBlur.js';
 
 const colors = [0x29e8f1, 0xffac38];
 // Offsets off the host plane (metres). The face covers the wall; effects sit just above it.
@@ -9,6 +10,7 @@ const FACE_Z = 0.008, RIM_Z = 0.012, CLIP_Z = 0.002;
 
 export function createViews(renderer, scene, camera, opts = {}) {
   const low = !!opts.low;
+  const speedBlur = createSpeedBlur(renderer, { low });
   const root = new THREE.Group();
   root.name = 'Portal views';
   scene.add(root);
@@ -274,7 +276,7 @@ export function createViews(renderer, scene, camera, opts = {}) {
       root.visible = true;
     }
     try {
-      renderer.render(scene, camera);
+      speedBlur.render(scene, camera, snapshot, step); // a zoom blur while fast, else a plain render
     } finally {
       renderer.shadowMap.autoUpdate = shadowAuto;
     }
@@ -284,6 +286,7 @@ export function createViews(renderer, scene, camera, opts = {}) {
   function dispose() {
     scene.remove(root);
     for (const d of disposables) d.dispose();
+    speedBlur.dispose();
   }
   return { render, resize, dispose, preparePortals: () => warm(true) };
 }
