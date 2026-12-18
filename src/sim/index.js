@@ -881,7 +881,7 @@ export function createSimulation(level, options={}) {
     if(input.closePressed) closePortals();
     if(input.usePressed)use();
     const coat=player.grounded?paintAt(player.p.x,player.p.y-dims[1],player.p.z):null;
-    const slow=(touching?BEAM.slow:1)*security.slow(), cap=RUN*slow*(coat==='speed'?PAINT.speed:1);
+    const slow=(touching?BEAM.slow:1)*security.slow()*(boss?boss.slow():1), cap=RUN*slow*(coat==='speed'?PAINT.speed:1);
     const wish=new Vector3(input.moveX||0,0,-(input.moveZ||0)).clampLength(0,1)
       .applyAxisAngle(new Vector3(0,1,0),yaw).multiplyScalar(cap);
     if(player.grounded){
@@ -957,10 +957,11 @@ export function createSimulation(level, options={}) {
     // Check the unheld projectile before the dispenser advances. A hit can
     // cancel the shield and the next cell follows the normal replacement cycle.
     if(boss&&!died){
-      if(boss.step(DT,player.p,dims,solids)){
+      const killed=boss.step(DT,player.p,dims,solids);
+      if(killed){
         if(held) release();
         const from=lastSight();
-        respawn(); died=true; event('shocked','player',player.p,{from,by:'boss'});
+        respawn(); died=true; event('shocked','player',player.p,{from,by:'boss',cause:killed});
       }else if(cell?.phase==='free'&&held!==cell&&boss.impact(cell)){
         selectStation();
         trigger('boss');

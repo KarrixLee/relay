@@ -330,7 +330,7 @@ function advance() {
     // Deaths stop the sim this tick; the notice waits for the fade-in at the respawn.
     if (event.kind === 'fall' || event.kind === 'burned' || event.kind === 'shocked') {
       dying = true;
-      recovered = event.kind === 'burned' ? 'Burned by the beam · recovered' : event.kind === 'shocked' && event.by === 'boss' ? 'Move out of the red circle, even behind cover' : event.kind === 'shocked' ? `Shot down by security unit ${event.by ?? ''} · recovered`.replace('  ', ' ') : 'Recovered at entrance';
+      recovered = event.kind === 'burned' ? 'Burned by the beam · recovered' : event.kind === 'shocked' && event.by === 'boss' ? (event.cause === 'beam' ? "Burned by the core's beam · get behind cover" : 'Move out of the red circle, even behind cover') : event.kind === 'shocked' ? `Shot down by security unit ${event.by ?? ''} · recovered`.replace('  ', ' ') : 'Recovered at entrance';
     }
   }
 }

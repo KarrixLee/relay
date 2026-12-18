@@ -2,7 +2,7 @@
 // the dome's glass coming down, and the evacuation alarm. Without Web Audio it is silent.
 export function createSfx() {
   const AC = globalThis.AudioContext || globalThis.webkitAudioContext;
-  if (!AC || typeof addEventListener !== 'function') return { boom() {}, shatter() {}, alarm() {}, dispose() {} };
+  if (!AC || typeof addEventListener !== 'function') return { boom() {}, shatter() {}, alarm() {}, sizzle() {}, dispose() {} };
   const ctx = new AC();
   const out = ctx.createDynamicsCompressor();
   out.threshold.value = -14; out.ratio.value = 6;
@@ -27,7 +27,29 @@ export function createSfx() {
     src.connect(f).connect(g).connect(out);
     src.start(t, Math.random() * 1.5); src.stop(t + attack + decay + .05);
   }
+  // A looping crackle whose level follows the beam's scorch (0..1).
+  let fry = null;
+  function sizzle(level) {
+    if (!fry) {
+      if (level < .01) return;
+      const src = ctx.createBufferSource(); src.buffer = noise; src.loop = true;
+      const band = ctx.createBiquadFilter(); band.type = 'bandpass'; band.frequency.value = 3200; band.Q.value = .7;
+      const gate = ctx.createGain(); gate.gain.value = 0;
+      // Crackle: a fast random tremolo from a second noise read at a low rate.
+      const crack = ctx.createBufferSource(); crack.buffer = noise; crack.loop = true; crack.playbackRate.value = .004;
+      const depth = ctx.createGain(); depth.gain.value = .9;
+      crack.connect(depth).connect(gate.gain);
+      const amp = ctx.createGain(); amp.gain.value = 0;
+      src.connect(band).connect(gate).connect(amp).connect(out);
+      src.start(); crack.start();
+      fry = { amp, band };
+    }
+    const t = ctx.currentTime;
+    fry.amp.gain.setTargetAtTime(.35 * level, t, .03);
+    fry.band.frequency.setTargetAtTime(2400 + 2600 * level, t, .05);
+  }
   return {
+    sizzle,
     boom() {
       const t = ctx.currentTime + .02;
       // Sub drop you feel more than hear.

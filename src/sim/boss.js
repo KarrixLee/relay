@@ -2,10 +2,12 @@ import { Vector3 } from 'three';
 
 // The lock freezes in world space. Fire holds that line briefly, then sweeps
 // sideways. The same clipped ray drives the rendered beam and player damage.
+// Contact scorches: the player slows (up to SCORCH.slow) and recovers over SCORCH.fade s.
+export const SCORCH = { slow: .55, fade: 1.1 };
 export function createBoss({ center, radius, activateZ, strikeRadius, sequence }, { event, segmentBox, breakCover, stations }) {
   const origin = new Vector3(...center), lock = new Vector3(), end = new Vector3();
   const ray = new Vector3(), up = new Vector3(0, 1, 0);
-  let hp, phase, time, shock, grace;
+  let hp, phase, time, shock, grace, scorch = 0;
   const strikes = [];
   const station = () => Math.min(2, 3 - hp);
   const feed = () => stations?.[station()]?.feed;
@@ -52,12 +54,12 @@ export function createBoss({ center, radius, activateZ, strikeRadius, sequence }
     strikes.length = 0;
     hp = 3;
     phase = 'idle';
-    shock = time = grace = 0;
+    shock = time = grace = scorch = 0;
     end.set(origin.x, origin.y, activateZ);
     lock.copy(end);
   }
   function recover() {
-    shock = 0;
+    shock = scorch = 0;
     grace = 2;
     if (hp && phase !== 'idle') transition('idle');
   }
@@ -69,7 +71,8 @@ export function createBoss({ center, radius, activateZ, strikeRadius, sequence }
     if (time + 1e-9 >= duration()) {
       transition(phase === 'aim' ? 'fire' : phase === 'fire' ? 'recharge' : 'aim');
     }
-    if (updateStrikes(player, half, solids)) return true;
+    scorch = Math.max(0, scorch - dt / SCORCH.fade);
+    if (updateStrikes(player, half, solids)) return 'strike';
     let contact = false;
     if (phase === 'aim' || phase === 'fire') {
       if (!locked()) lock.copy(player);
@@ -97,8 +100,9 @@ export function createBoss({ center, radius, activateZ, strikeRadius, sequence }
         contact = !!hit && hit[0] < t;
       }
     }
+    if (contact) scorch = 1;
     shock = Math.max(0, shock + dt * (contact ? 2.5 : -1.5));
-    return shock >= 1 - 1e-9;
+    return shock >= 1 - 1e-9 ? 'beam' : false;
   }
   function impact(cell) {
     if (!hp || phase === 'idle' || cell.p.distanceToSquared(origin) > radius * radius) return false;
@@ -113,9 +117,10 @@ export function createBoss({ center, radius, activateZ, strikeRadius, sequence }
   return {
     reset, recover, step, impact,
     get shock() { return shock; },
+    slow: () => 1 - SCORCH.slow * scorch,
     get station() { return station(); },
     get dead() { return hp === 0; },
-    view: () => ({phase, hp, station: station(), feed: feed(),
+    view: () => ({phase, hp, scorch, station: station(), feed: feed(),
       strikes: strikes.filter(s => s.remaining > -.24).map(({x,y,z,radius,remaining}) => ({x,y,z,radius,remaining})),
       outlet: sequence?.[3-hp], target: end.toArray(), locked: locked(), progress: hp ? time / duration() : 1}),
   };

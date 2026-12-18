@@ -358,6 +358,18 @@ function beacons(m){
   },dispose(){housing.dispose();dome.dispose();cone.dispose();lens.dispose();beamMat.dispose();}};
 }
 
+// Heat haze for the beam's touch: orange edges that follow the scorch.
+function heat(){
+  if(typeof document==='undefined')return {set(){},dispose(){}};
+  const el=document.createElement('div');
+  el.setAttribute('aria-hidden','true');
+  el.style.cssText='position:fixed;inset:0;pointer-events:none;z-index:3;opacity:0;'+
+    'background:radial-gradient(ellipse at 50% 50%,rgba(255,130,40,0) 30%,rgba(255,90,20,.32) 58%,rgba(230,45,5,.72) 82%,rgba(120,10,0,.92) 100%)';
+  document.body.append(el);
+  let last=-1;
+  return {set(v){const k=Math.round(v*100)/100;if(k!==last){last=k;el.style.opacity=String(k);}},dispose(){el.remove();}};
+}
+
 // Black bars slide in for the core's death and out again.
 function letterbox(){
   if(typeof document==='undefined')return {set(){},dispose(){}};
@@ -393,7 +405,8 @@ export function createCinematic(root,m,{low=false,calm=false}={}){
   const shell=shockShell();
   const lamps=beacons(m);
   for(const o of [shaft,motes,debris.mesh,rain.mesh,shell,lamps.group])if(o)root.add(o);
-  const bars=letterbox();
+  const bars=letterbox(), haze=heat();
+  let hit=0, lastScorch=0, burnTime=0;
   const sfx=createSfx();
   const start=root.getObjectByName('light.start'), startColor=start?.color.clone();
   const hemi=root.children.find(o=>o.isHemisphereLight), hemiColor=hemi?.color.clone();
@@ -459,8 +472,32 @@ export function createCinematic(root,m,{low=false,calm=false}={}){
       if(motes)motes.material.uniforms.ember.value=alarm;
       lamps.update(time,alarm,calm,realDt);
     },
+    // Touching the core's beam (state.boss.scorch, 1 on contact): a jolt on first contact,
+    // a shaking, swaying view while it fades, heat at the screen edges, blur and a sizzle.
+    // Called after the camera is posed; reduced motion keeps only the heat and the sound.
+    burn(snapshot,frame,camera){
+      const scorch=snapshot?.boss?.scorch??0, dt=frame.realDt??frame.dt;
+      if(scorch>lastScorch+.02 && lastScorch<.9)hit=1;
+      lastScorch=scorch;
+      hit*=Math.exp(-dt*7);
+      if(hit<.01)hit=0;
+      sfx.sizzle(scorch*scorch);
+      haze.set(Math.min(1,.75*Math.pow(scorch,1.3)+.25*(snapshot?.shock??0)));
+      if(!scorch && !hit)return;
+      burnTime+=dt;
+      if(!calm){
+        const s=.016*scorch, t=burnTime;
+        camera.rotateX(-.06*hit+s*Math.sin(t*47));
+        camera.rotateY(s*Math.sin(t*39+1.3));
+        camera.rotateZ(.035*hit*Math.sin(t*31)+.03*scorch*Math.sin(t*2.6));
+        camera.translateY(-.04*hit);
+        camera.updateMatrixWorld();
+        frame.kick=Math.max(frame.kick??0,1.6*hit+.5*scorch);
+        frame.impact=Math.max(frame.impact??0,.3*hit);
+      }
+    },
     dispose(){
-      bars.dispose();sfx.dispose();lamps.dispose();
+      bars.dispose();haze.dispose();sfx.dispose();lamps.dispose();
       for(const o of [shaft,motes,debris.mesh,rain.mesh,shell]){
         if(!o)continue;
         o.removeFromParent();o.geometry.dispose();o.material.dispose();

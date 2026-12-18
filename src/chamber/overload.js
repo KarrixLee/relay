@@ -188,6 +188,7 @@ export function createOverload(scene,level,opts={}) {
       craters.update(s,frame);
       blast.update(s,frame);
       cine.update(s,frame.events,frame.dt,frame.realDt??frame.dt);
+      cine.burn(s,frame,camera);
       for(const e of frame.events)if(e.kind==='fieldPass'||e.kind==='fieldCleared'||e.reason==='field')fields.impact(null,e.position,1);
     },
     dispose(){
