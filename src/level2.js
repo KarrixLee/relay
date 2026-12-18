@@ -41,7 +41,14 @@ export const level = {
     box('deck.start.s', 'deck', [4, -3, 10], [8, 0, 12]),
     box('sump.C', 'deck', [4, -3, 6], [8, -0.5, 10]),
     box('grate.C', 'grate', [4, -0.06, 6], [8, 0, 10]),
-    box('deck.landing', 'deck', [-10, -3, -14], [10, 0, -10]),
+    // the landing, cut round the launch pad's well (its arm and spring live in it); the pad's plate
+    // is collision only, drawn by src/chamber/launchPad.js
+    box('deck.landing', 'deck', [-10, -3, -14], [5.05, 0, -10]),
+    box('deck.landing.e', 'deck', [7.35, -3, -14], [10, 0, -10]),
+    box('deck.landing.n', 'deck', [5.05, -3, -14], [7.35, 0, -13.8]),
+    box('deck.landing.s', 'deck', [5.05, -3, -11.5], [7.35, 0, -10]), // the well stays behind the open crawlspace at the pit edge
+    box('launch.well', 'deck', [5.05, -3, -13.8], [7.35, -1.1, -11.5]),
+    box('launch.plate', 'prop', [5.05, -0.05, -13.8], [7.35, 0, -11.5]),
     // the ledge, cut round a 4 x 4 m sump under a grate (as C's) on its west side: the blue tube
     // pours onto panel L
     box('deck.ledge', 'deck', [-10, -3, -20], [-8, 2.2, -14]),
@@ -250,6 +257,6 @@ export const level = {
   // player (and a held cell) on a fixed arc back over the pit: position = pad centre on the floor,
   // target = where the feet come down, time = seconds in the air (1.1 s keeps the head under the
   // B-to-receiver beam). Render: src/chamber/launchPad.js.
-  launchers: [{ id: 'launch.back', position: [6.2, 0, -12], radius: 0.75, target: [6.2, 0, -0.6], time: 1.1 }],
+  launchers: [{ id: 'launch.back', position: [6.2, 0, -12.65], radius: 0.75, target: [6.2, 0, -0.6], time: 1.1, well: [1.15, 1.1] }], // well: half-width, depth
   door: { id: 'door', position: [0, 2.2, -20.25], width: 2, height: 3, depth: 0.5, leafDepth: 0.12, normal: [0, 0, 1] },
 };
