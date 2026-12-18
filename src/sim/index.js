@@ -921,6 +921,7 @@ export function createSimulation(level, options={}) {
     // tubes keep pouring, so linked paint builds up again; a new paintEpoch clears the renderer)
     if(died){
       died=false; trigger('death'); paint=new Map(); paintEpoch++; drainedLink=0;
+      for(const tap of taps) tap.blobs.length=0; // paint in flight goes too: nothing lands after the wipe
       for(const i of [0,1]) if(slots[i]){slots[i]=null;event('closed','player',player.p,{slot:i,death:true});}
     }
     return snapshot();

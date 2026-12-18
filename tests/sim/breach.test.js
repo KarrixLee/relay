@@ -183,6 +183,8 @@ test('breach: beam contact slows, and kills after 2 s', () => {
   // a death sends the cell (on the pad here) back: a new one comes down at the dispenser
   assert.ok(c.events.slice(before).some(e => e.kind === 'dissolve' && e.reason === 'death'), 'cell reset on death');
   assert.ok(c.sim.snapshot().paintEpoch > epoch0, 'floors wiped');
+  const wiped = c.events.findIndex((e, i) => i >= before && e.kind === 'burned');
+  assert.ok(!c.events.slice(wiped).some(e => e.kind === 'paint' && !e.sourceId.startsWith('sump.')), 'nothing lands on the floors after the wipe (the tubes still fill their sumps)');
   assert.deepEqual(c.sim.snapshot().slots, [null, null], 'both portals closed');
   const back = c.tick({}, 600).cell;
   assert.ok(Math.hypot(back.position[0] - level.cell.position[0], back.position[2] - level.cell.position[2]) < 0.3, 'new cell at the dispenser');
