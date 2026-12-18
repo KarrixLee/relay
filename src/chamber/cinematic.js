@@ -1,0 +1,472 @@
+import * as THREE from 'three';
+import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
+import {createSfx} from '../audio/sfx.js';
+
+// Overload's film layer: glass that reads as glass, sunlight through the
+// breach, dust, drifting wreckage, and the core's death as a set piece: a
+// shock front through the room, the dome shattering, slow beacons and an alarm.
+// Everything is built at load (no lights are added) and costs about ten draws.
+
+const NOISE=/* glsl */`
+  float hash(vec2 p){vec3 b=fract(p.xyx*vec3(.1031,.103,.0973));b+=dot(b,b.yzx+33.33);return fract((b.x+b.y)*b.z);}
+  float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+    return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);}`;
+
+const CLIP_V=/* glsl */`#include <clipping_planes_pars_vertex>`;
+const CLIP_F=/* glsl */`#include <clipping_planes_pars_fragment>`;
+
+// Fresnel glass: nearly clear face-on so the stars stay sharp, a sheen and the
+// arena's cyan rings at grazing angles, grime streaks, scratches and a sun glint.
+// `shatter` (0..1): after the core dies each pane webs with cracks, and most drop out.
+export function domeGlassMaterial(sun){
+  return new THREE.ShaderMaterial({
+    vertexColors:true,transparent:true,depthWrite:false,side:THREE.DoubleSide,clipping:true,toneMapped:false,
+    blending:THREE.CustomBlending,blendSrc:THREE.OneFactor,blendDst:THREE.OneMinusSrcAlphaFactor,
+    uniforms:{sun:{value:sun.clone()},shatter:{value:0},time:{value:0}},
+    vertexShader:/* glsl */`
+      varying vec3 vColor,vWorld,vNormal;
+      ${CLIP_V}
+      void main(){
+        vColor=color;
+        vec4 w=modelMatrix*vec4(position,1.);
+        vWorld=w.xyz;
+        vNormal=normalize(mat3(modelMatrix)*normal);
+        vec4 mvPosition=viewMatrix*w;
+        #include <clipping_planes_vertex>
+        gl_Position=projectionMatrix*mvPosition;
+      }`,
+    fragmentShader:/* glsl */`
+      uniform vec3 sun; uniform float shatter,time;
+      varying vec3 vColor,vWorld,vNormal;
+      ${CLIP_F}
+      ${NOISE}
+      void main(){
+        #include <clipping_planes_fragment>
+        // Pane coordinates from src/chamber/observatory.js: 24 bays, tiers at t = 0, .26, .59, 1
+        // on the cone r = 13.65 - 10.55t, y = 11.2 + 9.8t.
+        float b=atan(vWorld.x,-vWorld.z)/(6.2831853/24.);
+        float bay=floor(b), u=fract(b);
+        float t=(vWorld.y-11.2)/9.8;
+        float lo=t<.26?0.:t<.59?.26:.59, hi=t<.26?.26:t<.59?.59:1.;
+        float v=(t-lo)/(hi-lo);
+        float wide=6.2831853*(13.65-10.55*t)/24., tall=14.4*(hi-lo);
+        vec2 local=vec2((u-.5)*wide,(v-.5)*tall);
+        float id=hash(vec2(bay,lo*10.+3.));
+        // Two in three panes break, in a random order across the shatter.
+        float breakAt=id<.66?.08+id*1.2:2.;
+        if(shatter>breakAt) discard;
+        float crack=0.;
+        // A few panes that never fall were already cracked; the rest web over just before they go.
+        float old=step(.66,id)*step(id,.76)*.55;
+        float grow=shatter>0.?max(old,breakAt<2.?clamp((shatter-breakAt+.3)/.3,0.,1.):clamp(shatter*1.4-.4,0.,1.)):old;
+        if(grow>0.){
+          vec2 c=local-(vec2(hash(vec2(id,1.)),hash(vec2(id,2.)))-.5)*vec2(wide,tall)*.5;
+          float ang=atan(c.y,c.x)/6.2831853, rad=length(c);
+          float spoke=abs(fract(ang*11.+noise(vec2(rad*1.3,id*9.))*.35)-.5)*rad*.57;
+          float ring=abs(fract(rad*1.1+noise(vec2(ang*30.,id))*.5)-.5)/1.1;
+          float lines=max(1.-smoothstep(.004,.018,spoke),(1.-smoothstep(.003,.012,ring))*step(.45,noise(vec2(ang*40.,rad*2.))));
+          crack=lines*(1.-smoothstep(grow*3.2-.3,grow*3.2,rad));
+        }
+        float edge=min(min(u,1.-u)*wide,min(v,1.-v)*tall);
+        float rim=1.-smoothstep(.0,.06,edge);
+        vec3 view=normalize(cameraPosition-vWorld), n=normalize(vNormal);
+        if(dot(n,view)<0.) n=-n;
+        float fres=pow(1.-clamp(dot(n,view),0.,1.),3.);
+        // Rain-streak grime runs down the slope, heavier toward the lower frame.
+        float grime=smoothstep(.45,.9,noise(vec2(b*9.,t*2.5)))*(.4+.6*smoothstep(.5,0.,v))+.35*noise(vec2(b*3.,t*14.));
+        vec3 r=reflect(-view,n);
+        vec3 refl=r.y<0.?mix(vec3(.02,.03,.045),vec3(.05,.5,.65),smoothstep(.12,.0,abs(r.y+.34))*.5)
+                         :mix(vec3(.03,.05,.09),vec3(.18,.3,.48),r.y);
+        float cosSun=max(dot(r,sun),0.);
+        float glint=pow(cosSun,260.)*4.+pow(cosSun,16.)*.15;
+        float alpha=clamp(.05+.45*fres+.07*grime+.35*rim+.6*crack,0.,.9);
+        vec3 rgb=vColor*.25*alpha+refl*(.15+.8*fres)+vec3(1.,.93,.8)*glint
+                +vec3(.55,.85,1.)*rim*(.25+.5*fres)+vec3(.85,.95,1.)*crack*.9;
+        gl_FragColor=vec4(rgb,alpha);
+        #include <colorspace_fragment>
+      }`,
+  });
+}
+
+// Shafts of planet light through the west breach. Soft sides from the view angle,
+// slow streaks along the beam; additive, no depth write.
+function shafts(sunDir,low){
+  const parts=[];
+  const q=new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,-1,0),sunDir);
+  const sources=[[-14.2,9.6,-6.5,1.5],[-14.2,8.2,-1.5,2.1],[-14.2,10.2,2.8,1.3],[-14.2,6.6,4.6,1.1],[-14.2,7.4,-4,1]];
+  for(const [x,y,z,w] of low?sources.slice(0,3):sources){
+    const length=(y-.05)/-sunDir.y;
+    // The top (uv.y 1) sits at the opening, the shaft runs along the light and widens a little.
+    const g=new THREE.CylinderGeometry(w*.55,w*.8,length,14,1,true).translate(0,-length/2,0).applyQuaternion(q);
+    g.translate(x,y,z);
+    parts.push(g);
+  }
+  const geometry=mergeGeometries(parts);
+  for(const g of parts)g.dispose();
+  const material=new THREE.ShaderMaterial({
+    transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,side:THREE.DoubleSide,clipping:true,toneMapped:false,
+    uniforms:{time:{value:0},power:{value:1},tint:{value:new THREE.Color(0xc9d9ff)},axis:{value:sunDir.clone()}},
+    vertexShader:/* glsl */`
+      uniform vec3 axis;
+      varying vec2 vUv; varying float facing; varying vec3 vWorld;
+      ${CLIP_V}
+      void main(){
+        vUv=uv;
+        vec4 w=modelMatrix*vec4(position,1.); vWorld=w.xyz;
+        vec3 n=normalize(mat3(modelMatrix)*normal);
+        // Soft sides measured across the beam, so a shaft seen end-on (looking toward the sun)
+        // stays lit, brighter for the longer path through it.
+        vec3 view=normalize(cameraPosition-w.xyz);
+        vec3 across=view-axis*dot(view,axis);
+        float k=length(across);
+        facing=mix(1.,abs(dot(n,across/max(k,1e-4))),smoothstep(.15,.6,k))*(1.+.7*(1.-k));
+        vec4 mvPosition=viewMatrix*w;
+        #include <clipping_planes_vertex>
+        gl_Position=projectionMatrix*mvPosition;
+      }`,
+    fragmentShader:/* glsl */`
+      uniform float time,power; uniform vec3 tint;
+      varying vec2 vUv; varying float facing; varying vec3 vWorld;
+      ${CLIP_F}
+      ${NOISE}
+      void main(){
+        #include <clipping_planes_fragment>
+        float along=smoothstep(0.,.25,vUv.y)*smoothstep(1.,.8,vUv.y)*mix(.3,1.,vUv.y);
+        float streak=.55+.45*noise(vec2(vUv.x*26.,vUv.y*2.-time*.05));
+        float a=pow(facing,1.5)*along*streak*.22*power;
+        gl_FragColor=vec4(tint*a,1.);
+      }`,
+  });
+  const mesh=new THREE.Mesh(geometry,material);
+  mesh.name='overload.cine.shafts';
+  mesh.renderOrder=3;
+  return mesh;
+}
+
+// Dust motes drift in the arena air. After the core dies a third of them turn
+// to embers and rise. All motion is in the vertex shader.
+function dust(count){
+  const p=new Float32Array(count*3), s=new Float32Array(count*4);
+  let state=91;
+  const rnd=()=>((state=Math.imul(state,1664525)+1013904223>>>0)/4294967296);
+  for(let i=0;i<count;i++){
+    const a=rnd()*Math.PI*2, r=Math.sqrt(rnd())*13;
+    p.set([Math.sin(a)*r,.3+rnd()*11,Math.cos(a)*r],i*3);
+    s.set([rnd(),rnd(),rnd(),rnd()],i*4);
+  }
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.BufferAttribute(p,3));
+  g.setAttribute('seed',new THREE.BufferAttribute(s,4));
+  g.boundingSphere=new THREE.Sphere(new THREE.Vector3(0,6,0),20);
+  const material=new THREE.ShaderMaterial({
+    transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,clipping:true,toneMapped:false,
+    uniforms:{time:{value:0},ember:{value:0},scale:{value:300}},
+    vertexShader:/* glsl */`
+      uniform float time,ember,scale; attribute vec4 seed; varying vec3 tone; varying float glow;
+      ${CLIP_V}
+      void main(){
+        vec3 q=position;
+        bool hot=seed.w<.33;
+        float lift=hot?ember*(.6+seed.z*1.4):.05;
+        q.y=mod(q.y+time*lift+seed.x*3.,11.5)+.2;
+        q.x+=sin(time*(.11+seed.y*.1)+seed.z*6.28)*.7;
+        q.z+=cos(time*(.09+seed.x*.1)+seed.y*6.28)*.7;
+        vec4 mvPosition=modelViewMatrix*vec4(q,1.);
+        float twinkle=.55+.45*sin(time*(1.+seed.z*2.)+seed.x*30.);
+        // Brighter on the sunlit west side.
+        glow=twinkle*(.25+.75*smoothstep(4.,-10.,q.x));
+        tone=mix(vec3(.75,.85,1.),vec3(1.,.42,.1),hot?ember:0.);
+        if(hot) glow=mix(glow,1.2*twinkle,ember);
+        gl_PointSize=clamp((1.6+seed.y*2.)*(hot?1.+ember*.8:1.)*scale/-mvPosition.z,1.5,10.);
+        #include <clipping_planes_vertex>
+        gl_Position=projectionMatrix*mvPosition;
+      }`,
+    fragmentShader:/* glsl */`
+      varying vec3 tone; varying float glow;
+      ${CLIP_F}
+      void main(){
+        #include <clipping_planes_fragment>
+        float d=length(gl_PointCoord-.5)*2.;
+        float a=(1.-smoothstep(.2,1.,d))*glow;
+        gl_FragColor=vec4(tone*a,1.);
+      }`,
+  });
+  const points=new THREE.Points(g,material);
+  points.name='overload.cine.dust';
+  return points;
+}
+
+// Hull plates tumbling slowly past the breach and over the dome.
+function wreckage(material,count){
+  const mesh=new THREE.InstancedMesh(new THREE.BoxGeometry(1,.09,.72),material,count);
+  mesh.name='overload.cine.wreckage';
+  let state=7;
+  const rnd=()=>((state=Math.imul(state,1664525)+1013904223>>>0)/4294967296);
+  const items=[];
+  for(let i=0;i<count;i++){
+    // West of the breach (planet side) and high over the dome.
+    const west=i%3!==0;
+    const a=west?Math.PI*(1.25+rnd()*.5):rnd()*Math.PI*2, r=west?19+rnd()*26:6+rnd()*22;
+    items.push({x:Math.sin(a)*r,y:west?-4+rnd()*24:24+rnd()*16,z:Math.cos(a)*r*.9,
+      scale:new THREE.Vector3(.5+rnd()*2.6,1+rnd()*1.5,.5+rnd()*1.8),
+      spin:new THREE.Vector3(rnd()-.5,rnd()-.5,rnd()-.5).normalize(),rate:.05+rnd()*.18,drift:(rnd()-.5)*.12,phase:rnd()*6});
+  }
+  const m=new THREE.Matrix4(), q=new THREE.Quaternion(), p=new THREE.Vector3();
+  return {mesh,update(t){
+    items.forEach((it,i)=>{
+      q.setFromAxisAngle(it.spin,it.phase+t*it.rate);
+      p.set(it.x+Math.sin(t*.02+it.phase)*1.5,it.y+t*it.drift%4,it.z);
+      mesh.setMatrixAt(i,m.compose(p,q,it.scale));
+    });
+    mesh.instanceMatrix.needsUpdate=true;
+  }};
+}
+
+// Glass shards rain from the dome once the shock front reaches it and lie on the deck.
+function shards(count){
+  const tri=new THREE.BufferGeometry();
+  tri.setAttribute('position',new THREE.Float32BufferAttribute([-.5,0,-.3, .5,0,-.2, .05,0,.6],3));
+  tri.computeVertexNormals();
+  const material=new THREE.MeshStandardMaterial({color:0x5d7d8c,metalness:.6,roughness:.05,transparent:true,opacity:.5,
+    side:THREE.DoubleSide,emissive:0x040c12,envMapIntensity:4});
+  const mesh=new THREE.InstancedMesh(tri,material,count);
+  mesh.name='overload.cine.shards';
+  mesh.frustumCulled=false;
+  let state=303;
+  const rnd=()=>((state=Math.imul(state,1664525)+1013904223>>>0)/4294967296);
+  const items=Array.from({length:count},()=>{
+    const bay=rnd()*Math.PI*2, t=.05+rnd()*.9, r=13.65-10.55*t;
+    const home=new THREE.Vector3(Math.sin(bay)*r,11.2+9.8*t,-Math.cos(bay)*r);
+    return {home,delay:.25+home.distanceTo(new THREE.Vector3(0,4,0))/26+rnd()*.7,size:.07+rnd()*rnd()*.42,
+      axis:new THREE.Vector3(rnd()-.5,rnd()-.5,rnd()-.5).normalize(),spin:4+rnd()*10,yaw:rnd()*6.3,
+      p:new THREE.Vector3(),v:new THREE.Vector3(),angle:0,landed:false};
+  });
+  const m=new THREE.Matrix4(), q=new THREE.Quaternion(), s=new THREE.Vector3(), flat=new THREE.Quaternion();
+  const hidden=new THREE.Matrix4().makeScale(0,0,0);
+  function reset(){
+    for(let i=0;i<count;i++)mesh.setMatrixAt(i,hidden);
+    mesh.instanceMatrix.needsUpdate=true;
+    mesh.visible=false;
+  }
+  reset();
+  return {mesh,reset,update(age,dt){
+    mesh.visible=true;
+    let moving=false;
+    items.forEach((it,i)=>{
+      if(age<it.delay){mesh.setMatrixAt(i,hidden);moving=true;return;}
+      if(!it.started){it.started=true;it.landed=false;it.p.copy(it.home);
+        it.v.set(it.home.x*-.08,-1.5-Math.random()*2,it.home.z*-.08);it.angle=0;}
+      if(!it.landed){
+        moving=true;
+        it.v.y-=9.8*dt;
+        it.p.addScaledVector(it.v,dt);
+        it.angle+=it.spin*dt;
+        q.setFromAxisAngle(it.axis,it.angle);
+        if(it.p.y<=.012 || (Math.abs(it.p.x)>13.8||Math.abs(it.p.z)>13.8)&&it.p.y<1){
+          it.p.y=.012;it.landed=true;
+          q.copy(flat.setFromAxisAngle(THREE.Object3D.DEFAULT_UP,it.yaw));
+        }
+        mesh.setMatrixAt(i,m.compose(it.p,q,s.setScalar(it.size)));
+      }
+    });
+    mesh.instanceMatrix.needsUpdate=true;
+    return moving;
+  },clear(){for(const it of items)it.started=false;reset();}};
+}
+
+// The shock front: a shell whose limb sweeps outward past the player once.
+function shockShell(){
+  const material=new THREE.ShaderMaterial({
+    transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,side:THREE.DoubleSide,toneMapped:false,clipping:true,
+    uniforms:{fade:{value:0}},
+    vertexShader:/* glsl */`
+      varying float limb;
+      ${CLIP_V}
+      void main(){
+        vec4 mvPosition=modelViewMatrix*vec4(position,1.);
+        vec3 n=normalize(normalMatrix*normal);
+        limb=1.-abs(dot(n,normalize(-mvPosition.xyz)));
+        #include <clipping_planes_vertex>
+        gl_Position=projectionMatrix*mvPosition;
+      }`,
+    fragmentShader:/* glsl */`
+      uniform float fade; varying float limb;
+      ${CLIP_F}
+      void main(){
+        #include <clipping_planes_fragment>
+        float a=pow(limb,3.)*fade;
+        gl_FragColor=vec4(vec3(1.,.62,.3)*a*.9+vec3(.5,.8,1.)*pow(limb,12.)*fade*.6,1.);
+      }`,
+  });
+  const mesh=new THREE.Mesh(new THREE.SphereGeometry(1,40,20),material);
+  mesh.name='overload.cine.shock';
+  mesh.visible=false;
+  mesh.renderOrder=4;
+  mesh.frustumCulled=false;
+  return mesh;
+}
+
+// Emergency beacons on the gallery rail: a red lens and a slow sweeping beam.
+function beacons(m){
+  const group=new THREE.Group();
+  group.name='overload.cine.beacons';
+  const lens=new THREE.MeshBasicMaterial({color:0x3a0805,toneMapped:false});
+  const beamMat=new THREE.ShaderMaterial({
+    transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,side:THREE.DoubleSide,toneMapped:false,clipping:true,
+    uniforms:{power:{value:0}},
+    vertexShader:/* glsl */`
+      varying float along,facing;
+      ${CLIP_V}
+      void main(){
+        along=uv.y;
+        vec4 mvPosition=modelViewMatrix*vec4(position,1.);
+        facing=abs(dot(normalize(normalMatrix*normal),normalize(-mvPosition.xyz)));
+        #include <clipping_planes_vertex>
+        gl_Position=projectionMatrix*mvPosition;
+      }`,
+    fragmentShader:/* glsl */`
+      uniform float power; varying float along,facing;
+      ${CLIP_F}
+      void main(){
+        #include <clipping_planes_fragment>
+        float a=pow(along,1.6)*pow(facing,1.2)*.6*power;
+        gl_FragColor=vec4(vec3(1.,.09,.03)*a,1.);
+      }`,
+  });
+  const housing=new THREE.CylinderGeometry(.22,.27,.3,14);
+  const dome=new THREE.SphereGeometry(.21,14,8,0,Math.PI*2,0,Math.PI/2);
+  // A cone 7 m long, apex at the lamp, opening along +X.
+  const cone=new THREE.ConeGeometry(1.5,7,20,1,true).translate(0,-3.5,0).rotateZ(Math.PI/2);
+  const spinners=[];
+  // Bays that still have deck and rail (src/chamber/curvedArena.js); the east run is raised.
+  for(const deg of [100,170,215,345]){
+    const a=deg*Math.PI/180, r=12.9, y=deg>=45&&deg<135?8.38:6.93;
+    const base=new THREE.Group();
+    base.position.set(Math.sin(a)*r,y,-Math.cos(a)*r);
+    base.add(new THREE.Mesh(housing,m.coated));
+    const cap=new THREE.Mesh(dome,lens);cap.position.y=.15;base.add(cap);
+    const spinner=new THREE.Group();spinner.position.y=.24;
+    const beam=new THREE.Mesh(cone,beamMat);beam.rotation.z=-.25;beam.frustumCulled=false;
+    spinner.add(beam);spinner.rotation.y=deg;base.add(spinner);
+    spinners.push(spinner);
+    group.add(base);
+  }
+  return {group,update(t,on,calm,dt){
+    lens.color.setRGB(.23+.77*on*(calm?1:.7+.3*Math.sin(t*3)),.03+.05*on,.02);
+    beamMat.uniforms.power.value=calm?0:on;
+    for(const s of spinners)s.rotation.y+=dt*1.35;
+  },dispose(){housing.dispose();dome.dispose();cone.dispose();lens.dispose();beamMat.dispose();}};
+}
+
+// Black bars slide in for the core's death and out again.
+function letterbox(){
+  if(typeof document==='undefined')return {set(){},dispose(){}};
+  const el=document.createElement('div');
+  el.setAttribute('aria-hidden','true');
+  el.style.cssText='position:fixed;inset:0;pointer-events:none;z-index:4';
+  const bars=['top','bottom'].map(side=>{
+    const bar=document.createElement('div');
+    bar.style.cssText=`position:absolute;left:0;right:0;${side}:0;height:11vh;background:#000;transform:scaleY(0);transform-origin:${side}`;
+    el.append(bar);
+    return bar;
+  });
+  document.body.append(el);
+  let last=-1;
+  return {set(v){
+    const k=Math.round(v*200)/200;
+    if(k===last)return;
+    last=k;
+    for(const bar of bars)bar.style.transform=`scaleY(${k})`;
+  },dispose(){el.remove();}};
+}
+
+export function createCinematic(root,m,{low=false,calm=false}={}){
+  const sunLight=root.getObjectByName('light.sun');
+  const toSun=sunLight.position.clone().sub(sunLight.target.position).normalize();
+  const glass=root.getObjectByName('observatory.glass');
+  const glassMat=domeGlassMaterial(toSun);
+  if(glass){glass.material.dispose();glass.material=glassMat;}
+  const shaft=shafts(toSun.clone().negate(),low);
+  const motes=low?null:dust(520);
+  const debris=wreckage(m.machine??m.coated,low?14:34);
+  const rain=shards(low||calm?60:170);
+  const shell=shockShell();
+  const lamps=beacons(m);
+  for(const o of [shaft,motes,debris.mesh,rain.mesh,shell,lamps.group])if(o)root.add(o);
+  const bars=letterbox();
+  const sfx=createSfx();
+  const start=root.getObjectByName('light.start'), startColor=start?.color.clone();
+  const hemi=root.children.find(o=>o.isHemisphereLight), hemiColor=hemi?.color.clone();
+  // The gallery's cyan guide strips (src/chamber/curvedArena.js) switch to emergency red.
+  const guide=root.getObjectByName('overload.gallery.guide')?.material, guideColor=guide?.color.clone();
+  // The dome's lamps are vertex coloured; their material colour multiplies them toward red.
+  const domeLamps=root.getObjectByName('observatory.lights')?.material;
+  const warn=new THREE.Color(1,.2,.13);
+  const red=new THREE.Color(0xff2a14), dim=new THREE.Color(0x6a2620);
+  const startBase=start?.userData.base, sunBase=sunLight.intensity;
+  let time=0, age=-1;
+  function reset(){
+    age=-1;
+    glassMat.uniforms.shatter.value=0;
+    shell.visible=false;
+    rain.clear();
+    bars.set(0);
+    if(start)start.color.copy(startColor);
+    if(hemi)hemi.color.copy(hemiColor);
+    if(guide)guide.color.copy(guideColor);
+    domeLamps?.color.setRGB(1,1,1);
+    if(start && startBase!==undefined)start.userData.base=startBase;
+    sunLight.intensity=sunBase;
+    if(motes)motes.material.uniforms.ember.value=0;
+    shaft.material.uniforms.power.value=1;
+    lamps.update(time,0,calm,0);
+  }
+  return {
+    // events: frame events (bossHit with hp 0 starts the finale); dt: game time.
+    update(snapshot,events,dt,realDt=dt){
+      time+=realDt;
+      glassMat.uniforms.time.value=time;
+      shaft.material.uniforms.time.value=time;
+      if(motes)motes.material.uniforms.time.value=time;
+      debris.update(time);
+      const dead=snapshot?.boss?.phase==='dead';
+      if(!dead && age>=0)reset();
+      for(const e of events)if(e.kind==='bossHit'&&e.hp===0&&age<0){age=0;sfx.boom();sfx.shatter(.35);sfx.alarm(1.6);}
+      if(age<0){lamps.update(time,0,calm,realDt);return;}
+      age+=dt;
+      // Shock front: out to 36 m in one second, fading as it goes.
+      const k=Math.min(1,age/1.05);
+      shell.visible=k<1;
+      shell.position.set(0,4,0);
+      shell.scale.setScalar(.5+36*(1-Math.pow(1-k,2.4)));
+      shell.material.uniforms.fade.value=(calm?.35:.85)*(1-k)*(1-k);
+      glassMat.uniforms.shatter.value=Math.min(1,Math.max(0,(age-.25)/2.2));
+      rain.update(age,dt);
+      // Bars in over 0.7 s, hold, out by 6.5 s (instant under reduced motion).
+      const box=calm?(age<5.5?1:0):Math.min(THREE.MathUtils.smoothstep(age,0,.7),1-THREE.MathUtils.smoothstep(age,5.2,6.5));
+      bars.set(box);
+      const alarm=THREE.MathUtils.smoothstep(age,1.2,2.6);
+      if(start){
+        // A slow red breathing, well under one cycle a second.
+        start.color.copy(startColor).lerp(red,alarm).multiplyScalar(1-.35*alarm*(calm?0:.5+.5*Math.sin(age*2.6)));
+      }
+      if(hemi)hemi.color.copy(hemiColor).lerp(dim,alarm);
+      if(guide)guide.color.copy(guideColor).lerp(red,alarm);
+      domeLamps?.color.setRGB(1,1,1).lerp(warn,alarm);
+      if(start && startBase!==undefined)start.userData.base=startBase*(1+2*alarm);
+      sunLight.intensity=sunBase*(1-.35*alarm);
+      shaft.material.uniforms.power.value=1+alarm*.6;
+      if(motes)motes.material.uniforms.ember.value=alarm;
+      lamps.update(time,alarm,calm,realDt);
+    },
+    dispose(){
+      bars.dispose();sfx.dispose();lamps.dispose();
+      for(const o of [shaft,motes,debris.mesh,rain.mesh,shell]){
+        if(!o)continue;
+        o.removeFromParent();o.geometry.dispose();o.material.dispose();
+      }
+      lamps.group.removeFromParent();
+      glassMat.dispose();
+    },
+  };
+}
