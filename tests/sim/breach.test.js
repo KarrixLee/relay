@@ -82,7 +82,7 @@ test('breach: full run — orange over the pit, blue out of B at rest, B swung f
   assert.ok(strip.every(([x, z]) => z < 2.5 && z > -4), 'paint lands on the runway');
   carryOver(c);
   // the cell as a step at the ledge face: from on top of it, a jump shows L through the grate
-  c.walk(4, -13);
+  c.walk(-6, -13);
   c.tick({usePressed: true});
   let s = c.tick({}, 120);
   assert.ok(!s.held && s.cell.position[2] < -13.2, `cell at the ledge face (z ${s.cell.position[2].toFixed(2)})`);
@@ -103,7 +103,7 @@ test('breach: full run — orange over the pit, blue out of B at rest, B swung f
   const blue = cellsOf(c.events.slice(from), 'bounce').filter(([x, z, y]) => y === 0 && z < -10 && z > -14);
   assert.ok(blue.length > 20, `blue on the landing (${blue.length})`);
   // the cell onto the pad: B swings round (its portal closes), then A to B for the beam
-  c.walk(4, -11.6); // down off the cell
+  c.walk(-6, -11.6); // down off the cell
   const cell = c.sim.snapshot().cell.position;
   c.walk(cell[0], cell[2] + 1.1);
   assert.ok(c.aim([cell[0], 0.3, cell[2]], {usePressed: true}).held, 'took the cell back');

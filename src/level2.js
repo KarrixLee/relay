@@ -42,13 +42,14 @@ export const level = {
     box('sump.C', 'deck', [4, -3, 6], [8, -0.5, 10]),
     box('grate.C', 'grate', [4, -0.06, 6], [8, 0, 10]),
     box('deck.landing', 'deck', [-10, -3, -14], [10, 0, -10]),
-    // the ledge, cut round a 4 x 4 m sump under a grate (as C's): the blue tube pours onto panel L
-    box('deck.ledge', 'deck', [-10, -3, -20], [2, 2.2, -14]),
-    box('deck.ledge.e', 'deck', [6, -3, -20], [10, 2.2, -14]),
-    box('deck.ledge.n', 'deck', [2, -3, -20], [6, 2.2, -18.6]),
-    box('deck.ledge.s', 'deck', [2, -3, -14.6], [6, 2.2, -14]),
-    box('sump.L', 'deck', [2, -3, -18.6], [6, 1.8, -14.6]),
-    box('grate.L', 'grate', [2, 2.14, -18.6], [6, 2.2, -14.6]),
+    // the ledge, cut round a 4 x 4 m sump under a grate (as C's) on its west side: the blue tube
+    // pours onto panel L
+    box('deck.ledge', 'deck', [-10, -3, -20], [-8, 2.2, -14]),
+    box('deck.ledge.e', 'deck', [-4, -3, -20], [10, 2.2, -14]),
+    box('deck.ledge.n', 'deck', [-8, -3, -20], [-4, 2.2, -18.6]),
+    box('deck.ledge.s', 'deck', [-8, -3, -14.6], [-4, 2.2, -14]),
+    box('sump.L', 'deck', [-8, -3, -18.6], [-4, 1.8, -14.6]),
+    box('grate.L', 'grate', [-8, 2.14, -18.6], [-4, 2.2, -14.6]),
     // shell
     // south wall: the corridor mouth (x -2..2, 3.8 m high) opens at the leg's west corner; west of it
     // the wall closes the hydroponics lab and the optics lab (kit: it faces those two only)
@@ -196,7 +197,7 @@ export const level = {
     // floor panel under the grate, straight below the orange tube
     { id: 'C', solid: 'sump.C', center: [6, -0.5, 8], right: [1, 0, 0], up: [0, 0, -1], normal: [0, 1, 0], width: 3, height: 3 },
     // floor panel in the ledge sump, under the grate, straight below the blue tube
-    { id: 'L', solid: 'sump.L', center: [4, 1.8, -16.6], right: [1, 0, 0], up: [0, 0, -1], normal: [0, 1, 0], width: 3, height: 3 },
+    { id: 'L', solid: 'sump.L', center: [-6, 1.8, -16.6], right: [1, 0, 0], up: [0, 0, -1], normal: [0, 1, 0], width: 3, height: 3 },
   ],
   triggers: [
     { id: 'exit', kind: 'exit', min: [-1, 2.2, -24], max: [1, 4.2, -22] },
@@ -221,7 +222,7 @@ export const level = {
   // rate = blobs per second; speed = outlet speed (m/s) along direction; spread = outlet width (m)
   pourers: [
     { id: 'tube.speed', kind: 'speed', position: [6, 4, 8], direction: [0, -1, 0], speed: 1, rate: 40, spread: 0.05 },
-    { id: 'tube.bounce', kind: 'bounce', position: [4, 4.1, -16.6], direction: [0, -1, 0], speed: 1, rate: 30, spread: 0.05 }, // over L: the drop gives paint out of Bn the speed to clear the pit
+    { id: 'tube.bounce', kind: 'bounce', position: [-6, 4.1, -16.6], direction: [0, -1, 0], speed: 1, rate: 30, spread: 0.05 }, // over L: the drop gives paint out of Bn the speed to clear the pit
   ],
   // in the corridor, facing the mouth: the torn corner is in view past its right edge
   spawn: { id: 'spawn', position: [-0.6, 0, 21.8], yaw: -0.1 },
