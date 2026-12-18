@@ -2,7 +2,8 @@
   "private": true,
   "scripts": {
     "build": "sh build.sh",
-    "test": "node --test"
+    "test": "node --test",
+    "voice": "node -e \"const fs=require('fs'),d='game/assets/relay/voice/';fs.writeFileSync(d+'manifest.json',JSON.stringify(fs.readdirSync(d).filter(f=>f.endsWith('.mp3')).map(f=>f.slice(0,-4)).sort(),null,1)+'\\n');console.log('voice clips:',JSON.parse(fs.readFileSync(d+'manifest.json')).length)\""
   },
   "dependencies": {
     "three": "0.180.0"

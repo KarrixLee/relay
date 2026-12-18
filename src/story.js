@@ -1,5 +1,5 @@
-// The facility's voice and the run's slow turn. Captions only (no audio yet): each line has a
-// stable id so a voice clip can be attached later. Per chamber, keyed by level.id:
+// The facility's voice and the run's slow turn. Captions, voiced where a clip exists (opts.voice:
+// src/audio/voice.js, one clip per line id). Per chamber, keyed by level.id:
 //   lines:  [{id, text, cue(s, m) → bool, sound?}] in order; a line plays once, the first frame its
 //           cue holds after the line before it has been queued. sound lines are bracketed captions.
 //   unease: (s, m) → 0..1, how far the calm has gone: dims the lights, lets the board glitch and one
@@ -113,7 +113,8 @@ export function createStory(level, opts = {}) {
   function show(line) {
     showing = line;
     played.push(line.id);
-    left = showFor(line);
+    const spoken = line.sound ? null : opts.voice?.play(line.id); // a voiced line stays up as long as it is spoken
+    left = spoken ? spoken + 0.5 : showFor(line);
     if (!caption) return;
     caption.replaceChildren();
     if (!line.sound) {
@@ -127,6 +128,7 @@ export function createStory(level, opts = {}) {
   }
   function hide() {
     showing = null;
+    opts.voice?.stop();
     caption?.classList.remove('on');
   }
   function setCalm(calm) {
@@ -139,6 +141,7 @@ export function createStory(level, opts = {}) {
     const dt = frame.dt;
     out.shake = 0;
     if (!def) return out;
+    opts.voice?.pause(!active);
     // the exit ride: the crash plays on real time (the sim pauses once the cab has gone)
     const riding = s.lifts?.exit?.phase === 'departing' || s.lifts?.exit?.phase === 'gone';
     if (def.crash && s.won && riding && crashT === null) crashT = -CRASH_AT;

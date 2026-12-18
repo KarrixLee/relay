@@ -11,6 +11,7 @@ import { createLockdown } from './src/chamber/lockdown.js';
 import { createSpace } from './src/chamber/space.js';
 import { createBreachProps } from './src/chamber/breachProps.js';
 import { createSwing } from './src/chamber/swing.js';
+import { createVoice } from './src/audio/voice.js';
 import { createLaunchPads } from './src/chamber/launchPad.js';
 import { createBeamEffects } from './src/fx/beam.js';
 import { createPaintEffects } from './src/fx/paint.js';
@@ -117,7 +118,8 @@ const updateAccents = isSpillway ? addAccents(chamber, level) : () => {};
 const sim = createSimulation(level, { arrival: isSpillway });
 const views = createViews(renderer, scene, camera, { low });
 const hud = createHUD(chamberDef);
-const story = createStory(level, { chamber: isSpillway ? chamber : null, signage, lifts,
+const voice = createVoice(level); // the facility voice through the intercom (src/audio/voice.js)
+const story = createStory(level, { chamber: isSpillway ? chamber : null, signage, lifts, voice,
   caption: document.getElementById('caption'), hud: document.getElementById('hud') });
 const tool = createTool(renderer, { low, environment: () => scene.environment });
 const shots = createShotEffects(scene, camera, { low });
@@ -316,6 +318,7 @@ function frame(now) {
   liftFx.update(state, frameInfo, camera); // adds the ride vibration to the camera
   // captions, the slow dimming and, leaving chamber 1, the crash (camera jolt and lights)
   if (!preview) renderer.toneMappingExposure = story.update(state, frameInfo, camera, active).exposure;
+  voice.listen(camera); // the voice's speakers are placed in the room: your ears follow the camera
   if (preview) {
     if (VIEW?.length === 6) { camera.position.set(VIEW[0], VIEW[1], VIEW[2]); camera.lookAt(VIEW[3], VIEW[4], VIEW[5]); }
     else {
