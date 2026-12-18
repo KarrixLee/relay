@@ -7,7 +7,7 @@ const SPILLWAY = {
 };
 export function createHUD(chamber = SPILLWAY) {
   const get = id => document.getElementById(id);
-  const hud = get('hud'), lamps = hud.querySelectorAll('#aim i');
+  const hud = get('hud'), lamps = hud.querySelectorAll('#aim path');
   const phase = get('phase'), title = get('title'), brief = get('brief');
   const action = get('action'), goal = get('goal'), notice = get('notice');
   const initialBrief = brief.textContent;

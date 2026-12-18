@@ -76,3 +76,27 @@ test('the worst static view stays inside the draw and triangle budget', () => {
   assert.ok(worst.draws <= 260, JSON.stringify(worst));
   assert.ok(worst.tris <= 600000, JSON.stringify(worst));
 });
+
+test('sentry lights stay in the shader set across the paint lab and distant LODs', () => {
+  const { scene, chamber } = build();
+  const cam = new THREE.PerspectiveCamera();
+  const state = createSimulation(level).snapshot();
+  const counts = [];
+  for (const p of [[-7,0,39], [9,0,15], [-6,0,4], [-14,0,-20]]) {
+    cam.position.set(...p);
+    cam.updateMatrixWorld();
+    chamber.update(state, 1/60);
+    chamber.fx(state, { dt: 1/60 }, cam);
+    scene.updateMatrixWorld(true);
+    scene.traverse(o => { if (o.isLOD) o.update(cam); });
+    const spots = [];
+    scene.traverseVisible(o => { if (o.isSpotLight && o.name.startsWith('robot.spot.')) spots.push(o); });
+    counts.push(spots.length);
+    if (p[2] === 39) {
+      assert.ok(spots.find(o => o.name.endsWith('R1')).intensity > 0);
+      assert.equal(spots.find(o => o.name.endsWith('R3')).intensity, 0);
+    }
+  }
+  assert.deepEqual(counts, [3,3,3,3]);
+  chamber.dispose();
+});

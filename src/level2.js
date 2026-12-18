@@ -101,7 +101,8 @@ export const level = {
     box('ceiling', 'ceiling', [-10.5, 10, -20.5], [10.5, 10.5, -3.5]),
     box('ceiling.leg', 'ceiling', [-2.5, 10, -3.5], [10.5, 10.5, 12.5]),
     // exit vestibule behind the door
-    box('vestibule.floor', 'deck', [-1, 1.7, -24], [1, 2.2, -20]),
+    box('vestibule.floor', 'deck', [-1, 1.7, -21.5], [1, 2.2, -20]),
+    box('lift.exit.floor', 'prop', [-1, 1.95, -24], [1, 2.2, -21.5]),
     box('vestibule.west', 'wall', [-1.5, 1.7, -24], [-1, 5.7, -20.5]),
     box('vestibule.east', 'wall', [1, 1.7, -24], [1.5, 5.7, -20.5]),
     box('vestibule.back', 'wall', [-1, 1.7, -24.5], [1, 5.7, -24]),
@@ -121,7 +122,12 @@ export const level = {
     box('panel.W', 'trim', [2.4, 0, 2.5], [4.8, 2.8, 2.9], { dress: true }), // its back and sides: lab kit
 
     // ---- arrival corridor (x -2..2, z 12..24, ceiling 3.8) between two glass-walled labs ----
-    kit('deck.corridor', 'deck', [-2, -0.5, 12], [2, 0, 24]),
+    // Split the deck so the lab kit leaves the moving platform clear.
+    kit('deck.corridor', 'deck', [-2, -0.5, 12], [2, 0, 20.8]),
+    kit('deck.corridor.w', 'deck', [-2, -0.5, 20.8], [-1, 0, 22.8]),
+    kit('deck.corridor.e', 'deck', [1, -0.5, 20.8], [2, 0, 22.8]),
+    kit('deck.corridor.s', 'deck', [-2, -0.5, 22.8], [2, 0, 24]),
+    box('lift.arrival.floor', 'prop', [-1, -0.25, 20.8], [1, 0, 22.8]),
     kit('ceiling.corridor', 'ceiling', [-2.2, 3.8, 12.5], [2.2, 4.2, 24.4]),
     // the bulkhead behind spawn: DECK 2 SEALED (its door is drawn by the lab kit, signed by breachProps)
     kit('corridor.end.w', 'wall', [-2.2, -0.5, 24], [-1.3, 3.8, 24.4]),
@@ -200,7 +206,7 @@ export const level = {
     { id: 'L', solid: 'sump.L', center: [-6, 1.8, -16.6], right: [1, 0, 0], up: [0, 0, -1], normal: [0, 1, 0], width: 3, height: 3 },
   ],
   triggers: [
-    { id: 'exit', kind: 'exit', min: [-1, 2.2, -24], max: [1, 4.2, -22] },
+    { id: 'exit', kind: 'exit', min: [-1, 2.2, -24], max: [1, 4.2, -22.5] },
   ],
   emitters: [{ id: 'emitter', position: [-1.95, 0.45, 4], direction: [1, 0, 0] }],
   receivers: [{ id: 'receiver', position: [9.95, 4.65, -5.36], normal: [-1, 0, 0], radius: 0.6 }], // level with B
@@ -224,6 +230,11 @@ export const level = {
     { id: 'tube.speed', kind: 'speed', position: [6, 4, 8], direction: [0, -1, 0], speed: 1, rate: 40, spread: 0.05 },
     { id: 'tube.bounce', kind: 'bounce', position: [-6, 4.1, -16.6], direction: [0, -1, 0], speed: 1, rate: 30, spread: 0.05 }, // over L: the drop gives paint out of Bn the speed to clear the pit
   ],
+  // The cab floors above are static when running without the lift sequence.
+  lifts: {
+    arrival: { id: 'lift.arrival', floor: [0, 0, 21.8], size: [2, 2], door: -1, solid: 'lift.arrival.floor', throat: 0.6 },
+    exit: { id: 'lift.exit', floor: [0, 2.2, -22.75], size: [2, 2.5], rearClearance: 0.5, door: 1, solid: 'lift.exit.floor', throat: 0.6, well: 0.4 },
+  },
   // in the corridor, facing the mouth: the torn corner is in view past its right edge
   spawn: { id: 'spawn', position: [-0.6, 0, 21.8], yaw: -0.1 },
   cell: { id: 'cell', position: [-1.2, 0.3, 6.2], size: 0.6 },

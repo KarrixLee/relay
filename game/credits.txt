@@ -67,6 +67,11 @@ https://sketchfab.com/3d-models/hd-portal-gun-0dca649f7ffc4e4f9cd1d9d239e7c42d
 CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
 Adapted for the chamber with placement and animation. Embedded images resized and encoded as WebP.
 
+Weighted Storage Cube - Portal 2 by Kostr (https://sketchfab.com/Biciboy2014)
+https://sketchfab.com/3d-models/weighted-storage-cube-portal-2-52414e8b5c854076a305f52173372c0e
+CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+Adapted for gameplay with runtime positioning and scaling.
+
 Chamber 02 · Breach
 
 "Metal Plates 001" by ambientCG (ambientCG, https://ambientcg.com/a/MetalPlates001), licensed CC0 1.0 Universal (https://creativecommons.org/publicdomain/zero/1.0/). Changed by Patch: 1K JPEG maps selected from the zip, credit added to each file.

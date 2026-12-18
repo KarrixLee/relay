@@ -2,9 +2,9 @@
 
 Owner: environment art. Reviewer: Codex (lead). Status: Integrated in the first playable build.
 
-Relay retains its original puzzle, chamber layout, UI and markings. The local build now integrates five user-supplied Sketchfab GLBs. See [model sources](model-sources.json) for original filenames, SHA-256 checksums, embedded credits and byte counts. [Game credits](../game/credits.txt) include both the supplied Animase collection attribution and each file's own metadata. The gun lists Sam54123 under CC BY, the door lists 7093 under Sketchfab Standard, and the other three list David & 3D under CC BY-NC. Keep this build local pending rights review.
+Relay retains its original puzzle, chamber layout, UI and markings. The local build now integrates six user-supplied Sketchfab GLBs. See [model sources](model-sources.json) for original filenames, SHA-256 checksums, embedded credits and byte counts. [Game credits](../game/credits.txt) include both the supplied Animase collection attribution and each file's own metadata. The gun lists Sam54123 and the weighted cube lists Kostr under CC BY, the door lists 7093 under Sketchfab Standard, and the other three list David & 3D under CC BY-NC. Keep this build local pending rights review.
 
-The five imports in `game/assets/relay/imports/` total 8.18 MB. The gun and door use embedded WebP textures capped at 2048 and 1536 pixels respectively. Geometry and skinning were retained. No source included animation clips. Runtime code drives the moving parts. The cracked concrete around the service bay and trench comes from [Poly Haven](https://polyhaven.com/a/cracked_concrete_wall) through Patch.
+The six imports in `game/assets/relay/imports/` total 8.72 MB. The gun and door use embedded WebP textures capped at 2048 and 1536 pixels respectively. Geometry and skinning were retained. No source included animation clips. Runtime code drives the moving parts. The cracked concrete around the service bay and trench comes from [Poly Haven](https://polyhaven.com/a/cracked_concrete_wall) through Patch.
 
 ## Sourced assets from Patch
 
@@ -127,7 +127,7 @@ Reasons are condensed from the agents' scratch reports, based on about 600 mater
 
 | Need | Finding | Decision |
 |---|---|---|
-| Carry cell and pressure pad | No suitable library model | Procedural geometry in `props.js` |
+| Carry cell and pressure pad | User-supplied weighted cube | `weightedCube.js` fits the cube to the collider. The pad is built in `props.js`. |
 | First-person emitter tool | User-supplied GLB | Runtime articulation in `src/gun.js` and `src/tool.js` |
 | Portal rim, impact, crossing, held-object link effects | Effect catalog is empty. Kenney `light-masks` ring sprites (CC0) are possible impact or rim masks | Shader or procedural work, owned by views (B). Sprites not shipped yet |
 | Clean water normal | None on Patch (searched water, ripple, puddle, wave, liquid, ocean, caustic, droplets) | Water is currently flat with low roughness. Proposed: a procedural two-octave scrolling normal in the shader. This is justified custom work and needs the lead's OK |

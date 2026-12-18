@@ -1,9 +1,12 @@
+import { markRoute } from './securityRoute.js';
+import { createLockdownWater } from './lockdownWater.js';
+import { createRupture } from './rupture.js';
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { createMaterials, MATERIAL_SPECS } from './materials.js';
-import { createProps, buildTrail } from './props.js';
+import { createProps, buildTrail, stepTrail } from './props.js';
 import { boxUV } from './index.js';
 import { HDRI } from './dressing.js';
 import { blockoutParts } from './blockout.js';
@@ -24,7 +27,7 @@ import { zoneAt } from '../level.js';
 // lights only re-render their maps while their zone is drawn; texture anisotropy is capped.
 
 const IDLE = new THREE.Color(0x5a1410), POWERED = new THREE.Color(0x38ffc8);
-const FIELD = new THREE.Color(0.72, 0.6, 1.5); // the ion field's pale violet
+const FIELD = new THREE.Color(0.98, 0.27, 2.15); // saturated violet ion filaments
 const V = (a) => new THREE.Vector3(...a);
 const box = (min, max) => new THREE.BoxGeometry(...min.map((v, k) => Math.max(1e-4, max[k] - v))).translate(...min.map((v, k) => (v + max[k]) / 2));
 const centre = (s) => s.min.map((v, k) => (v + s.max[k]) / 2);
@@ -98,6 +101,25 @@ export function wreckParts(level) {
   const out = [];
   const put = (role, g) => out.push([role, g]);
   const rnd = rng(1337);
+  // Overhead power trunks. Steel saddles stay on the wall where the cable run sags.
+  for (const [x, y, start, end, side] of [[12,4,24,41.2,-1],[-10,4.5,24,41,1],[-33,6.7,-30,-8,1]]) {
+    const dz = (end-start)/5;
+    for (let i = 0; i < 5; i++) {
+      const z = start+i*dz;
+      for (let k=0;k<3;k++) {
+        const a = [x+side*(.17+k*.14), y-.07*k, z];
+        const b = [a[0],a[1],z+dz];
+        if (k===0) rod(put,a,b,.09,'coil');
+        else cable(put,a,b,(i===2?.82:.13)*k,.052);
+      }
+      put('coated',new THREE.BoxGeometry(.62,.5,.13).translate(x+side*.31,y-.07,z));
+      put('amber',new THREE.BoxGeometry(.065,.07,.14).translate(x+side*.628,y-.04,z));
+    }
+  }
+  // Double chevrons mark the only face that requires a gel jump.
+  for (const x of [-7.7,-6.5,-5.3]) for (const y of [-1.39,-.98]) for(const sign of [-1,1]) {
+    put('climbMark',new THREE.BoxGeometry(.47,.092,.024).rotateZ(-sign*.57).translate(x+sign*.18,y,-16.578));
+  }
   // the hall's torn ceiling: a dark cavity up to the deck above, ragged chunks round the rim,
   // the deck's beams showing through, one beam hanging down, cables
   const H = { x0: -6.5, x1: -1, z0: 32, z1: 37.5, y0: 6, y1: 8.5 };
@@ -260,6 +282,7 @@ const FIELD_FRAG = /* glsl */ `
 uniform float uTime, uCalm;
 uniform vec3 uColor;
 uniform float uSurge[NF];
+uniform vec4 uStrike[NF]; // xy in metres, intensity and seconds since impact
 uniform vec4 uHit[NF]; // xy: where something crosses (metres on the curtain), z: strength, w: age (s)
 varying vec2 vM, vSize;
 varying float vField;
@@ -301,22 +324,48 @@ void main() {
   float dh = length(m - hit.xy);
   float ripple = hit.z * exp(-dh * 2.2) * (0.35 + 0.65 * (0.5 + 0.5 * sin(dh * 20.0 - hit.w * 14.0)));
   float surge = uSurge[i];
-  float a = 0.025 + 0.04 * bands
-    + threads * (0.05 + 0.16 * near) * (0.55 + 0.45 * bands + 0.6 * flow)
-    + 0.09 * rails + 0.12 * near + 0.08 * edge + 0.5 * ripple;
-  a *= smoothstep(0.0, 0.1, post) * (1.0 + 0.9 * surge);
-  vec3 c = uColor * a + mix(uColor, vec3(1.3, 1.2, 1.7), 0.6) * arcs * 0.9;
+  // Concentrate the current at the rails, with white-hot emitter teeth on the posts.
+  float rim = exp(-38.0 * min(post, min(m.y, vSize.y - m.y)));
+  float teeth = thread(m.y / 0.16, 3.0) * exp(-post * 18.0);
+  float a = 0.019 + 0.034 * bands
+    + threads * (0.14 + 0.24 * near) * (0.55 + 0.45 * bands + 0.6 * flow)
+    + 0.14 * rails + 0.14 * near + 0.07 * edge + 0.42 * ripple;
+  a *= 1.0 + mix(0.8, 0.25, uCalm) * surge;
+  vec3 hot = vec3(1.35, 0.90, 1.75); // pale lilac arc cores
+  vec3 c = uColor * a + hot * (arcs + (rim * 0.35 + teeth * 0.7) * (1.0 + surge));
+  // Each polar sector carries a spark at a different speed. Confine the extra
+  // shading to a small patch and let the slower wavefront outlive the sparks.
+  vec4 strike = uStrike[i];
+  vec2 delta = m - strike.xy;
+  float r = length(delta);
+  if (strike.w < 0.65 && r < 1.65) {
+    float age = strike.w;
+    float sector = (atan(delta.y, delta.x + 0.00001) + 3.141593) * 3.183099;
+    float seed = hash(vec2(floor(sector), float(i) + 3.0));
+    float lateral = abs(fract(sector) - (0.15 + 0.7 * seed)) * r;
+    float tail = abs(r - age * (1.3 + 3.0 * seed));
+    float sparks = exp(-lateral * 180.0 - tail * 11.0) * (1.0 - smoothstep(0.1, 0.37, age));
+    float ring = exp(-abs(r - 2.45 * age) * 28.0);
+    float flash = exp(-r * 5.0 - age * 9.0);
+    float power = strike.z * (1.0 - smoothstep(0.0, 0.65, age)) * mix(1.0, 0.3, uCalm);
+    // A pink-violet edge spreads from the arc and cools to the curtain hue.
+    vec3 front = mix(vec3(1.8, 0.38, 2.35), uColor, smoothstep(0.0, 1.5, r));
+    c += power * (hot * (sparks + flash) + front * ring * (0.26 + threads));
+  }
   gl_FragColor = vec4(c, 1.0);
 }`;
 
 // One mesh per field (each filed under its zone), one material for all of them.
-function createFields(level, { calm }) {
+export function createFields(level, { calm }) {
   const defs = level.fields ?? [];
   const NF = Math.max(1, defs.length);
   const uniforms = { uTime: { value: 0 }, uCalm: { value: calm ? 1 : 0 }, uColor: { value: FIELD.clone() },
+    uStrike: { value: Array.from({ length: NF }, () => new THREE.Vector4(0, 0, 0, 99)) },
     uSurge: { value: new Array(NF).fill(0) }, uHit: { value: Array.from({ length: NF }, () => new THREE.Vector4(0, 0, 0, 99)) } };
   const material = new THREE.ShaderMaterial({ name: 'field.curtain', uniforms, defines: { NF }, vertexShader: FIELD_VERT, fragmentShader: FIELD_FRAG,
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
+  // A single flat sheet has no overlapping faces to sort.
+  material.forceSinglePass = true;
   const items = defs.map((f, i) => {
     const k = along(f), c = centre(f), y0 = f.min[1] + 0.07, y1 = f.max[1] - 0.16;
     const w = f.max[k] - f.min[k] - 0.5 - 0.28; // between the posts' inner faces
@@ -332,7 +381,7 @@ function createFields(level, { calm }) {
     // where along the curtain (metres from its start) a world point is, and how high
     const start = c[k] - w / 2 * (k === 2 ? -1 : 1);
     const local = (p) => [k === 2 ? start - p[2] : p[0] - start, p[1] - y0];
-    return { def: f, mesh, local, surge: 0, hitAge: 99, strength: 0, hit: [0, 0] };
+    return { def: f, mesh, local, strike: uniforms.uStrike.value[i], w, h: y1 - y0, surge: 0, hitAge: 99, strength: 0, hit: [0, 0] };
   });
   let t = 0;
   // bodies: [{ position, half }] this frame; a body inside a field lights a ripple where it crosses
@@ -340,6 +389,7 @@ function createFields(level, { calm }) {
     t += dt;
     uniforms.uTime.value = t;
     items.forEach((it, i) => {
+      it.strike.w += dt;
       it.surge = Math.max(0, it.surge - dt / 0.8);
       uniforms.uSurge.value[i] = it.surge * it.surge;
       const inside = bodies.find((b) => b.position && [0, 1, 2].every((j) => b.position[j] + b.half[j] > it.def.min[j] && b.position[j] - b.half[j] < it.def.max[j]));
@@ -349,7 +399,20 @@ function createFields(level, { calm }) {
       uniforms.uHit.value[i].set(it.hit[0], it.hit[1], it.strength, it.hitAge);
     });
   }
-  return { items, update, surge(id) { const it = items.find((x) => x.def.id === id); if (it) it.surge = 1; },
+  function impact(id, p, strength) {
+    // A dissolved cell or downed sentry reports its centre but no field ID.
+    let best = Infinity, target;
+    for (const it of items) {
+      if (id != null && it.def.id !== id) continue;
+      const d = p.reduce((sum, x, j) => sum + Math.max(it.def.min[j] - x, x - it.def.max[j], 0) ** 2, 0);
+      if (d < best) { best = d; target = it; }
+    }
+    if (!target) return;
+    const [x, y] = target.local(p);
+    target.strike.set(THREE.MathUtils.clamp(x, 0, target.w), THREE.MathUtils.clamp(y, 0, target.h), strength, 0);
+    target.surge = Math.max(target.surge, strength);
+  }
+  return { items, update, impact,
     dispose() { material.dispose(); for (const it of items) it.mesh.geometry.dispose(); } };
 }
 
@@ -358,11 +421,11 @@ export const PLAQUES = [
   { icon: 'robot', dye: '#ef8a12', title: 'SECURITY UNIT', lines: ['AMBER: SCANNING', 'RED: FIRING. BREAK ITS SIGHT'], at: [-7.6, 2.35, 41.62], rotY: 0 },
   { icon: 'robot', dye: '#08a5b3', title: 'UNIT OFFLINE', lines: ['PICK IT UP (E) AND CARRY IT', 'ON ITS SIDE IT STAYS DOWN'], at: [5.98, 1.6, 46.4], rotY: -Math.PI / 2 },
   { icon: 'drop', dye: '#ef8a12', title: 'FLOOR COLLAPSED', lines: ['DROP TO THE SENTRY HALL', 'MOVE WHILE IT LOOKS AWAY'], at: [-9.98, 1.7, 48.2], rotY: Math.PI / 2 },
-  { icon: 'robot', dye: '#ef8a12', title: 'BLIND FROM BEHIND', lines: ['COVER TO COVER, THEN GRAB IT (E)', 'THROW IT DOWN: IT CANNOT RISE'], at: [-8.2, 0.6, 41.18], rotY: Math.PI },
-  { icon: 'cell', dye: '#08a5b3', title: 'THE CELL STOPS A BOLT', lines: ['HOLD IT UP AS A SHIELD', 'THROW IT TO KNOCK A UNIT DOWN'], at: [-3.98, 0.1, 12.4], rotY: Math.PI / 2 },
-  { icon: 'beam', dye: '#ef8a12', title: 'BEAMS OVERLOAD UNITS', lines: ['STAY UNDER THE LEDGE', 'SEND THE BEAM INTO IT'], at: [-9.02, 0.6, -14.6], rotY: -Math.PI / 2 },
-  { icon: 'field', dye: '#ef8a12', title: 'ION FIELD', lines: ['DESTROYS CELLS, STOPS SHOTS', 'THE FLOOR SEES OVER THE DAIS'], at: [-10.6, 5.25, -37.98], rotY: 0 },
-  { icon: 'field', dye: '#ef8a12', title: 'ION FIELD AHEAD', lines: ['YOU PASS, YOUR LINKS CLOSE', 'NO CELL, NO PORTAL SHOT'], at: [1.98, 1.7, 52.6], rotY: -Math.PI / 2 },
+  { icon: 'robot', dye: '#ef8a12', title: 'FLANK THE UNIT', lines: ['LINK THE TWO WHITE WALLS', 'DROP IT INTO THE ION FIELD'], at: [-8.2, 0.6, 41.18], rotY: Math.PI },
+  { icon: 'cell', dye: '#08a5b3', title: 'THE CELL STOPS A BOLT', lines: ['HOLD IT UP AS A SHIELD', 'THROW IT TO KNOCK A UNIT DOWN'], at: [-3.95, 0.1, 12.4], rotY: Math.PI / 2 },
+  { icon: 'beam', dye: '#ef8a12', title: 'BEAMS OVERLOAD UNITS', lines: ['STAY UNDER THE LEDGE', 'CHARGE THE RECEIVER BEHIND IT'], at: [-9.02, 0.6, -14.6], rotY: -Math.PI / 2 },
+  { icon: 'field', dye: '#8042cd', title: 'ION FIELD', lines: ['DESTROYS CELLS, STOPS SHOTS', 'THE FLOOR SEES OVER THE DAIS'], at: [-10.6, 5.25, -37.98], rotY: 0 },
+  { icon: 'field', dye: '#8042cd', title: 'ION FIELD AHEAD', lines: ['YOU PASS, YOUR LINKS CLOSE', 'NO CELL, NO PORTAL SHOT'], at: [1.98, 1.7, 52.6], rotY: -Math.PI / 2 },
 ];
 const PW = 1.3, PH = 0.62, PX = 512, PY = 244;
 function drawPlaques() {
@@ -421,17 +484,19 @@ function createPlaques() {
 // ---------- lights: fixed at load; only intensities and colours animate ----------
 // [name, colour, intensity, position, range, flicker seed or null]
 const LIGHTS = [
-  ['light.corridor', 0xdfe6f0, 10, [0, 3.3, 55], 11, 1],
-  ['light.obs', 0xd6e0ec, 12, [-1, 4.1, 46.5], 14, null],
-  ['light.hall', 0xc8d4e4, 26, [6, 5.5, 31], 18, 2],
-  ['light.hall.red', 0xff3a20, 7, [-9.4, 3.6, 26], 12, null],
-  ['light.lab', 0xffe2c0, 12, [4, 1.7, 12], 13, null],
-  ['light.gauntlet', 0xd0d8e6, 6, [-6.5, 1.65, 1], 12, 4],
-  ['light.atrium', 0xb8c6dc, 30, [-28, 7, -14], 22, null],
-  ['light.ledge', 0xffe0bc, 34, [-20, 7.5, -33], 20, 6],
+  ['light.corridor', 0xff643c, 21, [0, 3.3, 55], 11, 1],
+  ['light.obs', 0xa8dcff, 23, [-1, 4.1, 46.5], 14, null],
+  ['light.hall', 0xff5432, 60, [6, 5.5, 31], 18, 2],
+  ['light.hall.red', 0xff3517, 56, [-9.4, 3.6, 26], 12, null],
+  ['light.field', 0xa055ff, 17, [6, 0, 35.5], 5, null],
+  ['light.lab', 0xffd4ae, 21, [4, 1.7, 12], 13, null],
+  ['light.gauntlet', 0xff4526, 17, [-6.5, 1.65, 1], 12, 4],
+  ['light.atrium', 0xff582e, 85, [-28, 7, -14], 22, null],
+  ['light.return', 0x4abbff, 18, [-6.5, 2.4, -15.5], 8, null],
+  ['light.ledge', 0xff8354, 78, [-20, 7.5, -33], 20, 6],
 ];
 function buildLights(low) {
-  const lights = [new THREE.HemisphereLight(0x7d8aa0, 0x15191e, 0.4)];
+  const lights = [new THREE.HemisphereLight(0xa2c6f5, 0x373135, 0.62)];
   lights[0].name = 'light.hemi';
   for (const [name, color, intensity, at, range, seed] of LIGHTS) {
     const l = new THREE.PointLight(color, intensity, range, 2);
@@ -455,8 +520,8 @@ function buildLights(low) {
     s.userData = { base: intensity, zones };
     lights.push(s, s.target);
   };
-  spot('light.hole', 0xd8e4ff, 260, [-3.6, 8.3, 34.8], [-2.8, -2, 31.5], 0.62, 16, ['hall']);
-  spot('light.atrium.key', 0xc6d4f0, 320, [-17, 9.6, -15], [-20, -2, -20], 0.95, 20, ['atrium', 'ledge']);
+  spot('light.hole', 0xb6ecff, 560, [-3.6, 8.3, 34.8], [-2.8, -2, 31.5], 0.62, 16, ['hall']);
+  spot('light.atrium.key', 0x9edaff, 720, [-17, 9.6, -15], [-20, -2, -20], 0.95, 20, ['atrium', 'ledge']);
   return lights;
 }
 
@@ -478,6 +543,8 @@ export function createLockdown(scene, level, { renderer, low = false, loadTextur
   const disposables = [];
   const std = (o) => { const m = new THREE.MeshStandardMaterial(o); disposables.push(m); return m; };
   const extra = {
+    climbMark: new THREE.MeshBasicMaterial({name:'climb.arrow',color:0x59dfff,toneMapped:false}),
+    tint: new THREE.MeshBasicMaterial({ name: 'tint', vertexColors: true }),
     lens: std({ name: 'lens', color: 0x05080b, roughness: 0.06, metalness: 0.1 }),
     lamp: new THREE.MeshBasicMaterial({ name: 'indicator.power', color: IDLE.clone().multiplyScalar(2) }),
     amber: new THREE.MeshBasicMaterial({ name: 'emergency', color: new THREE.Color(1.6, 0.62, 0.16), toneMapped: false }),
@@ -491,15 +558,18 @@ export function createLockdown(scene, level, { renderer, low = false, loadTextur
     deckPlate: Object.assign(mats.deck.clone(), { name: 'deckPlate', side: THREE.DoubleSide }),
   };
   extra.heat.color.setHex(0x7a6858);
-  extra.crate.color.setHex(0x55624e);
-  disposables.push(extra.lamp, extra.amber, extra.heat, extra.crate, extra.deckPlate);
+  extra.crate.color.setHex(0xa3aaa6);
+  extra.crate.metalness = 0.24;
+  disposables.push(extra.climbMark, extra.tint, extra.lamp, extra.amber, extra.heat, extra.crate, extra.deckPlate);
   const lampMat = extra.lamp;
+  mats.host.emissive.setHex(0x424850);
 
   // ---- zone groups: everything static is filed under the zone it stands in ----
   const zones = new Map(level.zones.map((z) => { const g = new THREE.Group(); g.name = `zone.${z.id}`; root.add(g); return [z.id, g]; }));
   const zoneGroup = (p) => zones.get(zoneOf(level, p));
 
-  const parts = [...blockoutParts(level), ...wreckParts(level), ...(level.fields ?? []).flatMap(fieldParts)];
+  const shell = { ...level, solids: level.solids.filter(s => !s.swing) };
+  const parts = [...blockoutParts(shell), ...wreckParts(level), ...(level.fields ?? []).flatMap(fieldParts)];
   const buckets = new Map();
   const c = new THREE.Vector3();
   for (const [role, g] of parts) {
@@ -513,7 +583,7 @@ export function createLockdown(scene, level, { renderer, low = false, loadTextur
     const flat = list.map((g) => {
       const f = g.index ? g.toNonIndexed() : g;
       if (f !== g) g.dispose();
-      for (const k of Object.keys(f.attributes)) if (!['position', 'normal'].includes(k)) f.deleteAttribute(k);
+      for (const k of Object.keys(f.attributes)) if (k !== 'position' && k !== 'normal' && !(role === 'tint' && k === 'color')) f.deleteAttribute(k);
       return f;
     });
     const geo = boxUV(mergeGeometries(flat), MATERIAL_SPECS[role]?.tile ?? 1);
@@ -546,6 +616,7 @@ export function createLockdown(scene, level, { renderer, low = false, loadTextur
   });
 
   // ---- cell, pad, door (props.js); its pad-to-door dots are left out (the pad is up on the dais) ----
+  if (renderer) renderer.localClippingEnabled = true;
   const props = createProps(level, mats, { loadModel });
   const [cell, padGroup, doorGroup] = props.groups;
   root.add(cell);
@@ -568,6 +639,12 @@ export function createLockdown(scene, level, { renderer, low = false, loadTextur
     root.add(guide.group);
   }
 
+  // Chase lights lead across the landing, then turn toward the lift.
+  const runway = buildTrail([
+    ...Array.from({length: 20}, (_, i) => [-26.55 + i * .55, 2.016, -34]),
+    ...Array.from({length: 6}, (_, i) => [-15.55 + i * .31, 2.016, -34.55 - i * .52]),
+  ], mats);
+  zones.get('ledge').add(runway.group);
   // ---- plaques, ion fields, units ----
   const plaques = createPlaques();
   root.add(plaques.group);
@@ -579,14 +656,37 @@ export function createLockdown(scene, level, { renderer, low = false, loadTextur
   for (const n of sentries.nodes) zoneGroup(n.def.position).add(n.group);
   const HALF = { player: [0.3, 0.9, 0.3], cell: [0.31, 0.31, 0.31], robot: [0.34, 0.62, 0.34] };
   root.add(sentries.root);
+  // Three compiles a different lighting program for each spotlight count.
+  // Keep the light rigs outside both zone and LOD culling, even when a robot
+  // is offline. Follow the animated optic only while its room can be seen.
+  const optics = sentries.nodes.filter(n => n.spot).map(n => {
+    const rig = new THREE.Group();
+    rig.matrixAutoUpdate = false;
+    rig.add(n.spot, n.spot.target);
+    root.add(rig);
+    return { n, rig, intensity: 0 };
+  });
+  const inverseRoot = new THREE.Matrix4();
 
+  const paintFilm = markRoute(zones);
+  if (paintFilm) disposables.push(paintFilm);
+  const water = createLockdownWater(zones.get('atrium'), level, mats, low);
+  const rupture = createRupture(root, level, mats, calm);
   const lights = buildLights(low);
   root.add(...lights);
   const flickering = lights.filter((l) => l.userData?.seed != null);
+  const alarms = lights.filter(l => ['light.corridor','light.hall.red','light.gauntlet','light.atrium'].includes(l.name));
+  const labLight = root.getObjectByName('light.lab');
+  const hallLight = root.getObjectByName('light.hall');
+  const labIdle = labLight.color.clone(), alarm = hallLight.color.clone(), clear = new THREE.Color(0x6bdfff);
+  let hallClear = 0, released = 0;
+  const bank = root.getObjectByName('light.ledge');
+  const standby = bank.color.clone(), live = new THREE.Color(0x87ffed);
+  let charge = 0;
   const shadowSpots = lights.filter((l) => l.isSpotLight);
 
   const prevFog = scene.fog;
-  scene.fog = new THREE.FogExp2(0x0b0f14, 0.018);
+  scene.fog = new THREE.FogExp2(0x15273b, 0.021);
   scene.add(root);
 
   const prevEnv = scene.environment, prevIntensity = scene.environmentIntensity;
@@ -598,7 +698,7 @@ export function createLockdown(scene, level, { renderer, low = false, loadTextur
     pmrem.dispose();
     hdr.dispose();
     scene.environment = envTarget.texture;
-    scene.environmentIntensity = 0.2; // darker than Breach: this deck is further gone
+    scene.environmentIntensity = 0.36;
   }) : Promise.resolve();
   const ready = Promise.all([envReady, props.ready, sentries.ready, ...kits.map((k) => k.ready)]).then(() => {});
 
@@ -606,13 +706,27 @@ export function createLockdown(scene, level, { renderer, low = false, loadTextur
     root, ready, materials: mats, cellMesh: cell, doorMeshes: props.doorLeaves, zones,
     update(snapshot, dt = 0) {
       t += dt;
+      water.update(dt);
       for (const l of flickering) l.intensity = l.userData.base * (0.35 + 0.65 * flickerLevel(t, l.userData.seed, calm));
+      if (!calm) for (const l of alarms) l.intensity = l.userData.base * (0.66 + 0.34 * Math.cos(t * 3.1 + l.position.z));
       for (const k of kits) k.update(dt);
       fields.update(dt, snapshot ? [{ position: snapshot.player?.position, half: HALF.player }, { position: snapshot.cell?.position, half: HALF.cell },
         ...(snapshot.robots ?? []).map((r) => ({ position: r.position, half: HALF.robot }))] : []);
       if (!snapshot) return;
+      // Release the alarm at the far gate and bring up the dispenser lights
+      // on the first drop. Reverses on reset without adding any light passes.
+      hallClear = THREE.MathUtils.damp(hallClear, snapshot.robots?.find(r=>r.id==='R1')?.alive === false ? 1 : 0, 3, dt);
+      hallLight.color.copy(alarm).lerp(clear, hallClear);
+      released = THREE.MathUtils.damp(released, snapshot.dispenser?.state === 'stocked' ? 0 : 1, 3, dt);
+      labLight.color.copy(labIdle).lerp(clear, released);
+      labLight.intensity = labLight.userData.base * (1 + .8 * released);
+      charge = THREE.MathUtils.damp(charge, snapshot.lit?.length ? 1 : 0, 4, dt);
+      bank.color.copy(standby).lerp(live, charge);
+      bank.intensity = bank.userData.base * (1 + 1.15 * charge);
+      stepTrail(runway, snapshot.powered, dt, 1.5);
       props.update(snapshot, dt);
       sentries.update(snapshot.robots, dt, camera);
+      for (const optic of optics) optic.intensity = optic.n.spot.intensity;
       // a robot carried or thrown into another space is drawn (and culled) with that space
       for (const n of sentries.nodes) {
         const g = zoneGroup(n.group.position.toArray());
@@ -625,21 +739,38 @@ export function createLockdown(scene, level, { renderer, low = false, loadTextur
     },
     fx(snapshot, frame, cam) {
       camera = cam;
+      rupture.update(frame?.dt ?? 0, cam);
       for (const e of frame?.events ?? []) {
         if (e.kind === 'zap') sentries.zap(e);
-        else if (e.kind === 'fieldCleared') fields.surge(e.sourceId);
+        else if (e.kind === 'fieldPass') fields.impact(e.sourceId, e.position, 0.4);
+        else if (e.kind === 'fieldCleared') fields.impact(e.sourceId, e.position, 0.85);
+        else if (e.kind === 'invalid' && e.field != null) fields.impact(e.field, e.position, 0.75);
+        else if ((e.kind === 'dissolve' && e.reason === 'field') || (e.kind === 'robotDown' && e.cause === 'field')) {
+          fields.impact(null, e.position, 1);
+        }
       }
       const p = cam?.position.toArray();
       const z = p ? zoneAt(level, p) : null;
       if (z) at = z;
       const vis = visibleZones(level, p && !inAny(level, p) ? null : at, snapshot?.slots);
       for (const [id, g] of zones) g.visible = vis.has(id);
+      root.updateWorldMatrix(true, false);
+      inverseRoot.copy(root.matrixWorld).invert();
+      for (const { n, rig, intensity } of optics) {
+        n.spot.intensity = n.group.parent.visible ? intensity : 0;
+        if (!n.spot.intensity) continue;
+        n.pitch.updateWorldMatrix(true, false);
+        rig.matrix.multiplyMatrices(inverseRoot, n.pitch.matrixWorld);
+        rig.matrixWorldNeedsUpdate = true;
+      }
       for (const s of shadowSpots) s.shadow.autoUpdate = s.userData.zones.some((id) => vis.has(id));
     },
     dispose() {
       disposed = true;
       scene.remove(root);
       for (const k of kits) k.dispose();
+      water.dispose();
+      rupture.dispose();
       sentries.dispose();
       plaques.dispose();
       soot.dispose();

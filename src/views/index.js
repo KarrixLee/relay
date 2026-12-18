@@ -124,7 +124,13 @@ export function createViews(renderer, scene, camera, opts = {}) {
     const scissorTest = renderer.getScissorTest();
     renderer.getViewport(savedViewport);
     renderer.getScissor(savedScissor);
-    scene.traverse((o) => { if (o.frustumCulled) { o.frustumCulled = false; unculled.push(o); } });
+    // A zero-count batch skips the driver draw, deferring first use to
+    // the exact frame the barrier bursts. Warm one instance offscreen.
+    const emptyBatches=[];
+    scene.traverse((o) => {
+      if (o.frustumCulled) { o.frustumCulled = false; unculled.push(o); }
+      if (o.userData.warmInstance && !o.count) { emptyBatches.push(o); o.count=1; }
+    });
     try {
       for (const s of slots) s.group.visible = s.ghost.visible = s.cap.visible = true;
       renderer.setScissorTest(true);
@@ -142,6 +148,7 @@ export function createViews(renderer, scene, camera, opts = {}) {
     } finally {
       scene.add(root);
       for (const s of slots) s.group.visible = s.ghost.visible = s.cap.visible = false; // render() sets them next
+      for (const o of emptyBatches) o.count=0;
       for (const o of unculled) o.frustumCulled = true;
       unculled.length = 0;
       renderer.clippingPlanes = planesBefore;
@@ -276,7 +283,7 @@ export function createViews(renderer, scene, camera, opts = {}) {
       root.visible = true;
     }
     try {
-      speedBlur.render(scene, camera, snapshot, step); // a zoom blur while fast, else a plain render
+      speedBlur.render(scene, camera, snapshot, step, frame.kick, frame.impact);
     } finally {
       renderer.shadowMap.autoUpdate = shadowAuto;
     }

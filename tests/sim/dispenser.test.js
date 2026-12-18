@@ -107,7 +107,11 @@ test('request while the cube powers the exit unpowers the pad and closes the doo
   const s = press(c);
   assert.equal(of(s, 'button')[0].accepted, true);
   assert.ok(of(s, 'unpowered').length === 1 && !s.powered);
-  assert.equal(c.tick({}, 90).doorFraction, 0);
+  const closed = c.tick({}, 71);
+  assert.equal(closed.doorFraction, 0);
+  assert.equal(closed.doorTurn, 1);
+  assert.equal(c.tick({}, 41).doorTurn, .5);
+  assert.equal(c.tick({}, 33).doorTurn, 0);
   until(c, ready);
   const fresh = c.tick({}, 120);
   assert.ok(Math.abs(fresh.cell.position[2] - 4.5) < 1e-9 && !fresh.powered);
@@ -206,4 +210,19 @@ test('30 replacement cycles: one cube, no stale colliders, bounded events', () =
   const s = c.tick({});
   assert.equal(s.cell.phase, 'free');
   assert.ok(Math.abs(s.cell.position[1] - .3) < 1e-6);
+});
+
+for (const phase of ['stocked','dispensing','releasing']) test('death during '+phase+' preserves the cube already in the tube', () => {
+  const hazard = {id:'hazard.water',kind:'hazard',min:[50,0,50],max:[51,2,51]};
+  const c = controls({...fixture({spawn:[-1.6,0,8]}),cell:{...level.cell,stocked:true},triggers:[...level.triggers.filter(t=>t.kind!=='hazard'),hazard]});
+  if (phase !== 'stocked') press(c);
+  until(c, s => s.dispenser.state === phase);
+  hazard.min = [-2,0,7]; hazard.max = [-1,2,9];
+  const death = c.tick({});
+  assert.ok(of(death,'fall').length);
+  hazard.min = [50,0,50]; hazard.max = [51,2,51];
+  assert.equal(death.cell?.phase, 'tube');
+  if (phase === 'stocked') press(c);
+  assert.equal(until(c, ready).cell.phase, 'free');
+  assert.equal(c.events.filter(e => e.kind === 'release').length, 1);
 });

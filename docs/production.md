@@ -12,7 +12,7 @@ Start with the files in game/. The filenames below share a numeric prefix. Base 
 | ambientCG Surface Imperfections 001 | 4normal.jpg | Optional subtle scuff layer on coated metal. Never use as a water normal without a visual test |
 | Kenney Digital Audio | 1audio.ogg | Audition as a firing cue. Suitability unverified |
 
-[Credits](../game/credits.txt) include the CC0 sources and Three.js license. Keep attribution with the shipping files. Do not paint or generate replacement textures while a suitable existing texture is available. Search Patch first for each gap. Inspect thumbnails, material maps, file size and license. Record rejected options and why before proposing custom texture work. Use licensed sources for additional content and retain provenance. The five user-supplied models have different embedded license statements. Keep the build local until redistribution rights are confirmed.
+[Credits](../game/credits.txt) include the CC0 sources and Three.js license. Keep attribution with the shipping files. Do not paint or generate replacement textures while a suitable existing texture is available. Search Patch first for each gap. Inspect thumbnails, material maps, file size and license. Record rejected options and why before proposing custom texture work. Use licensed sources for additional content and retain provenance. The six user-supplied models have different embedded license statements. Keep the build local until redistribution rights are confirmed.
 
 ## Outstanding asset list
 

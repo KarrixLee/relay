@@ -1,4 +1,4 @@
-import { fitDoor, latchBurst } from './transit.js';
+import { fitDoor, latchBurst, poseDoor } from './transit.js';
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -361,11 +361,8 @@ export function createProps(level, mats, opts = {}) {
       if (snapshot.cell.quaternion) cell.quaternion.fromArray(snapshot.cell.quaternion);
     }
     if (snapshot.padDepth != null) pad.plate.position.y = -0.05 - snapshot.padDepth;
-    if (snapshot.doorFraction != null) {
-      const f = THREE.MathUtils.clamp(snapshot.doorFraction, 0, 1);
-      for (const l of door.leaves) l.position.x = l.userData.openX * f;
-    }
-    burst(powered === false && snapshot.powered === true,dt,snapshot.powered ?? powered);
+    const releasing = poseDoor(door, snapshot);
+    burst(releasing,dt,snapshot.powered ?? powered);
     if (snapshot.powered != null && snapshot.powered !== powered) {
       powered = snapshot.powered;
       for (const m of [cellGlow, padGlow, lockGlow]) {

@@ -38,6 +38,8 @@ test('service loads the supplied models and articulates two mounted rigs', async
   assert.ok(base.quaternion.angleTo(q0) > 0.05);
   assert.ok(hinge.position.distanceTo(p0) > 0.05);
   assert.ok(r.getObjectByName('service.movingPanel'));
+  assert.equal(root.getObjectsByProperty('name', 'service.movingPanel').length, 2);
+  assert.equal(root.getObjectByName('service.backingPanel'), undefined);
   const p = hinge.position.clone(); service.update({},0);
   assert.ok(hinge.position.equals(p));
   assert.ok(root.getObjectByName('service.rig1'));

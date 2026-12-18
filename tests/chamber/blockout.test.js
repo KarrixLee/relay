@@ -1,6 +1,6 @@
+import { loadRig } from '../fixtures/load-rig.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import * as THREE from 'three';
 import { createBlockout, emitterParts, receiverParts } from '../../src/chamber/blockout.js';
 import { hullParts } from '../../src/chamber/hull.js';
@@ -42,11 +42,20 @@ test('every host shows the white host finish on its usable face', () => {
   assert.equal(host.length, 1);
 });
 
-test('stays original: no transit rigs or imported models', () => {
-  const src = fs.readFileSync(new URL('../../src/chamber/blockout.js', import.meta.url), 'utf8');
-  assert.ok(!/transit|imports\//.test(src));
-  const { chamber } = build();
-  chamber.root.traverse((o) => assert.ok(!/transit|import|rig|lift/i.test(o.name), o.name));
+test('Breach uses the shared signed exit and opens both leaves away from the seam', async () => {
+  const paths = [];
+  const chamber = createBlockout(new THREE.Scene(), level, {
+    loadTexture: () => new THREE.Texture(),
+    loadModel: path => { paths.push(path); return loadRig(path); },
+  });
+  await chamber.ready;
+  assert.ok(paths.includes('assets/relay/imports/door.glb'));
+  assert.ok(chamber.root.getObjectByName('door.socket'));
+  chamber.update({ doorFraction: 1, powered: true });
+  const [left, right] = chamber.doorMeshes;
+  assert.ok(left.position.x < -1 && right.position.x > 1);
+  assert.equal(left.position.x, -right.position.x);
+  chamber.dispose();
 });
 
 test('draw calls stay within the chamber budget', () => {

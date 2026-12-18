@@ -69,13 +69,24 @@ function gauntlet(c) {
   c.walk(cell[0], cell[2] + 1.6);
   assert.ok(c.aim(c.sim.snapshot().cell.position, {usePressed: true}).held, 'the cell back in hand');
   c.walk(-5.2, -11); // round the wreck
-  c.walk(-5.2, -15);
+  c.walk(-5.2, -13.6);
+  c.walk(-6.5, -13.8);
+  c.face(0, 0);
+  c.tick({moveZ: 1}, 25);
+  const takeoff = c.tick({moveZ: 1, jumpPressed: true});
+  assert.ok(takeoff.events.some(e => e.kind === 'coatJump' && e.coat === 'bounce'));
+  const landed = c.tick({moveZ: 1}, 150);
+  assert.ok(landed.held && landed.player.position[2] < -18 && landed.player.grounded, 'cleared the bulkhead with the cell');
   c.walk(-6.5, -20);
   return c.walk(-11, -20);
 }
 
-test('lockdown: the full run, spawn to exit', () => {
-  const c = controls(level);
+for (const arrival of [false, true]) test(`lockdown: the full run, spawn to exit (lifts ${arrival ? 'active' : 'idle'})`, () => {
+  const c = controls(level, {arrival});
+  if (arrival) {
+    assert.equal(c.sim.snapshot().lifts.arrival.phase, 'arriving');
+    assert.ok(waitFor(c, s => s.lifts.arrival.phase === 'open'));
+  }
   const start = c.sim.snapshot();
   assert.equal(zoneAt(level, start.player.position), 'corridor');
   assert.equal(start.dispenser.state, 'stocked');
@@ -99,6 +110,8 @@ test('lockdown: the full run, spawn to exit', () => {
   // the EF across the ledge: the cell can't be walked to the dais and no shot passes it. From the
   // open floor (R3 gone) link G, low in the ledge face, and M over the dais, past the field's end
   c.walk(-20, -12);
+  assert.deepEqual(c.sim.snapshot().lit, ['relay.bank']);
+  assert.equal(c.sim.snapshot().powered, false);
   c.aim(H.G.center, {fireSlot: 0});
   assert.deepEqual(c.aim(H.M.center, {fireSlot: 1}).slots.map((x) => x?.hostId), ['G', 'M']);
   const cellAt = c.sim.snapshot().cell.position;
@@ -114,15 +127,25 @@ test('lockdown: the full run, spawn to exit', () => {
   c.aim([-29.5, 4.7, -35]);
   c.tick({}, 60);
   c.tick({usePressed: true});
-  const powered = c.tick({}, 200);
+  const powered = c.tick({}, 220);
   assert.equal(powered.powered, true);
   assert.equal(powered.doorFraction, 1);
-  c.walk(-26, -33.5); // off the dais' edge
+  assert.equal(powered.swingFraction, 1, 'the beam relay parks the panel');
+  assert.deepEqual(powered.lit, ['relay.bank'], 'the receiver stays charged after re-linking');
+  if (arrival) {
+    c.aim([-28.2, powered.eye.position[1], -32.1]);
+    for (let i=0; i<90 && !kinds(c.events, 'launch').length; i++) c.tick({moveZ:1});
+    assert.equal(kinds(c.events, 'launch').length, 1);
+    const landing = c.tick({}, 185);
+    assert.ok(landing.player.grounded && Math.abs(landing.player.position[0] + 16) < 1.8);
+  } else c.walk(-26, -33.5); // off the dais' edge
   c.walk(-14, -36);
   assert.equal(c.walk(-14, -41.5).won, true);
+  if (arrival) assert.ok(waitFor(c, s => s.lifts.exit.phase === 'gone'));
   assert.equal(kinds(c.events, 'shocked').length, 0, 'never shot down');
   assert.equal(kinds(c.events, 'fall').length + kinds(c.events, 'burned').length, 0);
   assert.equal(kinds(c.events, 'dissolve').length, 0, 'the cell never touched a field');
+  assert.deepEqual(c.tick({resetPressed:true}).lit, [], 'reset discharges the receiver');
 });
 
 test('lockdown: spawn, the corridor and the balcony are safe; the first unit is seen through glass', () => {
@@ -186,7 +209,7 @@ test('lockdown: the dead ground under the ledge is safe while R3 lives; the open
   crossHall(c);
   gauntlet(c);
   c.tick({usePressed: true});
-  for (const [x, z] of [[-14, -24], [-20, -24], [-30, -22], [-12, -18]]) { c.walk(x, z); c.tick({}, 60); }
+  for (const [x, z] of [[-14, -24], [-20, -24], [-30, -22], [-20, -24], [-14, -24], [-12, -18]]) { c.walk(x, z); c.tick({}, 60); }
   assert.equal(kinds(c.events, 'zap').filter((z) => z.sourceId === 'R3').length, 0, 'under the lip');
   c.walk(-20, -17.5);
   c.tick({}, 600);
@@ -210,9 +233,9 @@ test('lockdown: the beam out of F runs square into R3', () => {
   assert.ok(Math.abs(exit[0] - foot[0]) < 0.2 && exit[1] > foot[1] + 0.2 && exit[1] < foot[1] + 1.1, 'through its body');
 });
 
-test('lockdown: EFs at the arrival doorway, the neck and across the ledge; none on the cell\'s way', () => {
+test('lockdown: EFs at arrival, hall, neck and ledge; none on the cell\'s way', () => {
   const at = (x) => [-0.6, 0.6].map((d) => zoneAt(level, [(x.min[0] + x.max[0]) / 2, x.min[1] + 0.5, (d < 0 ? x.min[2] : x.max[2]) + d]));
-  assert.deepEqual(level.fields.map((f) => f.id), ['field.corridor', 'field.neck', 'field.ledge']);
+  assert.deepEqual(level.fields.map((f) => f.id), ['field.corridor', 'field.neck', 'field.ledge', 'field.recycle']);
   assert.deepEqual(at(level.fields[0]).sort(), ['corridor', 'obs']);
   // the cell's way, dispenser to G: lab, the gauntlet's doorways, the atrium floor: no field on it
   const way = [[8, 12], [-2.5, 9.2], [-6.5, 9.2], [-6.5, -20], [-11, -20], [-15, -24]];
@@ -264,7 +287,10 @@ test('lockdown: no seam between spaces shows the void (every boundary is walled,
   const torn = level.solids.find((s) => s.id === 'ceiling.hall.void');
   // the exit vestibule behind the door counts as a space (floor to roof)
   const by = (id) => level.solids.find((s) => s.id === id), vf = by('vestibule.floor'), vr = by('vestibule.roof');
-  const spaces = [...level.spaces, { id: 'vestibule', min: [vf.min[0], vf.max[1], vf.min[2]], max: [vf.max[0], vr.min[1], vf.max[2]] }];
+  const spaces = [...level.spaces, { id: 'vestibule', min: [vf.min[0], vf.max[1], vr.min[2]], max: [vf.max[0], vr.min[1], vf.max[2]] }];
+  // The lined trench opens onto a water mesh exactly spanning this volume.
+  // Its actual rendered bounds are checked in tests/chamber/lockdownWater.test.js.
+  spaces.push(level.triggers.find(t => t.id === 'hazard.water'));
   const holes = [];
   for (const sp of level.spaces) for (let a = 0; a < 3; a++) for (const sign of [-1, 1]) {
     const u = (a + 1) % 3, v = (a + 2) % 3, plane = sign > 0 ? sp.max[a] : sp.min[a];
@@ -285,4 +311,52 @@ test('lockdown: no seam between spaces shows the void (every boundary is walled,
     }
   }
   assert.deepEqual(holes.slice(0, 5), [], `${holes.length} open points`);
+});
+
+test('lockdown: flank the sentry through W and X, then recycle it in the hall', () => {
+  const c = controls({...level, spawn: {...level.spawn, position: [-7.5, -2, 39]}});
+  c.aim(H.W.center, {fireSlot: 0});
+  c.aim(H.X.center, {fireSlot: 1});
+  assert.ok(c.walk(-9.45, 39).player.position[0] > 9, 'crossed the hall by portal');
+  c.walk(9.5, 39);
+  c.walk(9.5, 33.5);
+  c.walk(8.4, 33.5);
+  assert.equal(c.aim(middle(unit(c, 'R1')), {usePressed: true}).holding, 'R1');
+  c.tick({}, 20);
+  c.walk(6, 36.8);
+  assert.equal(c.events.find((e) => e.kind === 'robotDown' && e.sourceId === 'R1')?.cause, 'field');
+});
+
+for (const [id, coat] of [['C', 'speed'], ['L', 'bounce']]) {
+  test(`lockdown: route ${coat} through the lab grate onto the gauntlet`, () => {
+    const c = controls({...level, spawn: {...level.spawn, position: [0, -2, 11]}});
+    c.tick({}, 180);
+    const painted = (solid) => c.events.some(e => e.kind === 'paint' && e.coat === coat && e.sourceId === solid);
+    assert.ok(painted(H[id].solid));
+    assert.ok(!painted('deck.gauntlet'));
+    c.aim(H[id].center, {fireSlot: 0});
+    c.walk(-3.5, 8.8);
+    c.aim(H.P.center, {fireSlot: 1});
+    c.tick({}, 240);
+    assert.ok(painted('deck.gauntlet'));
+  });
+}
+
+test('lockdown: a normal jump falls short, but the return step allows backtracking to the cell', () => {
+  const off = {...level, pourers: []};
+  const outbound = controls({...off, spawn: {...level.spawn, position: [-6.5, -2, -13.8]}});
+  outbound.tick({moveZ: 1}, 25);
+  outbound.tick({moveZ: 1, jumpPressed: true});
+  const blocked = outbound.tick({moveZ: 1}, 120);
+  assert.ok(blocked.player.position[2] > -16.6 && blocked.player.grounded);
+  const back = controls({...off, spawn: {...level.spawn, position: [-5.2, -2, -20], yaw: Math.PI}});
+  back.tick({}, 5);
+  for (const top of [-1.15, -0.3]) {
+    back.tick({moveZ: 1}, 42); // walk up against the riser before jumping
+    back.tick({moveZ: 1, jumpPressed: true});
+    back.tick({moveZ: 1}, 65);
+    const s = back.tick({}, 40);
+    assert.ok(Math.abs(s.player.position[1] - 0.9 - top) < 0.001, `landed on ${top} m return step`);
+  }
+  assert.ok(back.walk(-5.2, -15).player.position[2] > -16);
 });

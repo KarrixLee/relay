@@ -68,7 +68,7 @@ export function cabBoxes(def, offset = 0, doors = 1) {
   const y = fy + offset, top = y + CAB.height, i = CAB.inset;
   const x0 = cx - hx + i, x1 = cx + hx - i;
   const zf = cz + s * (hz - i), zfi = zf - s * CAB.front;   // front outer / inner face
-  const zb = cz - s * (hz - i), zbi = zb + s * CAB.wall;    // back outer / inner face
+  const zb = cz - s * (hz - i - (def.rearClearance ?? 0)), zbi = zb + s * CAB.wall;    // back outer / inner face
   const zr = (a, b) => [Math.min(a, b), Math.max(a, b)];
   const out = [];
   const put = (part, name, [ax, ay, az], [bx, by, bz]) => out.push({ id: `${def.id}.${name}`, part, min: [ax, ay, az], max: [bx, by, bz] });

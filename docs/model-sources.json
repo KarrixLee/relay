@@ -53,5 +53,16 @@
     "sha256": "883aed06dfaaf1e1876c89cf495c128a8c66735f58e9770694142689e9d9fc6b",
     "original": 31656352,
     "optimized": 2734092
+  },
+  {
+    "file": "weighted_storage_cube_-_portal_2.glb",
+    "name": "cube",
+    "author": "Kostr (https://sketchfab.com/Biciboy2014)",
+    "license": "CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)",
+    "source": "https://sketchfab.com/3d-models/weighted-storage-cube-portal-2-52414e8b5c854076a305f52173372c0e",
+    "title": "Weighted Storage Cube - Portal 2",
+    "sha256": "62e71c10d33517f92567e0d51976b4e8821633e125762bd335ce653d3a429f85",
+    "original": 541576,
+    "optimized": 541576
   }
 ]

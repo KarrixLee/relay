@@ -78,3 +78,12 @@ test('the exit ride crashes: jolt, blackout under a slow red pulse, then the fad
   assert.ok(story.played.includes('sp.c1.impact') && story.played.includes('sp.c3.calm'));
   assert.equal(story.crashLeft, 0);
 });
+
+test('Breach boarding replaces any queued tutorial advice with the descent line', () => {
+  const story = createStory(breach, {reduced: true});
+  const s = {player: {position: [0, 3.1, -22.5]}, powered: true, won: false};
+  story.update(s, {dt: 2}, null, true);
+  s.won = true;
+  for (let i = 0; i < 60; i++) story.update(s, {dt: 0.1}, null, true);
+  assert.deepEqual(story.played, ['br.01.restore', 'br.08.done']);
+});

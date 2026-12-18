@@ -18,7 +18,7 @@ for(const slot of [0,1])test('solve with near slot '+slot,()=>{
   assert.ok(crossed.cell.position[1]>2);
   walk(-.6,-6.5);
   aim([-2,3.62,-6.5],{usePressed:true});
-  const powered=tick({},180);
+  const powered=tick({},220);
   assert.equal(powered.powered,true);
   assert.equal(powered.doorFraction,1);
   walk(-.6,-8); walk(-5,-8); // round the cell on the pad: it is solid
@@ -94,12 +94,30 @@ test('pad follows supported cell, remains stable and releases when cell lifted',
   assert.equal(closed.padDepth,0);
 });
 
+test('door half-turn eases to a stop before the leaves start moving',()=>{
+  const {tick}=padFixture(-2,-5.1);
+  tick({},11); // the pad powers on the twelfth support tick
+  const quarter=tick({},16);
+  assert.ok(quarter.doorTurn>0 && quarter.doorTurn<.2);
+  assert.equal(tick({},17).doorTurn,.5);
+  const turn=tick({},33);
+  assert.equal(turn.doorTurn,1);
+  assert.equal(turn.doorFraction,0);
+  assert.equal(tick({},8).doorFraction,0);
+  assert.equal(tick({},18).doorFraction,.15625);
+  assert.equal(tick({},18).doorFraction,.5);
+  assert.equal(tick({},36).doorFraction,1);
+  const reset=tick({resetPressed:true});
+  assert.equal(reset.doorTurn,0);
+  assert.equal(reset.doorFraction,0);
+});
+
 test('partially open sliding leaves admit center before either side',()=>{
-  const center=padFixture(-5,-9.6).tick({moveZ:1},56);
+  const center=padFixture(-5,-9.6).tick({moveZ:1},125);
   assert.ok(center.doorFraction>.3&&center.doorFraction<.6);
   assert.ok(center.player.position[2]<-10);
   for(const x of [-5.5,-4.5]){
-    const blocked=padFixture(x,-9.6).tick({moveZ:1},56);
+    const blocked=padFixture(x,-9.6).tick({moveZ:1},125);
     assert.ok(blocked.player.position[2]>=level.door.position[2]+(level.door.leafDepth ?? level.door.depth)/2+.3-1e-6);
   }
 });

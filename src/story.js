@@ -60,7 +60,7 @@ export const STORY = {
       { id: 'br.05.safety', cue: (s, m) => m.t > 26, text: 'Safety systems: offline. Deck two: evacuated.' },
       { id: 'br.06.coat', cue: (s, m) => m.t > 40, text: 'Orange coating: speed. Blue coating: bounce.' },
       { id: 'br.07.powered', cue: (s) => s.powered, text: 'Receiver online. Exit powered.' },
-      { id: 'br.08.done', cue: (s) => s.won, text: 'Test complete. Proceed.' },
+      { id: 'br.08.done', cue: (s) => s.won, text: 'Test complete. Descending to deck three.' },
     ],
   },
   // 3: deeper in. The voice is failing and has stopped pretending; the ship's own security is the threat.
@@ -72,7 +72,7 @@ export const STORY = {
       { id: 'ld.02.units', cue: (s, m) => m.seen.obs, text: 'Ship security is active. Units will fire on any unregistered... on anyone.' },
       { id: 'ld.02b.offline', cue: (s, m) => m.t > 9 || s.holding === 'R0', text: 'That one is offline. They balance on two wheels. Once down, they stay down.' },
       { id: 'ld.03.glass', cue: (s, m) => m.t > 14, text: 'The glass stops a bolt. You will not.' },
-      { id: 'ld.03b.field', cue: (s, m) => m.t > 6, text: 'That was an ion field. You pass. A cell does not. A portal shot does not.' },
+      { id: 'ld.03b.field', cue: (s, m) => m.t > 6, text: 'Ion fields erase your links. Push a machine through one and it goes dark.' },
       { id: 'ld.04.colours', cue: (s, m) => m.seen.hall, text: 'Amber is looking. Red is firing. Be somewhere else.' },
       { id: 'ld.04b.behind', cue: (s, m) => m.seen.hall && m.t > 4, text: 'They cannot see behind themselves. Nobody designed them to be picked up.' },
       { id: 'ld.05.seen', cue: (s) => !!s.robots?.some((r) => r.lock > 0.6), text: 'You have been seen. You have been s—' },
@@ -81,7 +81,7 @@ export const STORY = {
       { id: 'ld.08.atrium', sound: true, cue: (s, m) => m.seen.atrium, text: '[gyros whining, up on the ledge]' },
       { id: 'ld.09.ledge', cue: () => true, text: 'That unit watches the floor below the ledge. It does not see under its own feet.' },
       { id: 'ld.10.down', cue: (s) => s.robots?.find((r) => r.id === 'R3')?.alive === false, text: 'Unit three is not responding. Good. G—good.' },
-      { id: 'ld.11.field', cue: (s, m) => m.t > 6, text: 'That field takes cells apart and stops shots. The floor sees over the dais.' },
+      { id: 'ld.11.field', cue: (s) => s.lit?.includes('relay.bank'), text: 'Receiver charged. Reuse your links to reach the high platform with the cell.' },
       { id: 'ld.12.powered', cue: (s) => s.powered, text: 'Exit powered. Security will be... there is no security.' },
       { id: 'ld.13.done', cue: (s) => s.won, text: 'Test complete. Nobody is left to record it.' },
     ],
@@ -159,6 +159,30 @@ export function createStory(level, opts = {}) {
     m.since += dt;
     const z = sp(s) && zoneAt(level, sp(s));
     if (z) m.seen[z] = true;
+    // Drop combat instructions as soon as the corresponding threat has passed.
+    if (level.id === 'relay-lockdown') {
+      const stale = line => {
+        if (s.won) return line.id !== 'ld.13.done';
+        if (s.powered) return !['ld.12.powered','ld.13.done'].includes(line.id);
+        if (line.id === 'ld.07.gauntlet') return s.robots?.find(r => r.id === 'R2')?.alive === false;
+        return false;
+      };
+      if (showing && stale(showing)) hide();
+      queue = queue.filter(line => !stale(line));
+      // A player can get past a unit without ever entering its sight cone.
+      if (m.seen.lab && def.lines[next]?.id === 'ld.05.seen') next++;
+      if (s.powered || s.won) {
+        const target = def.lines.length - (s.won ? 1 : 2);
+        next = Math.max(next, target);
+      }
+    }
+    // A fast Breach solve can reach the exit while timed puzzle hints are still queued.
+    if (level.id === 'relay-breach' && s.won && next < def.lines.length) {
+      hide();
+      queue = [];
+      gap = 0;
+      next = def.lines.length - 1;
+    }
     // queue cues in order: a line waits for the one before it
     while (next < def.lines.length && def.lines[next].cue(s, m)) queue.push(def.lines[next++]);
     // a run that races ahead skips stale lines rather than reading a backlog

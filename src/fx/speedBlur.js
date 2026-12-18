@@ -4,7 +4,7 @@ import * as THREE from 'three';
 // paint, bounce paint, the launch pad. The centre of motion stays sharp, the edges smear.
 // While fast, the finished frame is copied and drawn back blurred: one copy and one full-screen
 // pass, nothing at normal speed. Its shader is compiled at load. Reduced motion: half strength. Low: off.
-// createSpeedBlur(renderer, { low, reducedMotion }) → { render(scene, camera, snapshot, dt), amount(), dispose() }
+// createSpeedBlur(renderer, { low, reducedMotion }) → { render(scene, camera, snapshot, dt, kick = 0, impact = 0), amount(), dispose() }
 
 const SLOW = 6.5, FAST = 12.5; // m/s: none at or under SLOW, full at FAST
 
@@ -29,7 +29,7 @@ export function focusOf(velocity, camera, out = new THREE.Vector2()) {
 
 // Samples the finished, tone-mapped frame (copied off the screen), so it writes colour as is.
 const FRAG = /* glsl */ `
-uniform sampler2D map; uniform vec2 focus; uniform float strength;
+uniform sampler2D map; uniform vec2 focus; uniform float strength, impact;
 varying vec2 vUv;
 void main() {
   vec2 d = vUv - focus;
@@ -37,7 +37,16 @@ void main() {
   vec2 stepUv = d * strength * edge / 14.0;
   vec4 sum = vec4(0.0);
   for (int i = 0; i < 14; i++) sum += texture2D(map, vUv - stepUv * float(i));
-  gl_FragColor = vec4(sum.rgb / 14.0, 1.0);
+  vec3 color = sum.rgb / 14.0;
+  if (impact > 0.) {
+    vec2 lens = (vUv - .5) * vec2(1.12,1.);
+    float rim = smoothstep(.20,.70,length(lens));
+    float luma = dot(color, vec3(.2126,.7152,.0722));
+    vec3 hot = mix(color,vec3(luma),.55);
+    hot = (hot-.35)*1.52+.35 + vec3(.48,.295,.12)*(1.-rim);
+    color = mix(color,hot,impact) * (1.-.78*rim*sqrt(impact));
+  }
+  gl_FragColor = vec4(color, 1.0);
 }`;
 
 // The scene always renders straight to the screen, as without blur; while fast, that frame is
@@ -59,7 +68,7 @@ export function createSpeedBlur(renderer, { low = false, reducedMotion } = {}) {
   }
   function setup() {
     material = new THREE.ShaderMaterial({
-      uniforms: { map: { value: null }, focus: { value: focus }, strength: { value: 0 } },
+      uniforms: { map: { value: null }, focus: { value: focus }, strength: { value: 0 }, impact: { value: 0 } },
       vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
       fragmentShader: FRAG, depthTest: false, depthWrite: false, toneMapped: false,
     });
@@ -73,7 +82,7 @@ export function createSpeedBlur(renderer, { low = false, reducedMotion } = {}) {
 
   return {
     amount: () => rush,
-    render(scene, camera, snapshot, dt) {
+    render(scene, camera, snapshot, dt, kick = 0, impact = 0) {
       const v = snapshot?.player?.velocity;
       rush = low || !v ? 0 : stepRush(rush, Math.hypot(v[0], v[1], v[2]), dt);
       renderer.render(scene, camera);
@@ -81,12 +90,17 @@ export function createSpeedBlur(renderer, { low = false, reducedMotion } = {}) {
       // the first frame (and after a resize) copies once anyway: the texture's GPU storage is
       // made now, not on the first fast frame
       const resized = fit();
-      if (!rush && primed && !resized) return;
+      const speed = .11 * rush * scale;
+      if (reducedMotion) impact = 0;
+      material.uniforms.impact.value = impact;
+      const pulse = reducedMotion ? 0 : .012 * kick + .034 * impact;
+      if (!rush && !pulse && primed && !resized) return;
       renderer.copyFramebufferToTexture(frame, origin);
       primed = true;
-      if (!rush) return;
-      focusOf(v, camera, focus);
-      material.uniforms.strength.value = 0.11 * rush * scale;
+      if (!rush && !pulse) return;
+      if (pulse > speed) focus.set(.5, .5);
+      else focusOf(v, camera, focus);
+      material.uniforms.strength.value = Math.max(speed, pulse);
       const clear = renderer.autoClear;
       renderer.autoClear = false;
       renderer.render(quad, ortho);

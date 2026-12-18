@@ -4,6 +4,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { createMaterials, MATERIAL_SPECS } from './materials.js';
 import { buildCell, buildDoor, buildPad, buildTrail, padTrail, stepTrail } from './props.js';
+import { fitDoor, latchBurst, poseDoor } from './transit.js';
 import { boxUV } from './index.js';
 import { HDRI } from './dressing.js';
 import { createHull, hullSolid, slab, box } from './hull.js';
@@ -156,7 +157,7 @@ function hostRect(h, a) {
   return [h.center[u] - ext(u), h.center[u] + ext(u), h.center[v] - ext(v), h.center[v] + ext(v)];
 }
 
-// Hosts, grate, door frame and machinery as [role, geometry] pairs (the hull is hull.js).
+// Hosts, grate, door indicator and machinery as [role, geometry] pairs (the hull is hull.js).
 export function blockoutParts(level) {
   const out = [];
   const put = (role, g) => out.push([role, g]);
@@ -196,12 +197,6 @@ export function blockoutParts(level) {
     put(s.surface, box(min, max));
   }
 
-  // door frame: jambs and header just outside the opening
-  const d = level.door, dz = d.position[2] + d.depth / 2, [dx, dy] = d.position, w = d.width / 2;
-  put('machine', box([dx - w - 0.2, dy, dz], [dx - w, dy + d.height + 0.2, dz + 0.1]));
-  put('machine', box([dx + w, dy, dz], [dx + w + 0.2, dy + d.height + 0.2, dz + 0.1]));
-  put('machine', box([dx - w, dy + d.height, dz], [dx + w, dy + d.height + 0.2, dz + 0.1]));
-
   // floor under a point: top of the highest deck below it
   const floorAt = ([x, y, z]) => Math.max(-Infinity, ...level.solids.filter((s) => s.surface === 'deck' && s.max[1] <= y &&
     x >= s.min[0] && x <= s.max[0] && z >= s.min[2] && z <= s.max[2]).map((s) => s.max[1]));
@@ -214,8 +209,9 @@ export function blockoutParts(level) {
     out.push(...place(receiverParts(r.radius ?? 0.6, Number.isFinite(f) ? f - r.position[1] : null), r.position.map((c, k) => c - r.normal[k] * 0.05), r.normal));
   }
   // power ring above the door; it shares the status lamps' material
+  const d = level.door, dz = d.position[2] + d.depth / 2, [dx, dy] = d.position;
   out.push(['lamp', new THREE.RingGeometry(0.2, 0.3, 40).translate(dx, dy + d.height + 0.6, dz + 0.01)]);
-  for (const p of level.pourers ?? []) out.push(...tubeParts(p, ceilingTop));
+  for (const p of level.pourers ?? []) out.push(...tubeParts(p, p.ceiling ?? ceilingTop));
   // emergency lamps: a caged amber lens on a wall plate (local +Z out of the wall)
   for (const e of level.emergency ?? []) {
     out.push(...place([['machine', rbox(0.34, 0.2, 0.03, 0.006, 0, 0, 0.015)], ['machine', rbox(0.26, 0.12, 0.06, 0.01, 0, 0, 0.06)],
@@ -266,12 +262,12 @@ const kitLamp = ([x, , z]) => (z > 12 && Math.abs(x) < 2.2 ? 0.75 : 0.3);
 const kitFlicker = ([x, , z]) => Math.abs(x) < 2.2 && z > 15.5 && z < 17.5;
 
 /**
- * createBlockout(scene, level, { renderer, low, loadTexture }) builds chamber 2 from level data.
+ * createBlockout(scene, level, { renderer, low, loadTexture, loadModel }) builds chamber 2 from level data.
  * Same contract as createChamber where relay.js uses it:
  * → { root, ready, materials, cellMesh, doorMeshes, update(snapshot, dt), dispose() }.
- * opts.renderer enables the HDRI environment (PMREM); without it `ready` resolves at once.
+ * opts.renderer enables the HDRI environment (PMREM); opts.loadModel loads the shared exit door (null skips it).
  */
-export function createBlockout(scene, level, { renderer, low = false, loadTexture } = {}) {
+export function createBlockout(scene, level, { renderer, low = false, loadTexture, loadModel } = {}) {
   if (level.swing) level = { ...level, solids: level.solids.filter((s) => !s.swing) }; // B's slab: swing.js
   const root = new THREE.Group();
   root.name = 'chamber';
@@ -316,6 +312,11 @@ export function createBlockout(scene, level, { renderer, low = false, loadTextur
   let t = 0;
 
   const door = buildDoor(level.door, mats);
+  if (renderer) renderer.localClippingEnabled = true; // hide the leaves inside the circular casing
+  const burst = latchBurst(door, level.door);
+  // Register only the fallback and spark resources. The rig owns its imported meshes and maps.
+  door.group.traverse(o => { if (o.geometry) disposables.push(o.geometry, o.material); });
+  const transit = fitDoor(door, level.door, loadModel);
   const cellGlow = new THREE.MeshStandardMaterial({ name: 'cellGlow', color: 0x101214, emissive: IDLE, emissiveIntensity: 1.5, roughness: 0.3 });
   const cell = buildCell(level.cell.size ?? 0.6, mats, cellGlow);
   cell.position.fromArray(level.cell.position);
@@ -329,7 +330,8 @@ export function createBlockout(scene, level, { renderer, low = false, loadTextur
   if (pad) { root.add(pad.group, trail.group); disposables.push(padGlow); }
   // photosensitivity: ?lowq or prefers-reduced-motion get a calm variant of every flashing light
   const calm = low || (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches);
-  const hull = createHull(level, { materials: mats, loadTexture, low, calm, handoff: ['furn', 'screen', 'wire', 'lamp', 'glass'] });
+  // Overload uses the laboratory kit for every room, including the arena.
+  const hull = level.boss ? { root: new THREE.Group(), update() {}, dispose() {} } : createHull(level, { materials: mats, loadTexture, low, calm, handoff: ['furn', 'screen', 'wire', 'lamp', 'glass'] });
   root.add(hull.root);
   const blast = new THREE.Vector3(...level.blast.position);
   const kit = createLabKit(level, { materials: mats, low, loadTexture, calm, lamp: kitLamp, flicker: kitFlicker, extra: hull.handoff,
@@ -351,7 +353,7 @@ export function createBlockout(scene, level, { renderer, low = false, loadTextur
     scene.environment = envTarget.texture;
     scene.environmentIntensity = 0.3; // a dim lab, not a blackout
   }) : Promise.resolve();
-  const ready = Promise.all([envReady, kit.ready]).then(() => {});
+  const ready = Promise.all([envReady, kit.ready, transit.ready]).then(() => {});
 
   return {
     root,
@@ -370,10 +372,7 @@ export function createBlockout(scene, level, { renderer, low = false, loadTextur
         cell.position.fromArray(snapshot.cell.position);
         if (snapshot.cell.quaternion) cell.quaternion.fromArray(snapshot.cell.quaternion);
       }
-      if (snapshot.doorFraction != null) {
-        const f = THREE.MathUtils.clamp(snapshot.doorFraction, 0, 1);
-        for (const l of door.leaves) l.position.x = l.userData.openX * f;
-      }
+      const releasing = poseDoor(door, snapshot);
       if (pad) {
         const hid = level.swing?.hiddenFrom, eye = snapshot.eye?.position;
         pad.group.visible = trail.group.visible = !(hid && eye && eye.every((x, k) => x >= hid.min[k] && x <= hid.max[k]));
@@ -384,6 +383,7 @@ export function createBlockout(scene, level, { renderer, low = false, loadTextur
         if (live) padGlow.emissiveIntensity = 2.6 + 1.6 * breathe;
         stepTrail(trail, live, dt, 2.5); // 20 dots, lit in about half a second
       }
+      burst(releasing, dt, snapshot.powered ?? powered);
       if (snapshot.powered != null && snapshot.powered !== powered) {
         powered = snapshot.powered;
         lampMat.color.copy(powered ? POWERED : IDLE).multiplyScalar(2);
@@ -394,6 +394,8 @@ export function createBlockout(scene, level, { renderer, low = false, loadTextur
     dispose() {
       disposed = true;
       scene.remove(root);
+      door.group.removeFromParent();
+      transit.dispose();
       hull.dispose();
       kit.dispose();
       if (scene.fog?.isFogExp2) scene.fog = prevFog;

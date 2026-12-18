@@ -5,4 +5,4 @@
 - [Chambers 3 and 4 walkthrough](https://theportalwiki.com/wiki/Portal_2_Chapter_1_Test_Chambers_3_%26_4) – early puzzles introduce changing elevation with a portal and transporting a cube.
 - [Gameplay recording](https://www.youtube.com/watch?v=aph3szQ2bCQ) – See [the playback log](docs/footage.md) for the subsequent review.
 
-The layout and puzzle in Relay are original. The local build uses five user-supplied models documented in docs/model-sources.json. See game/credits.txt for the sourced materials and audio.
+The layout and puzzle in Relay are original. The local build uses six user-supplied models documented in docs/model-sources.json. See game/credits.txt for the sourced materials and audio.

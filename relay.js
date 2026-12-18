@@ -1,3 +1,9 @@
+import { createImpact } from './src/fx/impact.js';
+import { laserKick, createBlastKick } from './src/fx/laserKick.js';
+import {createBossHud} from './src/bossHud.js';
+import {level as overload} from './src/level4.js';
+import {createOverload} from './src/chamber/overload.js';
+import { installWeightedCube } from './src/chamber/weightedCube.js';
 import { createAtmosphere } from './src/chamber/atmosphere.js';
 import { createService } from './src/chamber/service.js';
 import { addAccents } from './src/chamber/accents.js';
@@ -50,21 +56,48 @@ const CHAMBERS = [
     } },
   { level: breach, title: 'Breach', brief: 'Route the beam into the receiver. Pour paint through the grate to cross the breach.',
     done: 'The beam is home and the breach is crossed.', preview: { position: [-1, 2.3, 13.2], target: [4, 4.6, -15] }, // from the corridor mouth: hall, TEST CONTROL
-    objective: ({ powered }) => powered ? 'Exit powered. Cross the breach and climb to the door.'
+    objective: ({ powered, lifts }) => ['closing', 'departing'].includes(lifts.exit.phase) ? 'Next stop · Chamber 03'
+      : powered ? 'Exit powered. Climb onto the ledge and enter the lift.'
       : 'Send the beam into the receiver above the ledge. Paint helps you cross.' },
-  { level: lockdown, title: 'Lockdown', brief: 'Ship security is armed and fires on sight. Its units are blind behind and cannot get up once knocked down. Ion fields let you through, never a cell or a shot. Get the cell to the plate.',
-    done: 'Every unit is down. The cell is in place and the exit is powered.', preview: { position: [1.5, 2.2, 50.5], target: [-2, 0, 30] }, // from the balcony door: the glass, the hall below
-    objective: ({ powered, held, holding, robots, player }) => {
+  { level: lockdown, title: 'Lockdown', brief: 'Flank the security robots. Ion fields destroy machines and clear your portals. Charge the receiver and deliver the cell.',
+    done: 'The receiver is charged and the exit is powered.', preview: { position: [3.3, -0.95, 32.4], target: [6.5, -0.68, 33.45] },
+    objective: ({ powered, held, holding, robots, player, lit }) => {
       const zone = zoneAt(lockdown, player.position), unit = (id) => robots?.find((r) => r.id === id);
-      if (powered) return 'Exit powered. Go through the door.';
+      if (powered) return player.position[0] < -27 && player.position[1] > 5 ? 'Step on the launch pad to fly toward the exit.' : 'Exit powered. Enter the lift.';
       if (holding && holding !== 'cell') return 'Throw it down (E while moving), or set it down gently looking at the floor.';
       if (zone === 'corridor' || zone === 'obs') return unit('R0')?.knocked ? 'Watch the unit through the glass, then drop to the hall.' : 'Pick up the dead unit (E) and throw it. Then drop to the hall.';
-      if (zone === 'hall') return unit('R1')?.alive ? 'Cover to cover while it looks away, round behind it, then grab it (E).' : 'Through the doorway to the north-east.';
-      if (zone === 'lab') return held ? 'Hold the cell up between you and the next unit.' : 'Press the button (E) and take the cell.';
-      if (zone === 'gauntlet') return unit('R2')?.alive ? 'Cell held up at the unit; walk at it and let go (E) to knock it down.' : held ? 'Carry the cell on to the atrium.' : 'Pick the cell back up (E).';
-      if (unit('R3')?.alive) return 'From under the ledge, send the beam into the unit with portals.';
+      if (zone === 'hall') return unit('R1')?.alive ? 'Link the white panels to flank the robot. Grab it (E) and drop it in the field.' : 'Go through the field under the Cell Bay sign.';
+      if (zone === 'lab') return held ? 'Hold the cell up between you and the next unit.' : 'Press E at the button for a cell. Route orange gel through the grate for speed.';
+      if (zone === 'gauntlet') {
+        if (unit('R2')?.alive) return 'Shield yourself with the cell. Throw it at the robot with E.';
+        if (!held) return 'Pick the cell back up (E).';
+        return player.position[2] > -17 ? 'Jump from the blue gel to clear the barricade with the cell.' : 'Turn left into the atrium.';
+      }
+      if (unit('R3')?.alive) return 'Link the panel hit by the beam to the high panel on the same side of the room.';
+      if (!lit.length) return 'Link the beam to the high panel facing the receiver. Wait for it to charge.';
       if (zone === 'ledge') return held ? 'Set the cell on the plate on the dais.' : 'Pick up the cell (E) and set it on the plate.';
-      return 'The ion field eats cells and stops shots. From the floor, link the low panel and the one over the dais; carry the cell through.';
+      return 'Link the low panel under the ledge to the high one above the plate. Carry the cell through.';
+    } },
+  { level: overload, title: 'Overload', brief: 'Hit the core from three stations. Link each cyan pair and throw a cell through the low portal when the core opens.',
+    done: 'Reactor offline. The evacuation lift is clear.', preview: {position:[3.8,2.7,6.6], target:[-1.8,4,0]},
+    objective: ({boss, powered, player, held, dispenser, slots}) => {
+      if(powered) return 'Core offline. Reach the exit lift across the arena.';
+      const station=overload.stations[boss.station];
+      const [x,,z]=player.position;
+      if(boss.phase==='idle' && z>13) return 'Go around the glass to the center station.';
+      if(boss.phase==='fire'||boss.locked) return 'Dodge the beam and move out of the red circles.';
+      if(Math.hypot(x-station.x,z-12)>3.6) return 'Move to the '+station.name+' station for the next cell.';
+      if(dispenser.state==='stocked') return 'Press E at the button beside the center dispenser.';
+      if(dispenser.blocked) return 'Step away from the tube so the cell can drop.';
+      const linked=id=>slots.some(s=>s?.hostId===id);
+      if(!linked(boss.outlet)||!linked(boss.feed)){
+        if(held) return 'Press E to release the cell before linking both cyan frames.';
+        if(!linked(boss.outlet)) return 'Shoot the raised cyan frame marked by the diamond.';
+        return 'Shoot the low cyan frame here with the other color.';
+      }
+      if(!held) return dispenser.state==='ready'?'Pick up the cell with E and stand on the lit stripe.':'Wait for the cell under the lit tube.';
+      if(Math.abs(x-station.x)>.7 || Math.abs(z-12)>1.1) return 'Stand on the lit stripe and face the low portal.';
+      return boss.phase==='recharge'?'Aim through the low portal and press E to launch!':'Keep aiming through the low portal. Throw with E when the core opens.';
     } },
 ];
 const chamberIndex = Math.min(CHAMBERS.length - 1, Math.max(0, (parseInt(new URLSearchParams(location.search).get('chamber'), 10) || 1) - 1));
@@ -87,6 +120,7 @@ const renderer = new WebGLRenderer({ antialias: true });
 // Player settings (src/settings.js). Low-detail effects and reduced motion are read while the chamber is built.
 const settings = loadSettings();
 installReducedMotion(settings);
+const motionPreference = matchMedia('(prefers-reduced-motion: reduce)');
 const low = new URLSearchParams(location.search).has('lowq') || settings.lowEffects;
 // Dev: ?view=px,py,pz,tx,ty,tz holds the title camera still at that pose, HUD hidden, for screenshots.
 const VIEW = new URLSearchParams(location.search).get('view')?.split(',').map(Number);
@@ -101,23 +135,25 @@ document.body.appendChild(canvas);
 const scene = new Scene();
 scene.background = new Color(0x121b21);
 const camera = new PerspectiveCamera(settings.fov, 1, 0.025, 100);
-// Spillway's dressing, dispenser and lifts are its own; Breach is a lighter blockout.
+// Lift geometry, motion and effects share the level's paired cab definitions.
+const hasLifts = !!level.lifts;
 const IDLE = { update() {}, ready: Promise.resolve(), group: null };
 const isLockdown = level === lockdown;
-const chamber = isSpillway ? createChamber(scene, level, { renderer }) : isLockdown ? createLockdown(scene, level, { renderer, low }) : createBlockout(scene, level, { renderer, low });
-const space = isSpillway || isLockdown ? IDLE : createSpace(scene, level, { renderer, low });
-const breachProps = isSpillway || isLockdown ? IDLE : createBreachProps(scene, level, { renderer, low, materials: chamber.materials, chamber });
+const chamber = level.boss ? createOverload(scene,level,{renderer,low}) : isSpillway ? createChamber(scene, level, { renderer }) : isLockdown ? createLockdown(scene, level, { renderer, low }) : createBlockout(scene, level, { renderer, low });
+const space = isSpillway || isLockdown || level.boss ? IDLE : createSpace(scene, level, { renderer, low });
+const breachProps = isSpillway || isLockdown || level.boss ? IDLE : createBreachProps(scene, level, { renderer, low, materials: chamber.materials, chamber });
 const swing = level.swing ? createSwing(scene, level, { materials: chamber.materials, low }) : IDLE;
 const launchPads = level.launchers ? createLaunchPads(scene, level, { materials: chamber.materials, low }) : IDLE;
 const dispenser = level.dispenser ? createDispenser(level, { low, materials: chamber.materials }) : IDLE;
-const lifts = isSpillway ? createLifts(level, { low, materials: chamber.materials }) : IDLE;
+const lifts = hasLifts ? createLifts(level, { low, materials: chamber.materials }) : IDLE;
 // Every chamber shows the level board (src/chamber/signage.js SIGNS); Spillway's chamber builds its own.
-const signage = isSpillway ? IDLE : createSignage(level, { low });
+const signage = isSpillway || level.boss ? IDLE : createSignage(level, { low });
 for (const part of [dispenser, lifts, signage]) if (part.group) scene.add(part.group);
 const updateAccents = isSpillway ? addAccents(chamber, level) : () => {};
-const sim = createSimulation(level, { arrival: isSpillway });
+const sim = createSimulation(level, { arrival: hasLifts });
 const views = createViews(renderer, scene, camera, { low });
 const hud = createHUD(chamberDef);
+const bossHud = level.boss && createBossHud(level);
 const voice = createVoice(level); // the facility voice through the intercom (src/audio/voice.js)
 const story = createStory(level, { chamber: isSpillway ? chamber : null, signage, lifts, voice,
   caption: document.getElementById('caption'), hud: document.getElementById('hud') });
@@ -126,8 +162,9 @@ const shots = createShotEffects(scene, camera, { low });
 const tether = createTether(scene, { low });
 const service = isSpillway ? createService(chamber, level) : IDLE;
 const atmosphere = isSpillway ? createAtmosphere(chamber, low) : () => {};
+const cubeReady = installWeightedCube(chamber.cellMesh, level.cell.size);
 let lifecycle;
-const liftFx = isSpillway ? createLiftEffects(scene, { level, low }) : IDLE;
+const liftFx = hasLifts ? createLiftEffects(scene, { level, low }) : IDLE;
 const beam = createBeamEffects(scene, { level, low });
 const paint = createPaintEffects(scene, { level, low });
 const screen = createScreenEffects({ low });
@@ -158,6 +195,8 @@ let dx = 0, dy = 0, lastTime = 0, accumulator = 0;
 const keys = new Set(), presses = [];
 // Every simulation event of every tick since the last rendered frame, delivered once.
 const frameEvents = [];
+const impact = createImpact();
+let blastKick = createBlastKick();
 const dt = 1 / 120;
 let message = '', until = 0;
 function notify(text, ms = 1500) {
@@ -247,6 +286,8 @@ const roll = new Quaternion(), rollStep = new Quaternion(), UPRIGHT = new Quater
 function reset() {
   roll.identity();
   screen.reset();
+  impact.reset();
+  blastKick = createBlastKick();
   dying = false;
   sim.reset();
   state = sim.snapshot();
@@ -256,6 +297,8 @@ function reset() {
 }
 const hudView = {}, NOT_WON = { won: false }; // the HUD sees the win once the exit cab has gone
 const feedback = {
+  bossShield: 'Shielded · hit the exposed core through the marked panel',
+  bossHit: 'Direct hit',
   button: 'Dispenser busy',
   invalid: 'Aim inside a clear white panel',
   blocked: 'Release the cell before firing',
@@ -282,21 +325,22 @@ function advance() {
     frameEvents.push(event);
     const say = event.kind === 'invalid' && event.field ? 'Ion field · portal shots stop at it'
       : event.kind === 'lost' && event.reason === 'field' ? 'The ion field destroyed the cell · delivering a replacement' : feedback[event.kind];
-    if (say && !(event.kind === 'button' && event.accepted)) notify(say);
+    if (say && !(event.kind === 'button' && event.accepted) && !(event.kind === 'lost' && event.reason === 'boss') && !(event.kind === 'button' && event.accepted)) notify(say);
     if (event.kind === 'fire') until = 0;
     // Deaths stop the sim this tick; the notice waits for the fade-in at the respawn.
     if (event.kind === 'fall' || event.kind === 'burned' || event.kind === 'shocked') {
       dying = true;
-      recovered = event.kind === 'burned' ? 'Burned by the beam · recovered' : event.kind === 'shocked' ? `Shot down by security unit ${event.by ?? ''} · recovered`.replace('  ', ' ') : 'Recovered at entrance';
+      recovered = event.kind === 'burned' ? 'Burned by the beam · recovered' : event.kind === 'shocked' && event.by === 'boss' ? 'Move out of the red circle, even behind cover' : event.kind === 'shocked' ? `Shot down by security unit ${event.by ?? ''} · recovered`.replace('  ', ' ') : 'Recovered at entrance';
     }
   }
 }
 function frame(now) {
   renderer.info.reset();
-  const elapsed = Math.min((now - lastTime) / 1000, 12 * dt);
+  const elapsed = Math.max(0, Math.min((now - lastTime) / 1000, 12 * dt));
   lastTime = now;
+  const gameDt = active && level.boss ? impact.advance(elapsed, motionPreference.matches) : elapsed;
   if (active) {
-    if (dying) clearInput(); else accumulator += elapsed;
+    if (dying) clearInput(); else accumulator += gameDt;
     // With lifts the win lets the exit cab close and drop away before the run is over.
     while (accumulator >= dt && !runOver(state) && !dying) {
       advance();
@@ -304,8 +348,9 @@ function frame(now) {
     }
     if (runOver(state)) { pause(); if (chamberDef.next) moveOn(story.crashLeft ? story.crashLeft * 1000 + 300 : 1800); }
   }
-  const frameInfo = { events: frameEvents, dt: active ? elapsed : 0, realDt: elapsed, time: now / 1000 };
-  chamber.update(state, frameInfo.dt);
+  if (active && level.boss && !dying && !motionPreference.matches) impact.trigger(frameEvents);
+  const frameInfo = { events: frameEvents, impact: active && !dying ? impact.strength() : 0, dt: active ? gameDt : 0, realDt: elapsed, time: now / 1000 };
+  chamber.update(state, preview && (isLockdown || level.boss) ? elapsed : frameInfo.dt);
   dispenser.update(state, frameInfo);
   lifts.update(state, frameInfo);
   signage.update(state, frameInfo);
@@ -318,6 +363,10 @@ function frame(now) {
   liftFx.update(state, frameInfo, camera); // adds the ride vibration to the camera
   // captions, the slow dimming and, leaving chamber 1, the crash (camera jolt and lights)
   if (!preview) renderer.toneMappingExposure = story.update(state, frameInfo, camera, active).exposure;
+  if (active && !dying && state.boss) {
+    const calm = motionPreference.matches;
+    frameInfo.kick = Math.max(laserKick(camera, state.boss, calm), blastKick(camera, frameInfo, calm));
+  }
   voice.listen(camera); // the voice's speakers are placed in the room: your ears follow the camera
   if (preview) {
     if (VIEW?.length === 6) { camera.position.set(VIEW[0], VIEW[1], VIEW[2]); camera.lookAt(VIEW[3], VIEW[4], VIEW[5]); }
@@ -328,7 +377,7 @@ function frame(now) {
     }
   }
   camera.updateMatrixWorld();
-  chamber.fx?.(state, frameInfo, camera); // chamber 3: zone culling, bolts
+  chamber.fx?.(state, preview ? { ...frameInfo, dt: elapsed } : frameInfo, camera); // chamber 3: zone culling, bolts
   // A death holds the camera on the fall, then fades in at the respawn; the sim waits meanwhile.
   const wasDying = dying;
   dying = !preview && screen.update(state, frameInfo, camera).holding;
@@ -352,12 +401,13 @@ function frame(now) {
   const hint = state.lifts.arrival.phase === 'arriving' ? 'Lift arriving' : riding ? 'Transfer complete · descending' : '';
   const shown = state.won && !over ? Object.assign(hudView, state, NOT_WON) : state;
   hud.update(shown, active, hint || (now < until ? message : ''));
+  if (bossHud) bossHud(state,camera,active);
   fps.tick(now);
   requestAnimationFrame(frame);
 }
 
 const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
-Promise.allSettled([chamber.ready, lifts.ready, service.ready, tool.ready, space.ready, breachProps.ready]).then(async results => {
+Promise.allSettled([cubeReady, chamber.ready, lifts.ready, service.ready, tool.ready, space.ready, breachProps.ready]).then(async results => {
   for (const result of results) {
     if (result.status === 'rejected') console.warn('Model load failed', result.reason);
   }

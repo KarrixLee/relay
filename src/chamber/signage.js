@@ -109,7 +109,7 @@ export const SIGNS = {
   },
   'relay-lockdown': {
     number: 3, name: 'LOCKDOWN', code: 'LKD',
-    objectives: [['TOPPLE THE', 'HALL UNIT'], ['RETRIEVE THE', 'ENERGY CELL'], ['SHIELD THEN', 'THROW CELL'], ['OVERLOAD', 'THE UNIT'], ['PORTAL CELL', 'PAST THE EF'], ['PROCEED TO', 'THE EXIT']],
+    objectives: [['TOPPLE THE', 'HALL UNIT'], ['RETRIEVE THE', 'ENERGY CELL'], ['SHIELD THEN', 'THROW CELL'], ['CHARGE THE', 'RECEIVER'], ['PORTAL CELL', 'PAST THE EF'], ['PROCEED TO', 'THE EXIT']],
     distant: ['GRAB', 'CELL', 'THROW', 'BEAM', 'PLACE', 'EXIT'],
     ticker: 'TEST CELL 03 \u00b7 SECURITY LOCKDOWN IN EFFECT \u00b7 UNITS FIRE ON SIGHT \u00b7 UNITS ARE BLIND BEHIND \u00b7 DOWNED UNITS STAY DOWN \u00b7 THE CELL STOPS A BOLT \u00b7 ION FIELDS DESTROY CELLS \u00b7 ',
     picto: [3, 1, 1, 6, 2, 3], steps: [1, 2, 3, 4, 5, 6],
@@ -117,7 +117,7 @@ export const SIGNS = {
     objectiveFor: (s) => {
       if (s?.won || s?.powered) return 5;
       const p = s?.player?.position, z = p && zoneAt(lockdown, p);
-      if (s?.robots?.find((r) => r.id === 'R3')?.alive === false) return 4;
+      if (s?.lit?.includes('relay.bank')) return 4;
       if (z === 'atrium' || z === 'ledge') return 3;
       if (z === 'gauntlet' || (z === 'lab' && s?.held)) return 2;
       return z === 'lab' ? 1 : 0;

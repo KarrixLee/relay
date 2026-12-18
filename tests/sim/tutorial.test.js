@@ -51,7 +51,7 @@ test('the tutorial runs start to finish, one beat at a time', () => {
   c.aim([-2, 3.62, -6.5]);
   c.tick({}, 60); // let the held cell swing round in front
   c.tick({usePressed: true});
-  const powered = c.tick({}, 180);
+  const powered = c.tick({}, 220);
   assert.equal(powered.powered, true);
   assert.equal(powered.doorFraction, 1);
   c.walk(-0.6, -8); c.walk(-5, -8); // round the cell on the pad: it is solid

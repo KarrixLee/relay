@@ -122,7 +122,7 @@ export function createLifts(level, opts = {}) {
   // ---------------- cab ----------------
   function buildCab(def) {
     const hx = def.size[0] / 2, hz = def.size[1] / 2, i = CAB.inset, W = CAB.wall, H = CAB.height, d = CAB.door / 2;
-    const x0 = -hx + i, x1 = hx - i, zf = -hz + i, zfi = zf + CAB.front, zb = hz - i, zbi = zb - W;
+    const x0 = -hx + i, x1 = hx - i, zf = -hz + i, zfi = zf + CAB.front, zb = hz - i - (def.rearClearance ?? 0), zbi = zb - W;
     // low dark kick panels, a tall glass band, a dark fascia from door height to the roof
     const KICK = 0.5, SILL = 0.06, FASCIA = CAB.doorHeight, POST = 0.08, CTRL = 1.5;
     const cab = new THREE.Group();
@@ -356,7 +356,7 @@ export function createLifts(level, opts = {}) {
         e.attr.needsUpdate = true;
       }
       if (light && (key === 'exit') === exitRide) {
-        light.position.set(c.def.floor[0], c.cab.position.y + CAB.height - 0.35, c.def.floor[2]);
+        light.position.set(c.def.floor[0], c.cab.position.y + CAB.height - 0.35, c.def.floor[2] + c.def.door * (c.def.rearClearance ?? 0) / 2);
         light.intensity = 1.1 + 3 * chime;
       }
     }

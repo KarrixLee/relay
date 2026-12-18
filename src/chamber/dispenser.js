@@ -305,11 +305,60 @@ export function createDispenser(level, opts = {}) {
   }
   update();
 
+  // Only one station can dispense. Reuse its articulated rig and light,
+  // and batch the closed, unlit copies into three draws per station.
+  let assembly=group, select=update;
+  if(level.stations?.length){
+    assembly=new THREE.Group();
+    assembly.name='overload.stations';
+    assembly.add(group);
+    const parked=new THREE.Group(), batches=new Map();
+    group.updateMatrixWorld(true);
+    group.traverse(obj=>{
+      if(!obj.isMesh || obj.name==='link.lights')return;
+      const mat=obj.material===glass?glass:obj.material===mats.coated?mats.coated:mats.machine;
+      if(!batches.has(mat))batches.set(mat,[]);
+      batches.get(mat).push(obj.geometry.clone().applyMatrix4(obj.matrixWorld));
+    });
+    for(const [mat,parts] of batches){
+      const idle=mesh(merged(parts),mat,'station.idle',parked,false);
+      if(mat===glass)idle.renderOrder=GLASS_RENDER_ORDER;
+      else idle.receiveShadow=true;
+    }
+    const copies=level.stations.map((station,i)=>{
+      const copy=i===0?parked:parked.clone();
+      copy.name='station.'+station.feed;
+      copy.scale.x=Math.sign((station.button.position[0]-station.dispenser.position[0])/(bx-dx));
+      copy.position.x=station.dispenser.position[0]-copy.scale.x*dx;
+      assembly.add(copy);
+      return copy;
+    });
+    let last=-1;
+    select=(snapshot={},frame)=>{
+      const active=snapshot.boss?.station??0;
+      const index=snapshot.boss?.phase==='dead'?-1:active;
+      if(last!==index){
+        last=index;
+        pressT=buzzT=Infinity;
+        for(let i=0;i<copies.length;i++)copies[i].visible=i!==index;
+        // The active assembly is mirrored when the button is to the right.
+        if(index>=0){
+          group.position.copy(copies[index].position);
+          group.scale.copy(copies[index].scale);
+        }
+        group.traverse(obj=>{ if(obj.isMesh)obj.visible=index>=0; });
+        if(glow && index<0)glow.intensity=0;
+      }
+      if(index>=0)update(snapshot,frame);
+    };
+    select();
+  }
+
   return {
-    group,
-    update,
+    group:assembly,
+    update:select,
     dispose() {
-      group.removeFromParent();
+      assembly.removeFromParent();
       glow?.dispose();
       for (const g of geometries) g.dispose();
       for (const m of materials) m.dispose();

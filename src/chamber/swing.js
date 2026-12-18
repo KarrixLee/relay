@@ -33,16 +33,16 @@ const hazard = () => canvasTexture(256, 64, (g, w, h) => {
     g.fillRect(Math.random() * w, Math.random() * h, 1 + Math.random() * 5, 1 + Math.random() * 2);
   }
 });
-const tagTexture = () => canvasTexture(512, 192, (g, w, h) => {
+const tagTexture = (parking) => canvasTexture(512, 192, (g, w, h) => {
   g.fillStyle = '#e9e6dc'; g.fillRect(0, 0, w, h);
   g.fillStyle = '#1d1f23';
   g.fillRect(0, 0, 150, h);
   g.fillStyle = '#e9e6dc'; g.textAlign = 'center';
-  g.font = 'bold 120px "DIN Alternate", "Arial Narrow", Arial, sans-serif'; g.fillText('B', 75, 140);
+  g.font = 'bold 120px "DIN Alternate", "Arial Narrow", Arial, sans-serif'; g.fillText(parking ? 'F' : 'B', 75, 140);
   g.fillStyle = '#1d1f23'; g.textAlign = 'left';
-  g.font = 'bold 44px "DIN Alternate", "Arial Narrow", Arial, sans-serif'; g.fillText('SWING ARM S2', 175, 78);
-  g.font = 'bold 26px "DIN Alternate", "Arial Narrow", Arial, sans-serif'; g.fillText('TURNS LINK PANEL B', 175, 122);
-  g.fillText('CELL ON PAD → RECEIVER', 175, 156);
+  g.font = 'bold 44px "DIN Alternate", "Arial Narrow", Arial, sans-serif'; g.fillText(parking ? 'SWING ARM S3' : 'SWING ARM S2', 175, 78);
+  g.font = 'bold 26px "DIN Alternate", "Arial Narrow", Arial, sans-serif'; g.fillText(parking ? 'BEAM INTERLOCK' : 'TURNS LINK PANEL B', 175, 122);
+  g.fillText(parking ? 'POWER ON → PARK' : 'CELL ON PAD → RECEIVER', 175, 156);
   for (let i = 0; i < 500; i++) { g.fillStyle = `rgba(90,80,60,${Math.random() * 0.2})`; g.fillRect(Math.random() * w, Math.random() * h, 2, 2); }
 });
 
@@ -72,7 +72,7 @@ export function createSwing(scene, level, { materials = {}, low = false } = {}) 
   const hz = own(hazard());
   if (hz) hz.wrapS = hz.wrapT = THREE.RepeatWrapping;
   const stripe = own(new THREE.MeshStandardMaterial({ name: 'swingHazard', map: hz, color: hz ? 0xffffff : 0xd8a020, roughness: 0.7, metalness: 0.15 }));
-  const tagTex = own(tagTexture());
+  const tagTex = own(tagTexture(def.needsPower));
   const tagMat = own(new THREE.MeshStandardMaterial({ name: 'swingTag', map: tagTex, color: tagTex ? 0xffffff : 0xe9e6dc, roughness: 0.75 }));
   const lamp = own(new THREE.MeshStandardMaterial({ name: 'swingLamp', color: 0x111111, emissive: REST.clone(), emissiveIntensity: 1.8 }));
 

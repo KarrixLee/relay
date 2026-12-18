@@ -2,10 +2,15 @@ import { Euler, Matrix4, Quaternion, Vector3 } from 'three';
 import { hostFrame, mapPose, mapVector } from './frames.js';
 import { raycast, tryPlace } from './placement.js';
 import { LIFT, cabBoxes, doorway, liftPose } from './lift.js';
+import { createBoss } from './boss.js';
 import { createSecurity, ROBOT } from './security.js';
 
 // Tuning lives in docs/physics.md. Keep the two in step.
 const DT = 1/120, EPS = 1e-7;
+// Exit sequence in fixed ticks: 550 ms half-turn, settle, 600 ms slide.
+// A single reversible clock keeps both halves together during the turn.
+const TURN_TICKS = 66, SLIDE_START = TURN_TICKS + 8, SLIDE_TICKS = 72;
+const eased = t => t<=0 ? 0 : t>=1 ? 1 : t*t*(3-2*t);
 const G = 15, JUMP = 5.4, RUN = 5, GROUND_ACCEL = 32, AIR_ACCEL = 4, LAND_SPEED = 2;
 // Free cube: Coulomb ground friction, restrained bounce above a threshold, light air drag.
 const FRICTION = 0.8, RESTITUTION = 0.2, BOUNCE_SPEED = 1, IMPACT_SPEED = 1, AIR_DRAG = 0.1, SETTLE_RATE = 8;
@@ -109,7 +114,7 @@ const isGrate=s=>s.surface==='grate';
 // options.arrival: run the lifts (docs/physics.md "Lifts"). Off by default, so fixtures start
 // on the deck at spawn with every lift idle and its cab floor a static solid.
 export function createSimulation(level, options={}) {
-  const {pad,door,cell:seed,button}=level;
+  const {pad,door,cell:seed,stations}=level;
   // A hinged host (Breach: B). At rest (swingFraction 0) its first pose is the host; with the cell
   // on the pad it swings (over swing.time s) to its second pose, and back when the cell is taken.
   // Only a pose it rests in is a solid (and a host): mid-swing neither is, and a portal on a pose
@@ -120,7 +125,15 @@ export function createSimulation(level, options={}) {
   const lifts=options.arrival&&level.lifts?level.lifts:null;
   // With lifts running the player starts (and recovers) in the arrival cab.
   const spawn=lifts?{...level.spawn,position:[...lifts.arrival.floor]}:level.spawn;
-  const fixed=lifts?level.solids.filter(s=>s.id!==lifts.arrival.solid&&s.id!==lifts.exit.solid):level.solids;
+  const intact=lifts?level.solids.filter(s=>s.id!==lifts.arrival.solid&&s.id!==lifts.exit.solid):level.solids;
+  let fixed=intact;
+  const broken=[];
+  function breakCover(box){
+    broken.push(box.id);
+    fixed=fixed.filter(s=>s!==box);
+    solids=solids.filter(s=>s!==box);
+    event('coverBreak',box.id,box.min.map((v,i)=>(v+box.max[i])/2));
+  }
   // The cell's side windows stand 6.6 mm proud of its 0.6 m shell (src/chamber/props.js).
   const local=[seed.size*.511,seed.size/2,seed.size*.511];
   const cellHalf=q=>halfExtents(q,local);
@@ -130,7 +143,14 @@ export function createSimulation(level, options={}) {
   const robotDefs=level.robots??[];
   const upOf=b=>new Vector3(0,1,0).applyQuaternion(b.q).y;
   const headingOf=b=>{const f=new Vector3(0,0,-1).applyQuaternion(b.q);return Math.atan2(-f.x,-f.z);};
-  const hatch=level.dispenser, tube=level.solids.find(s=>s.id==='dispenser.tube');
+  let button=level.button, hatch=level.dispenser, tube=byId('dispenser.tube');
+  function selectStation(){
+    if(!stations) return;
+    const station=stations[boss.station];
+    button=station.button;
+    hatch=station.dispenser;
+    tube=byId(station.tubeId);
+  }
   const leafDepth=door.leafDepth ?? door.depth;
   const water=level.triggers.find(t=>t.kind==='hazard');
   const exit=level.triggers.find(t=>t.kind==='exit');
@@ -141,8 +161,8 @@ export function createSimulation(level, options={}) {
   bounds.min[1]=Math.max(bounds.min[1],-3);
   let player,cell,bots=[],yaw,pitch,held,heldThrough,yawOffset,trapped,tick,slots,events,sequence=0,revision=0;
   let fieldIn=null; // the ion field the player is in, to announce each pass once
-  let swingFraction=0,powered,padDepth,doorFraction,won,support,solids,dispenser,entered,releasedAt,cabs,replay=false;
-  const emitters=level.emitters??[], receivers=level.receivers??[], pourers=level.pourers??[], launchers=level.launchers??[];
+  let swingFraction=0,powered,padDepth,doorTicks,doorFraction,won,support,solids,dispenser,entered,releasedAt,cabs,replay=false;
+  const emitters=level.emitters??[], receivers=(level.receivers??[]).map(r=>({...r,lit:false})), pourers=level.pourers??[], launchers=level.launchers??[];
   let beams,contact,clearFor,touching,taps,paint,paintEpoch=0,seedRand,drainedLink=0,died=false; // died: a death this tick; the cell goes back to the dispenser at the end of it
 
   // Security units and checkpoints (chamber 3; src/sim/security.js). A death puts the player back
@@ -153,6 +173,7 @@ export function createSimulation(level, options={}) {
   // shots stop at it. Beams, paint and bolts pass.
   const fields=level.fields??[];
   let checkpoint=null;
+  const boss=level.boss&&createBoss(level.boss,{event,segmentBox,breakCover,stations});
   const security=createSecurity(level,{event,blocked:(a,b)=>{
     const o=v(a), d=v(b).sub(o);
     return [...solids,...blockers().filter(x=>x.movable)].some(s=>!isGrate(s)&&sweep(o,d,[0,0,0],s));
@@ -163,7 +184,9 @@ export function createSimulation(level, options={}) {
     yaw=at.yaw; pitch=0; player.q.copy(orientation(yaw,pitch));
   }
   function reset(){
-    checkpoint=null; security.reset();
+    fixed=intact; broken.length=0;
+    checkpoint=null; security.reset(); boss?.reset(); selectStation();
+    for(const r of receivers) r.lit=false;
     respawn(); held=false; heldThrough=null;
     bots=robotDefs.map(def=>Object.assign(body([def.position[0],def.position[1]+ROBOT.half[1],def.position[2]]),
       {id:def.id,def,local:ROBOT.half,tipK:3/(4*ROBOT.half[0]**2+4*ROBOT.half[1]**2),knocked:!!def.down,lost:false}));
@@ -175,7 +198,7 @@ export function createSimulation(level, options={}) {
     cell={...body(seed.position),phase:'free'}; slots=[null,null]; events=[];
     beams=[]; contact=clearFor=0; touching=false; paint=new Map(); paintEpoch++; seedRand=1; drainedLink=0; died=false;
     taps=pourers.map(def=>({def,acc:0,next:0,blobs:[],poured:0,wx:0,wz:0}));
-    tick=support=padDepth=doorFraction=swingFraction=0; won=powered=false; fieldIn=null;
+    tick=support=padDepth=doorTicks=doorFraction=swingFraction=0; won=powered=false; fieldIn=null;
     dispenser={state:'ready',elapsed:0,hatch:0,blocked:false}; entered=0;
     // A stocked chamber starts with its cell held up in the tube; the button lets it down.
     if(seed.stocked&&hatch){const [x,y,z]=hatch.position;cell={...body([x,y+CRADLE+local[1],z]),phase:'tube'};dispenser.state='stocked';}
@@ -193,10 +216,10 @@ export function createSimulation(level, options={}) {
   }
   function snapshot(){
     return {tick,player:{...describe(player),yaw,pitch},eye:{position:eye().toArray(),quaternion:player.q.toArray()},
-      cell:cell&&{...describe(cell),phase:cell.phase},held:!!held&&held===cell,holding:held?held.id??seed.id:null,slots:slots.slice(),padDepth,powered,doorFraction,swingFraction,won,
+      cell:cell&&{...describe(cell),phase:cell.phase},held:!!held&&held===cell,holding:held?held.id??seed.id:null,slots:slots.slice(),padDepth,powered,doorTurn:eased(doorTicks/TURN_TICKS),doorFraction,swingFraction,won,
       beams,contact:touching?contact:0,lit:receivers.filter(r=>r.lit).map(r=>r.id),paintEpoch,blobs:blobList(),
       dispenser:{...dispenser},lifts:{arrival:liftState('arrival'),exit:liftState('exit')},events:events.slice(),
-      shock:security.shock,robots:security.view().map((u,i)=>({...u,...describe(bots[i]),held:bots[i]===held,knocked:bots[i].knocked})),checkpoint:checkpoint?.id??null};
+      ...(boss && {boss:{...boss.view(),broken:broken.slice()}}),shock:Math.max(security.shock,boss?.shock??0),robots:security.view().map((u,i)=>({...u,...describe(bots[i]),held:bots[i]===held,knocked:bots[i].knocked})),checkpoint:checkpoint?.id??null};
   }
   function liftState(id){
     const {phase,t}=cabs[id], {offset,doors}=liftPose(phase,t);
@@ -277,7 +300,8 @@ export function createSimulation(level, options={}) {
     if(held){event('blocked','player',o,{slot});shot('blocked',o,null);return;}
     const stops=[...blockers(),...fields]; // a shot ends at an EF
     // B's slab is wall for a shot (a host's own solid is in the level, not a blocker)
-    const lv=swing?{...level,solids:[...level.solids,...swingBoxes()]}:level;
+    const walls=broken.length?level.solids.filter(s=>!broken.includes(s.id)):level.solids;
+    const lv=swing||broken.length?{...level,solids:swing?[...walls,...swingBoxes()]:walls}:level;
     const hit=raycast(lv,o.toArray(),d.toArray(),stops);
     const point=hit?hit.point:o.clone().addScaledVector(d,50).toArray(), normal=hit?[...hit.normal]:null;
     if(hit&&fields.includes(hit.solid)){event('invalid','player',point,{slot,normal,field:hit.solid.id});shot('rejected',point,normal,{field:hit.solid.id});return;}
@@ -397,6 +421,7 @@ export function createSimulation(level, options={}) {
           roll=upright.clone().invert().multiply(b.q).toArray();
           b.q.copy(upright);
         } else extent=halfOf(b);
+        if(boss&&b===cell){b.entry=a.host.id; b.transferred=c.host.id;}
         event('transfer',isPlayer?'player':b.id??seed.id,b.p,{slot:o,...(roll&&{roll})});
         // Track which opening the player sees a held cube through.
         if(held&&(isPlayer||b===held)){
@@ -523,7 +548,7 @@ export function createSimulation(level, options={}) {
     return solids.some(s=>sweep(from,d,[0,0,0],s));
   }
   function pressButton(){
-    if(!button) return false;
+    if(!button || (stations && boss.dead)) return false;
     const cap=v(button.position), e=eye(), delta=cap.clone().sub(e), ray=look();
     if(delta.length()>button.reach || ray.dot(delta)<=0 || delta.clone().cross(ray).length()>.35 ||
        sightBlocked(e,cap)) return false;
@@ -535,7 +560,18 @@ export function createSimulation(level, options={}) {
   }
   function use(){
     if(pressButton()) return;
-    if(held){release();return;}
+    if(held){
+      // In Overload the tool launches the cube on a deliberate use. An
+      // involuntary release still uses the ordinary carry momentum.
+      const launch=boss&&held===cell, through=heldThrough;
+      release();
+      if(launch){
+        let dir=look().toArray();
+        if(through!==null&&slots.every(Boolean)) dir=mapVector(slots[1-through].pose,slots[through].pose,dir);
+        cell.velocity.fromArray(dir).multiplyScalar(14);
+      }
+      return;
+    }
     // the nearest carryable in reach along the line of sight: the cell or a robot
     const e=eye(), ray=look();
     let pick=null, best=Infinity;
@@ -549,7 +585,7 @@ export function createSimulation(level, options={}) {
     // a live robot that has the player in sight won't be caught: come at it from behind
     if(pick.def&&security.sees(bots.indexOf(pick),target())){event('refused',pick.id,pick.p);return;}
     // Leave the recessed plate: the sweep ignores solids a body already overlaps.
-    if(pick===cell){ if(support) cell.p.y+=padDepth; support=0; }
+    if(pick===cell){ if(boss) cell.transferred=false; if(support) cell.p.y+=padDepth; support=0; }
     held=pick; heldThrough=null; trapped=-HOLD.grace; pick.grounded=false; pick.tipping=null; pick.spin=null;
     // Keep whichever face is nearest the player: the cell looks the same every quarter turn.
     const f=new Vector3(0,0,-1).applyQuaternion(pick.q), r=new Vector3(1,0,0).applyQuaternion(pick.q);
@@ -614,12 +650,20 @@ export function createSimulation(level, options={}) {
   }
   // A cube must go (water, lost, replacement). Its body is removed at once.
   function trigger(reason){
+    // A stocked or descending cell is already in the dispenser. Removing it
+    // on death would leave the delivery state machine pointing at a null body.
+    if(reason==='death' && cell?.phase==='tube') return;
     const had=!!cell;
     if(cell){
       if(held===cell){held=false;heldThrough=null;}
       event('dissolve',seed.id,cell.p,{quaternion:cell.q.toArray(),reason});
       if(reason!=='replace'&&reason!=='death') event('lost',seed.id,cell.p,{reason});
       cell=null; support=0;
+    }
+    if(stations && boss.dead){
+      dispenser.hatch=0;
+      setState('offline');
+      return;
     }
     // Without a dispenser a new cell appears at its seed position at once.
     if(!hatch){cell={...body(seed.position),phase:'free'};event('respawnCell',seed.id,cell.p);return;}
@@ -747,8 +791,15 @@ export function createSimulation(level, options={}) {
         if(drenched[b.kind]!==tick){drenched[b.kind]=tick;event('drenched','player',b.p,{coat:b.kind});}
       }
     }
+    // Most drops move a few centimetres while the room spans many metres.
+    // Reject distant solids before the slab sweep, keeping its -EPS time margin.
+    const {x,y,z}=b.p, pad=EPS*(1+Math.max(Math.abs(step.x),Math.abs(step.y),Math.abs(step.z)));
+    const x0=x+Math.min(0,step.x)-pad, x1=x+Math.max(0,step.x)+pad;
+    const y0=y+Math.min(0,step.y)-pad, y1=y+Math.max(0,step.y)+pad;
+    const z0=z+Math.min(0,step.z)-pad, z1=z+Math.max(0,step.z)+pad;
     let hit=null;
     for(const box of solids){
+      if(box.min[2]>z1||box.max[2]<z0||box.min[0]>x1||box.max[0]<x0||box.min[1]>y1||box.max[1]<y0) continue;
       const h=sweep(b.p,step,[0,0,0],box);
       if(!h) continue;
       if(isGrate(box)){ b.screened=true; continue; }
@@ -769,7 +820,7 @@ export function createSimulation(level, options={}) {
   // ---------- beams ----------
   function traceBeams(){
     beams=[]; touching=false;
-    for(const r of receivers) r.lit=false;
+    for(const r of receivers) if(!r.latch) r.lit=false;
     const cellBox=cell?.phase==='free'?(()=>{const h=cellHalf(cell.q);return {id:seed.id,min:xyz.map((k,i)=>cell.p[k]-h[i]),max:xyz.map((k,i)=>cell.p[k]+h[i])};})():null;
     const body={min:xyz.map((k,i)=>player.p[k]-dims[i]),max:xyz.map((k,i)=>player.p[k]+dims[i])};
     for(const e of emitters){
@@ -903,6 +954,18 @@ export function createSimulation(level, options={}) {
       for(const i of [0,1]) if(slots[i]){slots[i]=null;event('closed','player',player.p,{slot:i,field:f.id});}
       event('fieldCleared',f.id,player.p);
     }
+    // Check the unheld projectile before the dispenser advances. A hit can
+    // cancel the shield and the next cell follows the normal replacement cycle.
+    if(boss&&!died){
+      if(boss.step(DT,player.p,dims,solids)){
+        if(held) release();
+        const from=lastSight();
+        respawn(); died=true; event('shocked','player',player.p,{from,by:'boss'});
+      }else if(cell?.phase==='free'&&held!==cell&&boss.impact(cell)){
+        selectStation();
+        trigger('boss');
+      }
+    }
     // security units: bolts land on the eye's level, a hand under it (the held cell sits there)
     if(security.step(DT,target())){
       if(held) release();
@@ -911,7 +974,7 @@ export function createSimulation(level, options={}) {
       respawn(); died=true; security.calm(); event('shocked','player',player.p,{from,by});
     }
     // Power needs every source the room has: the pad (if any) and every beam receiver.
-    const want=(!pad||support>=12)&&receivers.every(r=>r.lit);
+    const want=(!boss||boss.dead)&&(!pad||support>=12)&&receivers.every(r=>r.lit);
     if(powered!==want){
       powered=want;event(powered?'powered':'unpowered',(pad??receivers[0]??door).id,(pad??receivers[0]??door).position);
     }
@@ -919,7 +982,7 @@ export function createSimulation(level, options={}) {
     const padLive=!!pad&&support>=12;
     if(pad) padDepth=clamp(padDepth+(padLive?1:-1)*DT*.3,0,.04);
     if(swing){
-      swingFraction=clamp(swingFraction+(padLive?1:-1)*DT/swing.time,0,1);
+      swingFraction=clamp(swingFraction+((swing.needsPower?powered:padLive)?1:-1)*DT/swing.time,0,1);
       for(const i of [0,1]){
         const k=swingHosts.indexOf(slots[i]?.host.id);
         if(k>=0&&swingFraction!==k){slots[i]=null;event('closed','player',player.p,{slot:i,swing:swing.id});}
@@ -928,12 +991,16 @@ export function createSimulation(level, options={}) {
     if(onPad){cell.p.y=pad.position[1]+lift-padDepth;cell.velocity.set(0,0,0);}
     const blocked=[player,cell,...bots].some(b=>b&&Math.abs(b.p.x-door.position[0])<door.width/2+.31&&
       Math.abs(b.p.z-door.position[2])<leafDepth/2+.31);
-    if(powered||!blocked)doorFraction=clamp(doorFraction+(powered?1:-1)*DT*1.5,0,1);
+    if(powered||!blocked){
+      doorTicks=clamp(doorTicks+(powered?1:-1),0,SLIDE_START+SLIDE_TICKS);
+      doorFraction=eased((doorTicks-SLIDE_START)/SLIDE_TICKS);
+    }
     dispense();
     if(!won&&inside(player.p,exit)){won=true;event('won',exit.id,player.p);}
     // a death resets the room: the cell goes back to its dispenser, both portals close and the floors are wiped (the
     // tubes keep pouring, so linked paint builds up again; a new paintEpoch clears the renderer)
     if(died){
+      boss?.recover();
       died=false; trigger('death'); paint=new Map(); paintEpoch++; drainedLink=0;
       for(const tap of taps) tap.blobs.length=0; // paint in flight goes too: nothing lands after the wipe
       for(const i of [0,1]) if(slots[i]){slots[i]=null;event('closed','player',player.p,{slot:i,death:true});}

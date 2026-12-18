@@ -68,7 +68,7 @@ export function createService(chamber, level, { loadModel } = {}) {
     // face so it does not display the atlas as a single image.
     const backing = new THREE.Mesh(backingGeo,trim);
     backing.name = 'service.panelBacking';
-    backing.position.set(0,0.12,0);
+    backing.position.set(0,-0.04,0);
     backing.castShadow = backing.receiveShadow = true;
     panel.add(backing);
     return panel;
@@ -92,14 +92,8 @@ export function createService(chamber, level, { loadModel } = {}) {
   const dummy = new THREE.Object3D();
 
   function install(armSource, panelSource) {
-    // Wall panels are stationary and partly recessed into the mounting bed.
-    for (const z of [-2.02,-0.03,1.94]) {
-      const panel = backedPanel(panelSource);
-      panel.name = 'service.backingPanel';
-      panel.position.set(0,0.17,z);
-      panel.scale.setScalar(2.5);
-      wallMount.add(panel);
-    }
+    // The two moving covers are the only panel faces. The mounting bed
+    // remains exposed between them.
     for (let i=0;i<2;i++) {
       const assembly = new THREE.Group();
       assembly.name = 'service.rig' + i;
@@ -108,7 +102,14 @@ export function createService(chamber, level, { loadModel } = {}) {
       root.add(assembly);
       const arm = clone(armSource);
       arm.name = 'service.arm';
-      arm.traverse(o => { if(o.isMesh) { o.castShadow = o.receiveShadow = true; o.frustumCulled = false; } });
+      arm.traverse(o => {
+        if (!o.isMesh) return;
+        // The source platform and glass are replaced by the moving cover.
+        // Keep the linkage mesh and its skin bones.
+        if (o.name === 'Object_11' || o.name === 'Object_12') o.visible = false;
+        o.castShadow = o.receiveShadow = true;
+        o.frustumCulled = false;
+      });
       assembly.add(arm);
       const base = arm.getObjectByName('arm_192_baseZ_06');
       const tip = arm.getObjectByName('arm_192_tip_011');
@@ -165,7 +166,7 @@ export function createService(chamber, level, { loadModel } = {}) {
       r.assembly.getWorldQuaternion(invQ).invert();
       localQ.copy(invQ).multiply(rotation).multiply(invQ.clone().invert());
       // The hatch catches on its retainer, then springs back on its hinge.
-      r.hinge.position.copy(scratch).add(offset.set(0,0.36,-0.82).applyQuaternion(localQ));
+      r.hinge.position.copy(scratch).add(offset.set(0,0.45,-0.82).applyQuaternion(localQ));
       r.hinge.quaternion.copy(localQ).multiply(q.setFromAxisAngle(Z,0.025*(strain-release)))
         .multiply(q.setFromAxisAngle(X,-(i ? 0.12 : 0.22)-0.15*(strain-release)-0.04*Math.sin(decay*26)*Math.exp(-decay*5)));
     }

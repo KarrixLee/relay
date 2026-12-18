@@ -175,7 +175,8 @@ export const level = {
   // round the cab below it (both render only).
   lifts: {
     arrival: { id: 'lift.arrival', floor: [2, 0, 9], size: [2, 2], door: -1, solid: 'lift.arrival.floor', throat: 3 },
-    exit: { id: 'lift.exit', floor: [-5, 2, -11.75], size: [2, 2.5], door: 1, solid: 'lift.exit.floor', throat: 0.6, well: 0.4 },
+    // The rear half metre of the platform carries the lift machinery.
+    exit: { id: 'lift.exit', floor: [-5, 2, -11.75], size: [2, 2.5], rearClearance: 0.5, door: 1, solid: 'lift.exit.floor', throat: 0.6, well: 0.4 },
   },
   spawn: { id: 'spawn', position: [2, 0, 6.5], yaw: 0 },
   // stocked: the run starts with the cell held up in the dispenser tube; the button lets it down
