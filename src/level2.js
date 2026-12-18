@@ -246,5 +246,10 @@ export const level = {
       { n: [0, 1, 0], path: [[-5.45, 0, -12.3], [-5.45, 0, -13.5], [-9.55, 0, -13.5]] },
       { n: [1, 0, 0], path: [[-10, 0.45, -13.5], [-10, 3.85, -13.5], [-10, 3.85, -6.9]] }, // straight runs only: up, then across
     ] },
+  // Launch pad on the landing (one way: there is none on the deck). Stepping on it throws the
+  // player (and a held cell) on a fixed arc back over the pit: position = pad centre on the floor,
+  // target = where the feet come down, time = seconds in the air (1.1 s keeps the head under the
+  // B-to-receiver beam). Render: src/chamber/launchPad.js.
+  launchers: [{ id: 'launch.back', position: [6.2, 0, -12], radius: 0.75, target: [6.2, 0, -0.6], time: 1.1 }],
   door: { id: 'door', position: [0, 2.2, -20.25], width: 2, height: 3, depth: 0.5, leafDepth: 0.12, normal: [0, 0, 1] },
 };

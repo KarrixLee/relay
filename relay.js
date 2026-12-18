@@ -11,6 +11,7 @@ import { createLockdown } from './src/chamber/lockdown.js';
 import { createSpace } from './src/chamber/space.js';
 import { createBreachProps } from './src/chamber/breachProps.js';
 import { createSwing } from './src/chamber/swing.js';
+import { createLaunchPads } from './src/chamber/launchPad.js';
 import { createBeamEffects } from './src/fx/beam.js';
 import { createPaintEffects } from './src/fx/paint.js';
 import { createScreenEffects } from './src/fx/screen.js';
@@ -106,6 +107,7 @@ const chamber = isSpillway ? createChamber(scene, level, { renderer }) : isLockd
 const space = isSpillway || isLockdown ? IDLE : createSpace(scene, level, { renderer, low });
 const breachProps = isSpillway || isLockdown ? IDLE : createBreachProps(scene, level, { renderer, low, materials: chamber.materials, chamber });
 const swing = level.swing ? createSwing(scene, level, { materials: chamber.materials, low }) : IDLE;
+const launchPads = level.launchers ? createLaunchPads(scene, level, { materials: chamber.materials, low }) : IDLE;
 const dispenser = level.dispenser ? createDispenser(level, { low, materials: chamber.materials }) : IDLE;
 const lifts = isSpillway ? createLifts(level, { low, materials: chamber.materials }) : IDLE;
 // Every chamber shows the level board (src/chamber/signage.js SIGNS); Spillway's chamber builds its own.
@@ -336,6 +338,7 @@ function frame(now) {
   space.update(state, frameInfo, camera);
   breachProps.update(state, frameInfo, camera);
   swing.update(state, frameInfo);
+  launchPads.update(state, frameInfo);
   beam.update(state, frameInfo, camera);
   paint.update(state, frameInfo);
   views.render(state, frameInfo);

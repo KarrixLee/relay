@@ -319,3 +319,20 @@ test('breach: a linked portal on C drains the orange pool in the sump; it pools 
   c.tick({}, 300);
   assert.ok(c.events.slice(back).some(e => e.kind === 'paint' && e.sourceId === 'sump.C'), 'pools again');
 });
+
+test('breach: the launch pad on the landing throws the player (and a held cell) back over the pit; there is none back', () => {
+  const c = enter(level);
+  paintRunway(c);
+  carryOver(c);
+  const [x, , z] = level.launchers[0].position;
+  const from = c.events.length;
+  c.walk(x, z + 1.2);
+  c.aim([x, c.sim.snapshot().eye.position[1], z]);
+  c.tick({moveZ: 1}, 40);
+  const s = c.tick({}, 240);
+  assert.ok(c.events.slice(from).some(e => e.kind === 'launch'), 'launched');
+  assert.ok(!c.events.slice(from).some(e => e.kind === 'fall'), 'cleared the pit');
+  assert.ok(s.player.grounded && s.player.position[2] > -4 && s.player.position[2] < 3, `back on the deck (z ${s.player.position[2].toFixed(2)})`);
+  assert.ok(s.held, 'the cell came along');
+  assert.ok(level.launchers.every(L => L.position[2] < -10), 'pads only on the far side');
+});

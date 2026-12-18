@@ -141,7 +141,7 @@ export function createSimulation(level, options={}) {
   bounds.min[1]=Math.max(bounds.min[1],-3);
   let player,cell,bots=[],yaw,pitch,held,heldThrough,yawOffset,trapped,tick,slots,events,sequence=0,revision=0;
   let swingFraction=0,powered,padDepth,doorFraction,won,support,solids,dispenser,entered,releasedAt,cabs,replay=false;
-  const emitters=level.emitters??[], receivers=level.receivers??[], pourers=level.pourers??[];
+  const emitters=level.emitters??[], receivers=level.receivers??[], pourers=level.pourers??[], launchers=level.launchers??[];
   let beams,contact,clearFor,touching,taps,paint,paintEpoch=0,seedRand,drainedLink=0,died=false; // died: a death this tick; the cell goes back to the dispenser at the end of it
 
   // Security units and checkpoints (chamber 3; src/sim/security.js). A death puts the player back
@@ -847,6 +847,16 @@ export function createSimulation(level, options={}) {
       // Air control only adds speed up to RUN along the wish; it never clamps launch velocity.
       const speed=wish.length(), dir=wish.divideScalar(speed), add=speed-player.velocity.dot(dir);
       if(add>0) player.velocity.addScaledVector(dir,Math.min(add,AIR_ACCEL*DT));
+    }
+    // a launch pad under grounded feet throws the player on its fixed arc (held things come along)
+    if(player.grounded&&!riding) for(const L of launchers){
+      const [x,y,z]=L.position;
+      if(Math.hypot(player.p.x-x,player.p.z-z)>L.radius||Math.abs(player.p.y-dims[1]-y)>.05) continue;
+      const T=L.time, foot=player.p.clone().setY(player.p.y-dims[1]);
+      player.velocity.set((L.target[0]-foot.x)/T,(L.target[1]-foot.y)/T+G*T/2,(L.target[2]-foot.z)/T);
+      player.grounded=false;
+      event('launch',L.id,L.position,{target:L.target,time:T});
+      break;
     }
     if(!ride()) move(player);
     if(held) carry();
