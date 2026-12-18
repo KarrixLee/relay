@@ -381,7 +381,7 @@ export function createBlockout(scene, level, { renderer, low = false, loadTextur
         for (const m of [padGlow, cellGlow]) { m.emissive.copy(live ? POWERED : IDLE); m.emissiveIntensity = live ? 3 : 1.5; }
         const breathe = pad.step(live, dt);
         if (live) padGlow.emissiveIntensity = 2.6 + 1.6 * breathe;
-        stepTrail(trail, live, dt);
+        stepTrail(trail, live, dt, 2.5); // 20 dots, lit in about half a second
       }
       if (snapshot.powered != null && snapshot.powered !== powered) {
         powered = snapshot.powered;

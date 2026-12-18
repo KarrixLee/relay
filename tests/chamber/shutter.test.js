@@ -25,3 +25,10 @@ test('the shutter covers its host shut and clears it open', () => {
   }
   s.dispose();
 });
+
+test('the pad trail in Breach runs straight: every leg along one axis', async () => {
+  const { level } = await import('../../src/level2.js');
+  for (const { path } of level.shutter.trail)
+    for (let i = 1; i < path.length; i++)
+      assert.equal(path[i].filter((v, k) => Math.abs(v - path[i - 1][k]) > 1e-9).length, 1, `leg ${i} of ${JSON.stringify(path)}`);
+});

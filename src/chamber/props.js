@@ -332,9 +332,10 @@ function buildIndicators(level, mats, glow) {
 // Sequence speeds in dots per second: a quick travelling switch-on, a slightly quicker fade-out.
 const TRAIL_ON_RATE = 16, TRAIL_OFF_RATE = 22;
 // Advance a trail's light-up sequence towards all on (powered) or all off.
-export function stepTrail(trail, powered, dt) {
+// speed: a multiplier on the dots-per-second rates (a long trail can light quicker)
+export function stepTrail(trail, powered, dt, speed = 1) {
   const p = trail.uniforms.uProgress, target = powered ? trail.count : 0;
-  p.value = target > p.value ? Math.min(target, p.value + TRAIL_ON_RATE * dt) : Math.max(target, p.value - TRAIL_OFF_RATE * dt);
+  p.value = target > p.value ? Math.min(target, p.value + TRAIL_ON_RATE * speed * dt) : Math.max(target, p.value - TRAIL_OFF_RATE * speed * dt);
   trail.uniforms.uHead.value = target > p.value ? 1 : 0;
 }
 

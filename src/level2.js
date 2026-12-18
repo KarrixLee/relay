@@ -216,7 +216,7 @@ export const level = {
   // box), so they are not drawn there (spawn is the chamber's busiest view)
   shutter: { id: 'shutter.B', host: 'B', hiddenFrom: { min: [-2.5, -3, 14], max: [2.5, 10, 25] }, trail: [
     { n: [0, 1, 0], path: [[-7.45, 0, -12.3], [-9.55, 0, -12.3]] },
-    { n: [1, 0, 0], path: [[-10, 0.45, -12.1], [-10, 3.85, -9.95]] },
+    { n: [1, 0, 0], path: [[-10, 0.45, -12.3], [-10, 3.85, -12.3], [-10, 3.85, -9.95]] }, // straight runs only: up, then across
   ] },
   door: { id: 'door', position: [0, 2.2, -20.25], width: 2, height: 3, depth: 0.5, leafDepth: 0.12, normal: [0, 0, 1] },
 };
