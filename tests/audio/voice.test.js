@@ -54,3 +54,13 @@ test('spatial: ceiling speakers 7 m apart under every ceiling, and the nearest o
   const n = nearest(sp, ear);
   assert.ok(Math.hypot(n[0] - ear[0], n[2] - ear[2]) < 4 && n[1] < 4, 'the corridor speaker, not the hall');
 });
+
+test('a glitching line stutters before it starts and steps its pitch, within a narrow band', async () => {
+  const {glitchPlan} = await import('../../src/audio/voice.js');
+  assert.deepEqual(glitchPlan(2, 0, 1), {stutters: [], lead: 0, rates: []});
+  const p = glitchPlan(2, 1, 7);
+  assert.equal(p.stutters.length, 3);
+  assert.ok(Math.abs(p.lead - 0.39) < 1e-9);
+  assert.ok(p.rates.length >= 11 && p.rates.every(([, r]) => r >= 0.88 && r <= 1.12));
+  assert.deepEqual(glitchPlan(2, 1, 7), p, 'the same line always breaks the same way');
+});

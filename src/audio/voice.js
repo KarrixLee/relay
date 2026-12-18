@@ -24,6 +24,17 @@ export function dropouts(seconds, rate, seed) {
   for (let i = 0; i < n; i++) { const at = 0.3 + rnd() * Math.max(0, seconds - 0.6); out.push([at, 0.04 + rnd() * 0.09]); }
   return out.sort((a, b) => a[0] - b[0]);
 }
+// A glitching line's plan: the first 0.11 s repeated (stutters: start times), the line itself after
+// lead seconds, and hard pitch steps every 0.18 s ([seconds into the line, playback rate]).
+export function glitchPlan(seconds, glitch, seed) {
+  if (!glitch) return { stutters: [], lead: 0, rates: [] };
+  let s = seed >>> 0 || 1;
+  const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+  const stutters = Array.from({ length: 1 + Math.round(glitch * 2) }, (_, i) => i * 0.13);
+  const rates = [];
+  for (let at = 0; at < seconds; at += 0.18) rates.push([at, 1 + (rnd() - 0.5) * 0.24 * glitch]);
+  return { stutters, lead: stutters.length * 0.13, rates };
+}
 // Ceiling speakers: points 7 m apart over every ceiling solid's underside (level.speakers wins).
 export function speakersOf(level) {
   if (level.speakers) return level.speakers;
@@ -91,26 +102,36 @@ export function createVoice(level, { base = 'assets/relay/voice/', preset } = {}
 
   function stop() {
     if (!current) return;
-    try { current.src.stop(); } catch {}
+    for (const src of [current.src, ...current.stutter]) try { src.stop(); } catch {}
     const t = ctx.currentTime;
     gate.gain.cancelScheduledValues(t); gate.gain.setValueAtTime(1, t);
     current = null;
   }
-  function play(id) {
+  // glitch (0..1): a failing voice. The first syllable stutters, the pitch jumps in hard steps and
+  // the line drops out more often.
+  function play(id, glitch = 0) {
     const buf = clips.get(id);
     if (!buf) return null;
     stop();
     wake();
     at(speaker, nearest(speakers, ear) ?? [ear[0], ear[1] + 2, ear[2]]); // the speaker over you when the line starts
-    const t = ctx.currentTime + .05, len = buf.duration;
+    const plan = glitchPlan(buf.duration, glitch, hash(id));
+    const t0 = ctx.currentTime + .05, t = t0 + plan.lead, len = buf.duration + plan.lead;
+    const stutter = plan.stutters.map((at) => {
+      const s = new AudioBufferSourceNode(ctx, { buffer: buf });
+      s.connect(hp);
+      s.start(t0 + at, 0, 0.11);
+      return s;
+    });
     const src = new AudioBufferSourceNode(ctx, { buffer: buf });
+    for (const [at, rate] of plan.rates) src.playbackRate.setValueAtTime(rate, t + at);
     src.connect(hp);
     src.start(t);
-    for (const [at, dur] of dropouts(len, P.dropouts, hash(id))) {
+    for (const [at, dur] of dropouts(len - plan.lead, P.dropouts + 6 * glitch, hash(id))) {
       gate.gain.setValueAtTime(1, t + at); gate.gain.linearRampToValueAtTime(0.08, t + at + 0.008);
       gate.gain.setValueAtTime(0.08, t + at + dur); gate.gain.linearRampToValueAtTime(1, t + at + dur + 0.01);
     }
-    current = { src };
+    current = { src, stutter };
     src.onended = () => { if (current?.src === src) current = null; };
     return len;
   }

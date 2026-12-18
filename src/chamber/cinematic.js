@@ -627,7 +627,8 @@ function collapse(low,calm){
   reset();
   return {group,reset,
     get shake(){return calm?0:Math.min(1.4,quake+rumble);},
-    // escape: seconds left (null before the core dies); age: seconds since it died; player: Vector3
+    jolt(v){quake=Math.min(1.4,quake+v);},
+    // escape: seconds left (null until the escape starts); age: seconds since it started; player: Vector3
     update(escape,age,player,camera,won,dt,realDt,pulse){
       clock+=dt;
       puffMat.uniforms.time.value=clock;
@@ -637,13 +638,13 @@ function collapse(low,calm){
       quake*=Math.exp(-realDt*7);
       const live=escape!=null&&escape>0&&!won;
       rumble=live?.18+.22*THREE.MathUtils.clamp(1-escape/10,0,1):Math.max(0,rumble-realDt*.4);
-      sign.visible=escape!=null&&age>.8;
-      haloMat.uniforms.power.value=sign.visible?Math.min(1,(age-.8)*2):0;
-      if(live&&player&&age>.8&&(spawnIn-=dt)<=0){
+      sign.visible=escape!=null&&age>.2;
+      haloMat.uniforms.power.value=sign.visible?Math.min(1,(age-.2)*2):0;
+      if(live&&player&&age>.3&&(spawnIn-=dt)<=0){
         camera?.getWorldDirection(look);
         look.y=0;if(look.lengthSq()<1e-6)look.set(0,0,-1);look.normalize();
-        spawn(player,look,firstHero&&age>1);
-        if(age>1)firstHero=false;
+        spawn(player,look,firstHero&&age>.5);
+        if(age>.5)firstHero=false;
         const k=THREE.MathUtils.clamp(1-escape/10,0,1);
         spawnIn=(low?1.6:1)*THREE.MathUtils.lerp(.2,.065,k)*(.6+.8*rnd());
       }
@@ -685,34 +686,6 @@ function collapse(low,calm){
     }};
 }
 
-// The escape clock on the top bar: red digits, brighter in the last three seconds.
-function countdown(){
-  if(typeof document==='undefined')return {set(){},dispose(){}};
-  const el=document.createElement('div');
-  el.setAttribute('aria-hidden','true');
-  el.style.cssText='position:fixed;left:0;right:0;top:1.6vh;z-index:5;pointer-events:none;text-align:center;display:none;'+
-    'font:600 1.5vh/1 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.5em;color:#ff5a3c;text-shadow:0 0 12px rgba(255,40,20,.7)';
-  const label=document.createElement('div');label.textContent='STRUCTURAL FAILURE · REACH THE LIFT';
-  const digits=document.createElement('div');
-  digits.style.cssText='font-size:6.2vh;letter-spacing:.06em;margin-top:.8vh;font-variant-numeric:tabular-nums;transition:transform .12s';
-  el.append(label,digits);
-  document.body.append(el);
-  let last='';
-  return {set(sec){
-    const text=sec==null?'':sec.toFixed(2).padStart(5,'0');
-    if(text===last)return;
-    el.style.display=text?'block':'none';
-    if(text&&text.slice(0,2)!==last.slice(0,2)){
-      const urgent=sec<3;
-      digits.style.color=urgent?'#ffd2c8':'#ff3b24';
-      digits.style.textShadow=urgent?'0 0 22px rgba(255,60,30,.95),0 0 4px #fff':'0 0 18px rgba(255,40,20,.75)';
-      digits.style.transform='scale(1.12)';
-      setTimeout(()=>{digits.style.transform='scale(1)';},120);
-    }
-    last=text;digits.textContent=text;
-  },dispose(){el.remove();}};
-}
-
 export function createCinematic(root,m,{low=false,calm=false}={}){
   const sunLight=root.getObjectByName('light.sun');
   const toSun=sunLight.position.clone().sub(sunLight.target.position).normalize();
@@ -728,7 +701,7 @@ export function createCinematic(root,m,{low=false,calm=false}={}){
   const lamps=beacons(m);
   const fall=collapse(low,calm);
   for(const o of [shaft,motes,debris.mesh,rain.mesh,shell,lamps.group,fall.group])if(o)root.add(o);
-  const bars=letterbox(), haze=heat(), clock=countdown();
+  const bars=letterbox(), haze=heat();
   const player=new THREE.Vector3();
   let cam=null;
   let hit=0, lastScorch=0, burnTime=0;
@@ -745,7 +718,7 @@ export function createCinematic(root,m,{low=false,calm=false}={}){
   const warn=new THREE.Color(1,.2,.13);
   const red=new THREE.Color(0xff2a14), dim=new THREE.Color(0x6a2620);
   const sunBase=sunLight.intensity;
-  let time=0, age=-1;
+  let time=0, age=-1, escAt=-1;
   function reset(){
     age=-1;
     glassMat.uniforms.shatter.value=0;
@@ -762,7 +735,7 @@ export function createCinematic(root,m,{low=false,calm=false}={}){
     shaft.material.uniforms.power.value=1;
     lamps.update(time,0,calm,0);
     fall.reset();
-    clock.set(null);
+    escAt=-1;
   }
   return {
     // events: frame events (bossHit with hp 0 starts the finale); dt: game time.
@@ -777,8 +750,10 @@ export function createCinematic(root,m,{low=false,calm=false}={}){
       for(const e of events)if(e.kind==='bossHit'&&e.hp===0&&age<0){age=0;sfx.boom();sfx.shatter(.35);sfx.alarm(1.6);}
       if(age<0){lamps.update(time,0,calm,realDt);return;}
       age+=dt;
-      const escape=snapshot.boss.escape, won=!!snapshot.won;
-      clock.set(won?null:escape);
+      // The escape starts once the explosion has played out (state.boss.escape turns from null to seconds).
+      const escape=snapshot.boss.escape??null, won=!!snapshot.won;
+      if(escape!=null&&escAt<0){escAt=age;fall.jolt(1.3);}
+      const since=escAt<0?-1:age-escAt;
       // Shock front: out to 36 m in one second, fading as it goes.
       const k=Math.min(1,age/1.05);
       shell.visible=k<1;
@@ -790,10 +765,10 @@ export function createCinematic(root,m,{low=false,calm=false}={}){
       // Bars in over 0.7 s, hold, out by 6.5 s (instant under reduced motion).
       const box=calm?(age<5.5?1:0):Math.min(THREE.MathUtils.smoothstep(age,0,.7),1-THREE.MathUtils.smoothstep(age,5.2,6.5));
       bars.set(box);
-      const alarm=THREE.MathUtils.smoothstep(age,1.2,2.6);
+      const alarm=since<0?0:THREE.MathUtils.smoothstep(since,0,.45);
       // Emergency pulse: 1.25 a second (photosensitivity: under 3), a quick rise and a long fall,
       // between 45% and full red, never toward white. Reduced motion holds it steady.
-      const beat=(age*1.25)%1, pulse=calm?1:beat<.1?beat/.1:Math.exp(-(beat-.1)*4);
+      const beat=(Math.max(0,since)*1.25)%1, pulse=calm?1:beat<.1?beat/.1:Math.exp(-(beat-.1)*4);
       const throb=1-.55*alarm*(1-pulse), flare=calm?1.2:.25+1.75*pulse;
       for(const p of points){
         p.light.color.copy(p.color).lerp(red,alarm);
@@ -804,7 +779,7 @@ export function createCinematic(root,m,{low=false,calm=false}={}){
       if(guide)guide.color.copy(guideColor).lerp(red,alarm).multiplyScalar(.35+.65*throb);
       domeLamps?.color.setRGB(1,1,1).lerp(warn,alarm).multiplyScalar(.5+.5*throb);
       if(snapshot.player?.position)player.fromArray(snapshot.player.position);
-      fall.update(escape,age,snapshot.player?.position?player:null,cam,won,dt,realDt,pulse*alarm);
+      fall.update(escape,since,snapshot.player?.position?player:null,cam,won,dt,realDt,pulse*alarm);
       sunLight.intensity=sunBase*(1-.7*alarm);
       shaft.material.uniforms.power.value=1+alarm*.6;
       if(motes)motes.material.uniforms.ember.value=alarm;
@@ -847,7 +822,7 @@ export function createCinematic(root,m,{low=false,calm=false}={}){
       }
     },
     dispose(){
-      bars.dispose();haze.dispose();sfx.dispose();lamps.dispose();fall.dispose();clock.dispose();
+      bars.dispose();haze.dispose();sfx.dispose();lamps.dispose();fall.dispose();
       for(const o of [shaft,motes,debris.mesh,rain.mesh,shell]){
         if(!o)continue;
         o.removeFromParent();o.geometry.dispose();o.material.dispose();

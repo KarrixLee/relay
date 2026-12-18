@@ -103,9 +103,14 @@ test('Overload: the core escalates with each hit, cuts in on a hit, and mocks a 
   assert.equal(story.played.at(-1), 'ov.04.hit1', 'a hit interrupts whatever was playing');
   run(8); s.boss.phase = 'aim'; run(8);
   s.boss = {phase: 'hit', hp: 1}; run(8); s.boss.phase = 'aim'; run(8);
-  s.boss = {phase: 'dead', hp: 0}; run(12);
+  s.boss = {phase: 'dead', hp: 0, escape: null}; run(8);
+  assert.ok(!story.played.some(id => id.startsWith('ov.e')), 'no failure lines before the escape starts');
+  // the escape: each failing line cuts in on its second
+  for (let e = 10; e > 0.5; e -= 0.1) { s.boss.escape = e; run(0.1); }
+  const escape = story.played.filter(id => id.startsWith('ov.e'));
+  assert.deepEqual(escape, ['ov.e1.fail', 'ov.e2.restart', 'ov.e3.lift', 'ov.e4.bye']);
   s.won = true; run(8);
-  for (const id of ['ov.01.arrive', 'ov.02.room', 'ov.b1.hint', 'ov.b4.died', 'ov.b2.file', 'ov.05.hit2', 'ov.b3.why', 'ov.06.dead', 'ov.07.rate', 'ov.08.star'])
+  for (const id of ['ov.01.arrive', 'ov.02.room', 'ov.b1.hint', 'ov.b4.died', 'ov.b2.file', 'ov.05.hit2', 'ov.b3.why', 'ov.06.dead', 'ov.07.rate', 'ov.e1.fail', 'ov.08.star'])
     assert.ok(story.played.includes(id), id + ' in ' + story.played.join());
   const main = STORY[overload.id].lines.map(l => l.id), at = story.played.filter(id => main.includes(id)).map(id => main.indexOf(id));
   assert.deepEqual(at, [...at].sort((a, b) => a - b), 'main lines in order');

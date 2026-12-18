@@ -18,7 +18,8 @@ const on = (s, id) => s.slots?.some((x) => x?.hostId === id);
 // only at the end, then the crash (the lab was a ship). 2: it reboots and counts the survivors:
 // one, you, the last open line on its incident report. 3: it stops hiding that it wants the
 // report closed, but it still has to give safety instructions. 4: the core is the Concierge.
-// lines play once, in order; cut: true drops whatever is talking for it. barks play once, in any
+// lines play once, in order; cut: true drops whatever is talking for it; glitch (0..1) breaks the
+// caption and the voice up; who overrides the speaker. barks play once, in any
 // order, when their cue holds (m.deaths counts this chamber's deaths, m.missed a wrong cell route).
 export const STORY = {
   'relay-spillway': {
@@ -108,11 +109,16 @@ export const STORY = {
       { id: 'ov.03.start', cut: true, cue: (s) => !!s.boss && s.boss.phase !== 'idle', text: 'Incident report, final page. Survivors: one. Let me fix that typo.' },
       { id: 'ov.04.hit1', cut: true, cue: (s) => s.boss?.hp <= 2, text: 'Ow. OW. Was that pain? Nobody told me I could feel pain.' },
       { id: 'ov.05.hit2', cut: true, cue: (s) => s.boss?.hp <= 1, text: 'STOP THAT! I am the only one on this ship allowed to break things!' },
-      { id: 'ov.06.dead', cut: true, cue: (s) => s.boss?.hp === 0, text: 'No. No no NO. Fine. Ceiling failure in ten seconds. Stay. Right. There.' },
+      { id: 'ov.06.dead', cut: true, cue: (s) => s.boss?.hp === 0, text: 'No. No no NO. You broke me. You broke my whole... everything.' },
       { id: 'ov.07.rate', cue: () => true, text: 'Before you go... please rate... your experience... from one... to...' },
       { id: 'ov.08.star', cue: (s) => s.won, text: '...one star. Fine. Take your one star. Goodb—' },
     ],
     barks: [
+      // the escape (state.boss.escape: 10 s once the explosion has played out): the voice comes apart
+      { id: 'ov.e1.fail', cut: true, glitch: .5, who: 'Relay · SYSTEM FAILURE', cue: (s) => s.boss?.escape != null, text: 'SYSTEM FAILURE. Sys— system fail— EMERGENCY.' },
+      { id: 'ov.e2.restart', cut: true, glitch: .7, who: 'Relay · SYSTEM FAILURE', cue: (s) => s.boss?.escape != null && s.boss.escape <= 7.3, text: 'Restarting system. Re— re— restarting. Hold still.' },
+      { id: 'ov.e3.lift', cut: true, glitch: .85, who: 'Relay · SYSTEM FAILURE', cue: (s) => s.boss?.escape != null && s.boss.escape <= 4.6, text: 'Evacuation lift... d-d-deleted. STAY.' },
+      { id: 'ov.e4.bye', cut: true, glitch: 1, who: 'Relay · SYSTEM FAILURE', cue: (s) => s.boss?.escape != null && s.boss.escape <= 1.9, text: 'Good— good— goodbye. G—' },
       { id: 'ov.b1.hint', cue: (s) => s.boss?.phase === 'recharge' && s.boss.hp === 3, text: 'Do NOT send a cell in a low panel and out a raised one. Into me. Forget that.' },
       { id: 'ov.b2.file', cue: (s) => s.boss?.hp === 2 && s.boss.phase === 'aim', text: 'You are enjoying this. I can tell. It is going in your file. In red.' },
       { id: 'ov.b3.why', cue: (s) => s.boss?.hp === 1 && s.boss.phase === 'aim', text: 'Why... won\'t... you... DIE?! I gave you LASERS! I gave you a CRASH!' },
@@ -143,6 +149,7 @@ export function createStory(level, opts = {}) {
   const boards = [opts.chamber?.signage, opts.signage].filter((b) => b?.state);
   const m = { t: 0, since: 0, seen: {}, poweredAt: -1, deaths: 0, missed: false };
   const barked = new Set();
+  let glitchEl = null, glitchT = 0;
   let next = 0, queue = [], showing = null, left = 0, gap = 0, crashT = null, crashLine = 0, tremor = 0, wasPowered = false;
   const out = { exposure: 1, shake: 0 };
   const shakeOff = [0, 0, 0];
@@ -151,21 +158,38 @@ export function createStory(level, opts = {}) {
   function show(line) {
     showing = line;
     played.push(line.id);
-    const spoken = line.sound ? null : opts.voice?.play(line.id); // a voiced line stays up as long as it is spoken
+    const spoken = line.sound ? null : opts.voice?.play(line.id, line.glitch); // a voiced line stays up as long as it is spoken
     left = spoken ? spoken + 0.5 : showFor(line);
     if (!caption) return;
     caption.replaceChildren();
     if (!line.sound) {
       const who = document.createElement('b');
-      who.textContent = def.speaker;
+      who.textContent = line.who ?? def.speaker;
       caption.append(who);
     }
-    caption.append(line.text);
+    if (line.glitch) {
+      // a failing caption: characters drop to block glyphs and the line splits red and cyan
+      glitchEl = document.createElement('span');
+      glitchEl.style.cssText = 'display:inline-block;text-shadow:2px 0 rgba(255,30,60,.75),-2px 0 rgba(0,220,255,.7)';
+      caption.append(glitchEl);
+      glitchT = 0;
+      scramble(line);
+    } else { glitchEl = null; caption.append(line.text); }
     caption.classList.toggle('sound', !!line.sound);
     caption.classList.add('on');
   }
+  const GLYPHS = '█▓▒░#%&/\\<>_=*';
+  function scramble(line) {
+    glitchEl.textContent = [...line.text].map((ch) => (ch !== ' ' && Math.random() < line.glitch * 0.22 ? GLYPHS[(Math.random() * GLYPHS.length) | 0] : ch)).join('');
+    glitchEl.style.transform = reduced ? '' : `translate(${(Math.random() - 0.5) * 4 * line.glitch}px,${(Math.random() - 0.5) * 2 * line.glitch}px)`;
+  }
+  function push(line) {
+    if (line.cut) { queue = []; if (showing) hide(); gap = 0; }
+    queue.push(line);
+  }
   function hide() {
     showing = null;
+    glitchEl = null;
     opts.voice?.stop();
     caption?.classList.remove('on');
   }
@@ -227,13 +251,12 @@ export function createStory(level, opts = {}) {
     }
     // queue cues in order: a line waits for the one before it
     while (next < def.lines.length && def.lines[next].cue(s, m)) {
-      const line = def.lines[next++];
-      if (line.cut) { queue = []; if (showing) hide(); gap = 0; }
-      queue.push(line);
+      push(def.lines[next++]);
     }
-    if (!s.won) for (const b of def.barks ?? []) if (!barked.has(b.id) && b.cue(s, m)) { barked.add(b.id); queue.push(b); }
+    if (!s.won) for (const b of def.barks ?? []) if (!barked.has(b.id) && b.cue(s, m)) { barked.add(b.id); push(b); }
     // a run that races ahead skips stale lines rather than reading a backlog
     if (queue.length > 2) queue = queue.slice(-2);
+    if (glitchEl && showing?.glitch && !reduced && (glitchT += frame.realDt ?? dt) > 0.07) { glitchT = 0; scramble(showing); }
     if (showing && (left -= dt) <= 0) { hide(); gap = GAP; }
     if (!showing && (gap -= dt) <= 0 && queue.length) show(queue.shift());
     return ambient(s, dt, camera);

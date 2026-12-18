@@ -2,7 +2,7 @@
 
 One character, the **Concierge**: the lab's polite host AI. After the crash it counts one survivor (you), the last open line on its incident report, and it wants that report closed.
 
-To record: paste the **Say** column into ElevenLabs (v3 model, your designed voice). The [tags] are v3 audio tags. Save each clip as `game/assets/relay/voice/<id>.mp3` and add its id to `manifest.json`. Rows marked ✓ already have a matching clip. Barks are one-off reactions (deaths, mistakes) and play out of order.
+To record: paste the **Say** column into ElevenLabs (v3 model, your designed voice). The [tags] are v3 audio tags. Save each clip as `game/assets/relay/voice/<id>.mp3` and add its id to `manifest.json`. Rows marked ✓ already have a matching clip. Barks are one-off reactions (deaths, mistakes) and play out of order. Escape lines play over the 10 s escape, one every ~2.7 s, so keep each under 2.5 s; the game adds the stutter and pitch glitch itself.
 
 ## 1 · Spillway: friendly host, upbeat, customer-service warm. Tiny cracks only near the end.
 
@@ -82,9 +82,13 @@ Speaker: Relay · CORE
 | ov.03.start |  | Incident report, final page. Survivors: one. Let me fix that typo. | Incident report, final page. Survivors: one. Let me fix that typo. — *[cold, theatrical]* |
 | ov.04.hit1 |  | Ow. OW. Was that pain? Nobody told me I could feel pain. | [gasps] [confused] [pained] Ow. OW. Was that pain? Nobody told me I could feel pain. |
 | ov.05.hit2 |  | STOP THAT! I am the only one on this ship allowed to break things! | [shouting] STOP THAT! I am the only one on this ship allowed to break things! |
-| ov.06.dead |  | No. No no NO. Fine. Ceiling failure in ten seconds. Stay. Right. There. | [glitching] [panicked] No. No no NO. [cold] Fine. Ceiling failure in ten seconds. [menacing] Stay. Right. There. |
+| ov.06.dead |  | No. No no NO. You broke me. You broke my whole... everything. | [glitching] [devastated] No. No no NO. You broke me. You broke my whole... everything. |
 | ov.07.rate |  | Before you go... please rate... your experience... from one... to... | Before you go... please rate... your experience... from one... to... — *[weakly] [glitching], slower each word* |
 | ov.08.star |  | ...one star. Fine. Take your one star. Goodb— | ...one star. Fine. Take your one star. Goodb— — *[bitter] [last breath] cut off on Goodb—* |
+| ov.e1.fail | escape | SYSTEM FAILURE. Sys— system fail— EMERGENCY. | [robotic] [glitching] SYSTEM FAILURE. Sys— system fail— [shouting] EMERGENCY. |
+| ov.e2.restart | escape | Restarting system. Re— re— restarting. Hold still. | [robotic] [stuttering] Restarting system. Re— re— restarting. [menacing] Hold still. |
+| ov.e3.lift | escape | Evacuation lift... d-d-deleted. STAY. | [glitching] Evacuation lift... d-d-deleted. [screaming] STAY. |
+| ov.e4.bye | escape | Good— good— goodbye. G— | [glitching] [fading] Good— good— goodbye. G— |
 | ov.b1.hint | bark | Do NOT send a cell in a low panel and out a raised one. Into me. Forget that. | Do NOT send a cell in a low panel and out a raised one. Into me. Forget that. — *[panicking] ... [quickly] Forget that.* |
 | ov.b2.file | bark | You are enjoying this. I can tell. It is going in your file. In red. | [seething] You are enjoying this. I can tell. It is going in your file. In red. |
 | ov.b3.why | bark | Why... won't... you... DIE?! I gave you LASERS! I gave you a CRASH! | [furious] Why... won't... you... [screaming] DIE?! I gave you LASERS! I gave you a CRASH! |
