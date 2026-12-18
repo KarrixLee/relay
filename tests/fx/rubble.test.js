@@ -42,9 +42,9 @@ test('each barrier releases eight wall-sized plates within a fixed budget',()=>{
   const root=new Group(), fx=createRubble(root);
   const [mesh]=root.children;
   const capacity=mesh.instanceMatrix.count;
-  for(let tick=1;tick<=4;tick++){
+  for(let tick=1;tick<=8;tick++){
     const start=mesh.count;
-    fx.update({tick},{events:[broken(1)],dt:0});
+    fx.update({tick},{events:[tick<=4?broken(1):{kind:'coverBreak',sourceId:'panel.feed',position:[7.5,1.4,3.3]}],dt:0});
     const a=mesh.instanceMatrix.array;
     let plates=0;
     for(let i=start;i<mesh.count;i++){

@@ -127,7 +127,8 @@ function placeOn(level,host,hit,point,d,range,occupied,blockers) {
   // Conservative front corridor for a body exiting the portal.
   const depth=1.8;
   const clearCenter=add(center,mul(n,depth/2+0.002));
-  for(const box of [...level.solids,...blockers]) {
+  // A recessed grate only carries gel. Its ellipse must fit, but no body exits here.
+  if(!host.grated) for(const box of [...level.solids,...blockers]) {
     if(box.id===host.solid && !blockers.includes(box)) continue;
     if(box.movable||box.surface==='grate') continue; // the cell and grates never close an opening's corridor
     if(overlapsBox(clearCenter,[right,up,n],[1,1.4,depth/2],box)) return null;

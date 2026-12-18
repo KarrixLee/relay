@@ -34,7 +34,8 @@ export function addCurvedArena(root,m,level,low=false){
   const missing=new Set([6,7,17,25,31,32,39,40]);
   for(let i=0;i<48;i++){
     const a=i*7.5,b=a+7.5;
-    if(i>=32 && i<39)continue;
+    // Clear the launcher side gallery around the east dispenser.
+    if((i>=32 && i<39) || i===11 || i===12)continue;
     const damaged=broken.has(i), gap=missing.has(i);
     // A raised eastern run clears the ballistic route from the launcher.
     const east=a>=45 && a<135;
@@ -68,6 +69,12 @@ export function addCurvedArena(root,m,level,low=false){
       arc(marker,a+.4,b-2,13.14,9.21,.055,.055);
       post(m.coated,b-.48,13.26,8.71,.18,1.3,.17,-.38);
     }
+  }
+  // Steel saddles carry the side tubes into the raceway under the dome.
+  for(const {dispenser:{position:[x,,z],top}} of level.supplies){
+    add(m.machine,new THREE.BoxGeometry(1.24,.25,1.15).translate(x,top+.075,z));
+    add(m.coated,new THREE.BoxGeometry(1.08,.32,.93).translate(x,top+.31,z));
+    add(marker,new THREE.BoxGeometry(.042,.051,.89).translate(x-Math.sign(x)*.62,top+.08,z));
   }
   // Continuous raceways read as a circle even across the missing bays.
   arc(m.coated,-63,234,13.26,9.38,.58,.31);

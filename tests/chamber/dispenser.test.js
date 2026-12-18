@@ -218,3 +218,46 @@ test('glass follows the shared glass contract; low quality is lighter with no ex
   assert.equal(g.renderOrder, GLASS_RENDER_ORDER);
   assert.equal(g.material.name, 'glass');
 });
+
+test('both supply links stay lit and electrical faults follow the struck pillar across a supply swap', async () => {
+  const { level: arena } = await import('../../src/level4.js');
+  const rig = createDispenser(arena, { loadTexture: () => new THREE.Texture() });
+  const arcs = rig.group.getObjectByName('button.faults');
+  const lamp = rig.group.getObjectByName('button.lights').material;
+  const frame = (supply, disabled) => rig.update({ eye: { position: [0, 1.6, 14] }, dispenser: { supply, state: 'ready', disabled } });
+  frame(0, [4, 0]);
+  assert.ok(arcs.geometry.drawRange.count > 0);
+  assert.notEqual(lamp.emissive.getHex(), STATUS_COLORS.ready);
+  frame(1, [3, 0]);
+  assert.equal(lamp.emissive.getHex(), STATUS_COLORS.ready);
+  const positions = arcs.geometry.attributes.position;
+  for (let i = 0; i < arcs.geometry.drawRange.count / 6 * 4; i++) {
+    assert.ok(Math.abs(positions.getX(i) - arena.supplies[0].button.position[0]) < 1.25);
+  }
+  frame(1, [0, 0]);
+  assert.equal(arcs.geometry.drawRange.count, 0);
+  const west = rig.group.getObjectByName('supply.' + arena.supplies[0].name);
+  assert.ok(west.visible && west.children.some(m => m.material.emissive?.getHex() === STATUS_COLORS.ready));
+  rig.dispose();
+});
+
+test('outage glow fades in place and returns the shared light to the working tube', async () => {
+  const {level:arena} = await import('../../src/level4.js');
+  const rig = createDispenser(arena, { loadTexture: () => new THREE.Texture() });
+  const halos = rig.group.getObjectsByProperty('name','button.aura');
+  const light = rig.group.getObjectByName('dispenser.lightGlow');
+  const frame = disabled => rig.update({dispenser:{state:'ready',supply:0,disabled}});
+  frame([0,4]);
+  assert.deepEqual(halos.map(h=>h.visible),[false,true]);
+  assert.equal(light.position.x,arena.supplies[1].button.position[0]);
+  frame([2,3]);
+  assert.ok(halos.every(h=>h.visible));
+  assert.equal(light.position.x,arena.supplies[1].button.position[0]);
+  frame([0,.04]);
+  assert.ok(halos[1].material.uniforms.strength.value < .05);
+  frame([0,0]);
+  assert.ok(halos.every(h=>!h.visible));
+  assert.equal(light.position.x,arena.supplies[0].dispenser.position[0]);
+  assert.equal(light.color.getHex(),STATUS_COLORS.ready);
+  rig.dispose();
+});

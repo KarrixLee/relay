@@ -5,7 +5,24 @@ const box=(id,surface,min,max,extra={})=>solids.push({id,surface,min,max,...extr
 const wall=(id,min,max)=>box(id,'wall',min,max);
 const deck=(id,min,max)=>box(id,'deck',min,max);
 const pane=(id,min,max)=>box(id,'glass',min,max,{kit:true,glass:{state:'cracked',cracks:2,bays:3,seed:51}});
-deck('deck.arena',[-14,-1,-14],[14,0,14]);
+// Reuse the recessed panel and walkable grate from Breach. Cut the deck
+// around each sump so shots and gel reach the white surface below.
+const pourers = [['speed',-9.6],['bounce',7]].map(([kind,x])=>({
+  id:kind,kind,position:[x,4,6],direction:[0,-1,0],rate:22,speed:1,spread:.12,
+}));
+const north=4.5, south=7.5, half=1.6;
+deck('deck.arena',[-14,-1,-14],[14,0,north]);
+deck('deck.south',[-14,-1,south],[14,0,14]);
+let start=-14;
+for(const {kind,position:[x,,z]} of pourers){
+  deck('deck.before.'+kind,[start,-1,north],[x-half,0,south]);
+  start=x+half;
+  const solid='sump.'+kind;
+  deck(solid,[x-half,-1,north],[x+half,-.55,south]);
+  box('grate.'+kind,'grate',[x-half,-.06,north],[x+half,0,south]);
+  hosts.push({id:'gel.'+kind,solid,grated:true,center:[x,-.55,z],normal:[0,1,0],right:[1,0,0],up:[0,0,-1],width:3,height:2.9});
+}
+deck('deck.east',[start,-1,north],[14,0,south]);
 box('ceiling','ceiling',[-14,12,-14],[14,12.5,14]);
 wall('east',[14,-1,-14],[14.5,12,14]);
 wall('west.lower',[-14.5,-1,-14],[-14,2,14]);
@@ -31,8 +48,8 @@ for(const s of [-1,1]){
   const x=s*4;
   pane('lab.glass.'+s,[x-.06,0,14.5],[x+.06,4,22]);
   wall('lab.side.'+s,[s*9-.2,0,14],[s*9+.2,4,22]);
-  box('baffle.'+s,'trim',[s*7-1.2,0,3.8],[s*7+1.2,3.2,4.6]);
-  box('shield.'+s,'trim',[s*7-1.2,0,-5.5],[s*7+1.2,2.7,-4.7]);
+  box('baffle.'+s,'trim',[s*7-1.2,0,8.4],[s*7+1.2,3.2,9.2]);
+  box('shield.'+s,'trim',[s*7-1.2,0,-9.2],[s*7+1.2,2.7,-8.4]);
 }
 deck('vestibule.floor',[-1,-.5,-15.5],[1,0,-14]);
 box('lift.exit.floor','prop',[-1,-.25,-18],[1,0,-15.5]);
@@ -46,18 +63,22 @@ function panel(id,center,normal){
   box('panel.'+id,'trim',[x-a*.5-w,y-1.4,z-c*.5-d],[x-a*.5+w,y+1.4,z-c*.5+d]);
   hosts.push({id,solid:'panel.'+id,center,normal,right:[c,0,-a],up:[0,1,0],width:2.4,height:2.8});
 }
-// The run behind the field ends (z > 7.7) connects the three throwing lanes.
-const stations = [0,9,-9].map((x,i)=>{
-  const feed=['feed','feedEast','feedWest'][i], name=['Center','East','West'][i];
-  const side=x>0?1:-1;
+// A pair of outward-facing launch walls flanks each dispenser.
+const stations = [-1,1,-1,1].map((side,i)=>{
+  const feed=['feed','feedEast','feedWest','feedNE'][i];
+  const name=['SW','SE','NW','NE'][i], z=i<2?3.3:-3.3;
+  panel(feed,[side*8,1.4,z],[side,0,0]);
+  return {x:side*12,z,name,feed,supply:side>0?1:0};
+});
+const supplies = [-1,1].map((side,i)=>{
+  const name=i?'East':'West';
   const tubeId=i?'dispenser.tube.'+name:'dispenser.tube';
   const pedestalId=i?'button.pedestal.'+name:'button.pedestal';
-  const drop=x+side*1.55, cap=x+side*2.95;
-  panel(feed,[x,1.4,8],[0,0,1]);
-  box(pedestalId,'prop',[cap-.22,0,11.18],[cap+.22,.95,11.62]);
-  box(tubeId,'prop',[drop-.45,3,10.95],[drop+.45,12,11.85]);
-  return {x,name,feed,tubeId,button:{id:pedestalId,position:[cap,1,11.4],radius:.16,reach:1.8},
-    dispenser:{id:tubeId,position:[drop,3,11.4],radius:.45,top:12}};
+  const drop=side*12.7, cap=side*11.3;
+  box(pedestalId,'prop',[cap-.22,0,-.22],[cap+.22,.95,.22]);
+  box(tubeId,'prop',[drop-.45,3,-.45],[drop+.45,9.12,.45]);
+  return {x:drop,name,tubeId,pedestalId,button:{id:pedestalId,position:[cap,1,0],radius:.16,reach:1.8},
+    dispenser:{id:tubeId,position:[drop,3,0],radius:.45,top:9.12}};
 });
 panel('right',[5.5,5.6,0],[-1,0,0]);
 panel('left',[-5.5,5.6,0],[1,0,0]);
@@ -70,13 +91,13 @@ export const level={
   blast:{position:[-14,5,0],radius:17},
   spaces:[{id:'arena',min:[-14,0,-14],max:[14,12,14]},{id:'lab',min:[-9,0,14],max:[9,4,22]}],
   rooms:[{id:'control',kind:'optics',front:[1,0,0],min:[-9,0,14.5],max:[-4,4,22]},{id:'research',kind:'office',front:[-1,0,0],min:[4,0,14.5],max:[9,4,22]}],
-  cell:{id:'cell',position:[-1.55,.3,11.4],size:.6,stocked:true},
-  stations,button:stations[0].button,dispenser:stations[0].dispenser,
+  cell:{id:'cell',position:[-12.7,.3,0],size:.6,stocked:true},
+  stations,supplies,button:supplies[0].button,dispenser:supplies[0].dispenser,
   checkpoints:[{id:'cp.bay',min:[-14,0,-14],max:[14,12,13],position:[0,0,12],yaw:0}],
   fields:[-1,1].map(s=>({id:'recycle.'+s,min:[s*4.7-.12,0,5.2],max:[s*4.7+.12,3.5,7.7]})),
-  pourers:[{id:'speed',kind:'speed',position:[-11.5,4,6],direction:[0,-1,0],rate:22,speed:1,spread:.12},
-    {id:'bounce',kind:'bounce',position:[7,4,6],direction:[0,-1,0],rate:22,speed:1,spread:.12}],
-  launchers:[{id:'flight',position:[12,0,8],radius:.75,target:[12,0,-9],time:1.65}],
+  pourers,
+  launchers:[{id:'flight',position:[10.6,0,12.2],radius:.75,target:[10.6,0,-9],time:1.65},
+    {id:'return',position:[-10.6,0,-12.2],radius:.75,target:[-10.6,0,9],time:1.65}],
   triggers:[{id:'exit',kind:'exit',min:[-1,0,-18],max:[1,2,-16.5]}],
   lifts:{arrival:{id:'lift.arrival',floor:[0,0,20],size:[2,2],door:-1,solid:'lift.arrival.floor',throat:.6},
     exit:{id:'lift.exit',floor:[0,0,-16.75],size:[2,2.5],rearClearance:.5,door:1,solid:'lift.exit.floor',throat:.6,well:.4}},

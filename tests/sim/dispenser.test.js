@@ -107,11 +107,12 @@ test('request while the cube powers the exit unpowers the pad and closes the doo
   const s = press(c);
   assert.equal(of(s, 'button')[0].accepted, true);
   assert.ok(of(s, 'unpowered').length === 1 && !s.powered);
-  const closed = c.tick({}, 71);
+  assert.equal(c.tick({}, 20).doorFraction, .5);
+  const closed = c.tick({}, 21);
   assert.equal(closed.doorFraction, 0);
   assert.equal(closed.doorTurn, 1);
-  assert.equal(c.tick({}, 41).doorTurn, .5);
-  assert.equal(c.tick({}, 33).doorTurn, 0);
+  assert.equal(c.tick({}, 22).doorTurn, .5);
+  assert.equal(c.tick({}, 18).doorTurn, 0);
   until(c, ready);
   const fresh = c.tick({}, 120);
   assert.ok(Math.abs(fresh.cell.position[2] - 4.5) < 1e-9 && !fresh.powered);

@@ -7,14 +7,16 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 const TAU = Math.PI * 2;
 const smooth = THREE.MathUtils.smoothstep;
 const torus = (r, w, z, sweep = TAU, n = 64) =>
-  new THREE.TorusGeometry(r, w, 8, n, sweep).translate(0, 0, z);
+  new THREE.TorusGeometry(r, w, w<.035?5:8, n, sweep).translate(0, 0, z);
 const drum = (r, h, z) => new THREE.CylinderGeometry(r, r, h, 56).rotateX(Math.PI/2).translate(0, 0, z);
 const block = (w,h,d,x,y,z) => new THREE.BoxGeometry(w,h,d).translate(x,y,z);
 
 // Spherical armour segment; parameterize from the pupil toward the rear.
 // Curved corners and the beveled edges catch the emergency lamps.
 function plate(radius, from, to, width, thickness, low) {
-  const columns = low ? 8 : 16, rows = low ? 10 : 20;
+  const columns = low ? 8 : 16;
+  // Keep full latitude resolution on armour, not on 4 cm running lights.
+  const rows = to-from < .08 ? 3 : low ? 10 : 20;
   const g = new THREE.PlaneGeometry(1,1,columns,rows);
   const pos = g.attributes.position;
   for (let j=0; j<=rows; j++) for (let i=0; i<=columns; i++) {
@@ -86,6 +88,32 @@ export function createOverseer(root, level, materials={}, low=false) {
     joint.add(blade);
     petals.push(blade);
   }
+
+  // Six identical plates articulate on separate hinges. Draw four instanced
+  // finishes during combat, retaining each original joint for the wreck.
+  const finishes=petal.children.map(source=>{
+    const mesh=own(new THREE.InstancedMesh(source.geometry,source.material,petals.length));
+    mesh.name='overseer.instances.'+source.material.name;
+    mesh.castShadow=source.castShadow;
+    mesh.receiveShadow=source.receiveShadow;
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.boundingSphere=new THREE.Sphere(new THREE.Vector3(),3.6);
+    cage.add(mesh);
+    return mesh;
+  });
+  const matrix=new THREE.Matrix4();
+  function posePetals(){
+    for(let i=0;i<petals.length;i++){
+      const blade=petals[i];
+      blade.visible=false;
+      blade.parent.updateMatrix();
+      blade.updateMatrix();
+      matrix.multiplyMatrices(blade.parent.matrix,blade.matrix);
+      for(const mesh of finishes)mesh.setMatrixAt(i,matrix);
+    }
+    for(const mesh of finishes)mesh.instanceMatrix.needsUpdate=true;
+  }
+  posePetals();
 
   const eye = new THREE.Group();
   group.add(eye);
@@ -184,6 +212,7 @@ export function createOverseer(root, level, materials={}, low=false) {
         death+=dt;
         group.visible=false;
         wreck.update(dt);
+        for(const blade of petals)blade.visible=true;
         lamp.color.copy(attack).multiplyScalar(Math.exp(-death*1.8));
         hot.color.copy(white).multiplyScalar(Math.exp(-death*3.4));
         bloom.uniforms.energy.value=0;
@@ -193,8 +222,8 @@ export function createOverseer(root, level, materials={}, low=false) {
       group.visible=true;
       death=0;
       const power=shot ? 1 : charging ? smooth(b.progress,0,1) : 0;
-      const flash=hit ? 1-smooth(b.progress,0,.8) : 0;
-      opening=THREE.MathUtils.damp(opening,open||hit?1:0,12,dt);
+      const flash=hit ? 1-smooth(b.progress,0,.09) : 0;
+      opening=THREE.MathUtils.damp(opening,open?1:0,12,dt);
       if (b.target) {
         dir.fromArray(b.target).sub(group.position);
         if(dir.lengthSq()>.001) {
@@ -210,6 +239,7 @@ export function createOverseer(root, level, materials={}, low=false) {
         blade.position.z=-opening*.74;
         blade.rotation.y=opening*.72;
       }
+      posePetals();
       for(let i=0;i<orbits.length;i++){
         const orbit=orbits[i];
         orbit.rotation.z+=dt*(i?1:-1)*(.42+power*2.2+opening*.9);

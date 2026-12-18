@@ -49,6 +49,7 @@ export function createFaceMaterial(texture, color, low) {
     uniforms: {
       image: { value: texture },
       texel: { value: new THREE.Vector2(1, 1) },
+      sampleRect: { value: new THREE.Vector4(1,1,0,0) },
       tint: { value: new THREE.Color(color) },
       linked: { value: 0 },
       time: { value: 0 },
@@ -59,13 +60,15 @@ export function createFaceMaterial(texture, color, low) {
       ${glslAxes}
       uniform sampler2D image;
       uniform vec2 texel;
+      uniform vec4 sampleRect;
       uniform vec3 tint;
       uniform float linked, time, surge;
       varying vec2 vLocal;
       varying vec4 vClip;
       ${noise}
       vec3 tap(vec2 uv, float lod) {
-        return textureLod(image, clamp(uv, 0.5 * texel, 1.0 - 0.5 * texel), lod).rgb;
+        vec2 screenUV = clamp(uv, 0.5 * texel, 1.0 - 0.5 * texel);
+        return textureLod(image, screenUV * sampleRect.xy + sampleRect.zw, lod).rgb;
       }
       vec4 weigh(vec3 c) {
         float w = 1.0 / (1.0 + dot(c, vec3(0.2126, 0.7152, 0.0722)));
@@ -77,8 +80,8 @@ export function createFaceMaterial(texture, color, low) {
         vec2 q = vLocal / AXES;
         float a = atan(q.y, q.x);
         float band = smoothstep(0.84, 1.0, g); // outer ~16 %
-        float n1 = rimNoise(a - time * 0.35, 7.0 + g * 5.0, vec2(time * 0.4, 0.0));
-        float n2 = rimNoise(a + time * 0.5, 11.0 + g * 9.0, vec2(3.7, time * 0.6));
+        float n1 = band > 0.0 ? rimNoise(a - time * 0.35, 7.0 + g * 5.0, vec2(time * 0.4, 0.0)) : 0.0;
+        float n2 = band > 0.0 ? rimNoise(a + time * 0.5, 11.0 + g * 9.0, vec2(3.7, time * 0.6)) : 0.0;
         vec2 screen = vClip.xy / vClip.w * 0.5 + 0.5;
         vec3 closed = vec3(0.009, 0.015, 0.022) + tint * (0.035 + 0.12 * smoothstep(0.72, 1.0, g) + 0.05 * band * n1);
         vec3 view = closed;
@@ -86,35 +89,41 @@ export function createFaceMaterial(texture, color, low) {
           // wall metres -> screen uv, affine per pixel
           vec2 lx = dFdx(vLocal), ly = dFdy(vLocal);
           vec2 sx = dFdx(screen), sy = dFdy(screen);
-          float det = lx.x * ly.y - lx.y * ly.x;
-          mat2 toScreen = abs(det) > 1e-14
-            ? mat2(sx, sy) * (mat2(ly.y, -lx.y, -ly.x, lx.x) / det)
-            : mat2(0.0);
-          vec2 radial = normalize(vLocal / (AXES * AXES) + 1e-6);
-          vec2 tangent = vec2(-radial.y, radial.x);
-          float b2 = band * band;
-          vec2 bend = (radial * (n1 - 0.5) + tangent * (n2 - 0.5)) * b2 * (0.014 + 0.015 * surge);
-          // Formation heat haze: a ripple running out through the edge band while the ring moves.
-          bend += radial * sin(g * 60.0 - time * 34.0) * surge * b2 * 0.008;
-          vec2 base = screen + clamp(toScreen * bend, -0.02, 0.02);
-          // Blur: the target is mipmapped, so a few taps at a raised LOD give a smooth
-          // falloff without the ghost copies a sparse kernel leaves at close range.
-          float blur = b2 * 0.03; // metres at the very edge
-          vec2 rOff = clamp(toScreen * (radial * blur), -0.02, 0.02);
-          vec2 tOff = clamp(toScreen * (tangent * blur), -0.02, 0.02);
-          float lod = clamp(log2(1.0 + length(rOff / texel) * 0.6), 0.0, 4.0);
-          float lodEdge = max(lod - 1.0, 0.0);
-          // Luma-weighted average: HDR highlights (light panels) must not smear into the rim.
-          vec3 outer = tap(base + 0.5 * rOff, lodEdge), inner = tap(base - 0.5 * rOff, lodEdge);
-          vec4 acc = weigh(tap(base, lod)) + weigh(outer) + weigh(inner);
-          #if TAPS > 3
-            acc += weigh(tap(base + 0.5 * tOff, lodEdge)) + weigh(tap(base - 0.5 * tOff, lodEdge));
-          #endif
-          vec3 sum = acc.rgb / acc.a;
-          float chroma = smoothstep(0.93, 1.0, g) * 0.55;
-          sum.r = mix(sum.r, outer.r, chroma);
-          sum.b = mix(sum.b, inner.b, chroma);
-          view = mix(closed, sum, linked);
+          // Inside the band all five taps coincide at LOD zero. Evaluate
+          // derivatives before branching so the edge stays well-defined.
+          if (band == 0.0) {
+            view = mix(closed, tap(screen, 0.0), linked);
+          } else {
+            float det = lx.x * ly.y - lx.y * ly.x;
+            mat2 toScreen = abs(det) > 1e-14
+              ? mat2(sx, sy) * (mat2(ly.y, -lx.y, -ly.x, lx.x) / det)
+              : mat2(0.0);
+            vec2 radial = normalize(vLocal / (AXES * AXES) + 1e-6);
+            vec2 tangent = vec2(-radial.y, radial.x);
+            float b2 = band * band;
+            vec2 bend = (radial * (n1 - 0.5) + tangent * (n2 - 0.5)) * b2 * (0.014 + 0.015 * surge);
+            // Formation heat haze: a ripple running out through the edge band while the ring moves.
+            bend += radial * sin(g * 60.0 - time * 34.0) * surge * b2 * 0.008;
+            vec2 base = screen + clamp(toScreen * bend, -0.02, 0.02);
+            // Blur: the target is mipmapped, so a few taps at a raised LOD give a smooth
+            // falloff without the ghost copies a sparse kernel leaves at close range.
+            float blur = b2 * 0.03; // metres at the very edge
+            vec2 rOff = clamp(toScreen * (radial * blur), -0.02, 0.02);
+            vec2 tOff = clamp(toScreen * (tangent * blur), -0.02, 0.02);
+            float lod = clamp(log2(1.0 + length(rOff / texel) * 0.6), 0.0, 4.0);
+            float lodEdge = max(lod - 1.0, 0.0);
+            // Luma-weighted average: HDR highlights (light panels) must not smear into the rim.
+            vec3 outer = tap(base + 0.5 * rOff, lodEdge), inner = tap(base - 0.5 * rOff, lodEdge);
+            vec4 acc = weigh(tap(base, lod)) + weigh(outer) + weigh(inner);
+            #if TAPS > 3
+              acc += weigh(tap(base + 0.5 * tOff, lodEdge)) + weigh(tap(base - 0.5 * tOff, lodEdge));
+            #endif
+            vec3 sum = acc.rgb / acc.a;
+            float chroma = smoothstep(0.93, 1.0, g) * 0.55;
+            sum.r = mix(sum.r, outer.r, chroma);
+            sum.b = mix(sum.b, inner.b, chroma);
+            view = mix(closed, sum, linked);
+          }
         }
         float energy = band * band * band * (0.1 + 0.8 * n1 * n2) + surge * 0.5 * band;
         gl_FragColor = vec4(view + tint * energy, 1.0);

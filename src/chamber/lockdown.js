@@ -234,7 +234,7 @@ function createSoot(level) {
 // A field is a thin box; its long horizontal axis runs post to post. along(f) → that axis (0 x, 2 z).
 const along = (f) => (f.max[0] - f.min[0] > f.max[2] - f.min[2] ? 0 : 2);
 // Parts are built as if the field ran along z (posts at its z ends), then turned onto x if it runs that way.
-export function fieldParts(f) {
+export function fieldParts(f, compact = false) {
   const out = [];
   const k = along(f), c = centre(f), len = f.max[k] - f.min[k];
   const turn = k === 0 ? (g) => g.rotateY(Math.PI / 2).translate(c[0], 0, c[2]) : (g) => g.translate(c[0], 0, c[2]);
@@ -244,7 +244,7 @@ export function fieldParts(f) {
   for (const z of [z0, z1]) {
     put('machine', new RoundedBoxGeometry(0.42, 0.18, 0.42, 2, 0.03).translate(x, y0 + 0.09, z));
     put('machine', new THREE.CylinderGeometry(0.11, 0.13, y1 - y0, 20).translate(x, (y0 + y1) / 2, z));
-    for (let y = y0 + 0.35; y < y1 - 0.2; y += 0.16) put('coil', new THREE.TorusGeometry(0.135, 0.022, 6, 20).rotateX(Math.PI / 2).translate(x, y, z));
+    for (let y = y0 + 0.35; y < y1 - 0.2; y += 0.16) put('coil', new THREE.TorusGeometry(0.135, 0.022, compact===true?5:6, compact===true?14:20).rotateX(Math.PI / 2).translate(x, y, z));
     // the emitter face: a dark slot down the post's inner side, where the curtain leaves it
     put('seam', new THREE.BoxGeometry(0.06, y1 - y0 - 0.5, 0.03).translate(x, (y0 + y1) / 2, z + Math.sign(-z) * 0.14));
     put('machine', new RoundedBoxGeometry(0.34, 0.22, 0.34, 2, 0.03).translate(x, y1 + 0.02, z));

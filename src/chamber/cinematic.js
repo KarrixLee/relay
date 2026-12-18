@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
-import {createSfx} from '../audio/sfx.js';
 
 // Overload's film layer: glass that reads as glass, sunlight through the
 // breach, dust, drifting wreckage, and the core's death as a set piece: a
@@ -705,7 +704,6 @@ export function createCinematic(root,m,{low=false,calm=false}={}){
   const player=new THREE.Vector3();
   let cam=null;
   let hit=0, lastScorch=0, burnTime=0;
-  const sfx=createSfx();
   // Every point light in the room turns emergency red and pulses; nothing is added.
   const points=[];
   root.traverse(o=>{if(o.isPointLight)points.push({light:o,color:o.color.clone(),intensity:o.intensity});});
@@ -747,7 +745,7 @@ export function createCinematic(root,m,{low=false,calm=false}={}){
       debris.update(time);
       const dead=snapshot?.boss?.phase==='dead';
       if(!dead && age>=0)reset();
-      for(const e of events)if(e.kind==='bossHit'&&e.hp===0&&age<0){age=0;sfx.boom();sfx.shatter(.35);sfx.alarm(1.6);}
+      for(const e of events)if(e.kind==='bossHit'&&e.hp===0&&age<0)age=0;
       if(age<0){lamps.update(time,0,calm,realDt);return;}
       age+=dt;
       // The escape starts once the explosion has played out (state.boss.escape turns from null to seconds).
@@ -786,8 +784,8 @@ export function createCinematic(root,m,{low=false,calm=false}={}){
       lamps.update(time,alarm,calm,realDt*(1+1.2*alarm));
     },
     // Touching the core's beam (state.boss.scorch, 1 on contact): a jolt on first contact,
-    // a shaking, swaying view while it fades, heat at the screen edges, blur and a sizzle.
-    // Called after the camera is posed; reduced motion keeps only the heat and the sound.
+    // a shaking, swaying view while it fades, heat at the screen edges, and blur.
+    // Called after the camera is posed; reduced motion keeps only the heat.
     burn(snapshot,frame,camera){
       cam=camera;
       // Landings and the rumble under the collapse: small, quick, never a roll to fight.
@@ -806,7 +804,6 @@ export function createCinematic(root,m,{low=false,calm=false}={}){
       lastScorch=scorch;
       hit*=Math.exp(-dt*7);
       if(hit<.01)hit=0;
-      sfx.sizzle(scorch*scorch);
       haze.set(Math.min(1,.75*Math.pow(scorch,1.3)+.25*(snapshot?.shock??0)));
       if(!scorch && !hit)return;
       burnTime+=dt;
@@ -822,7 +819,7 @@ export function createCinematic(root,m,{low=false,calm=false}={}){
       }
     },
     dispose(){
-      bars.dispose();haze.dispose();sfx.dispose();lamps.dispose();fall.dispose();
+      bars.dispose();haze.dispose();lamps.dispose();fall.dispose();
       for(const o of [shaft,motes,debris.mesh,rain.mesh,shell]){
         if(!o)continue;
         o.removeFromParent();o.geometry.dispose();o.material.dispose();

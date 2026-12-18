@@ -17,7 +17,6 @@ import { createLockdown } from './src/chamber/lockdown.js';
 import { createSpace } from './src/chamber/space.js';
 import { createBreachProps } from './src/chamber/breachProps.js';
 import { createSwing } from './src/chamber/swing.js';
-import { createVoice } from './src/audio/voice.js';
 import { createLaunchPads } from './src/chamber/launchPad.js';
 import { createBeamEffects } from './src/fx/beam.js';
 import { createPaintEffects } from './src/fx/paint.js';
@@ -78,26 +77,33 @@ const CHAMBERS = [
       if (zone === 'ledge') return held ? 'Set the cell on the plate on the dais.' : 'Pick up the cell (E) and set it on the plate.';
       return 'Link the low panel under the ledge to the high one above the plate. Carry the cell through.';
     } },
-  { level: overload, title: 'Overload', brief: 'Hit the core from three stations. Link each cyan pair and throw a cell through the low portal when the core opens.',
+  { level: overload, title: 'Overload', brief: 'Link the two walls as they pulse cyan. Throw a cell through the wall portal by the lit stripe when the core opens. Each launch wall takes five hits. Protect at least one.',
     done: 'Reactor offline. The evacuation lift is clear.', preview: {position:[3.8,2.7,6.6], target:[-1.8,4,0]},
-    objective: ({boss, powered, player, held, dispenser, slots}) => {
+    objective: ({boss, powered, player, held, dispenser, slots, cell}) => {
       if(powered) return 'Core offline. Reach the exit lift across the arena.';
+      if(boss.failed) return 'All four launch walls are gone.';
       const station=overload.stations[boss.station];
       const [x,,z]=player.position;
-      if(boss.phase==='idle' && z>13) return 'Go around the glass to the center station.';
+      if(boss.phase==='idle' && z>13) return 'Enter the arena and look up for the diamond.';
+      if(boss.locked && boss.targetSupply!=null) return 'Move away! The beam is locked on the '+overload.supplies[boss.targetSupply].name+' button.';
       if(boss.phase==='fire'||boss.locked) return 'Dodge the beam and move out of the red circles.';
-      if(Math.hypot(x-station.x,z-12)>3.6) return 'Move to the '+station.name+' station for the next cell.';
-      if(dispenser.state==='stocked') return 'Press E at the button beside the center dispenser.';
+      if(dispenser.disabled.every(t=>t>0) && cell?.phase!=='free') return 'Both tubes offline · restart in '+Math.ceil(Math.min(...dispenser.disabled))+' s';
       if(dispenser.blocked) return 'Step away from the tube so the cell can drop.';
-      const linked=id=>slots.some(s=>s?.hostId===id);
-      if(!linked(boss.outlet)||!linked(boss.feed)){
-        if(held) return 'Press E to release the cell before linking both cyan frames.';
-        if(!linked(boss.outlet)) return 'Shoot the raised cyan frame marked by the diamond.';
-        return 'Shoot the low cyan frame here with the other color.';
+      const high=slots.findIndex(s=>s?.hostId===boss.outlet);
+      const lowWall=slots.findIndex(s=>s?.hostId===boss.feed);
+      if(high<0||lowWall<0){
+        if(held) return 'Press E to release the cell before linking the walls.';
+        // Keep whichever end the player placed first.
+        const right=high===0||lowWall===0;
+        const shoot=dragMode?(right?'Press F to shoot':'Press Q to shoot'):(right?'Right-click':'Left-click');
+        if(high<0) return shoot+' the glowing high wall marked by the diamond.';
+        if(Math.hypot(x-station.x,z-station.z)>3.6) return 'Follow the arrow to the '+station.name+' stripe. Face the glowing wall.';
+        return shoot+' the glowing wall at eye level.';
       }
-      if(!held) return dispenser.state==='ready'?'Pick up the cell with E and stand on the lit stripe.':'Wait for the cell under the lit tube.';
-      if(Math.abs(x-station.x)>.7 || Math.abs(z-12)>1.1) return 'Stand on the lit stripe and face the low portal.';
-      return boss.phase==='recharge'?'Aim through the low portal and press E to launch!':'Keep aiming through the low portal. Throw with E when the core opens.';
+      if(dispenser.state==='stocked') return 'Press E at either lit button to release a cell.';
+      if(!held) return cell?.phase==='free'?'Pick up the cell with E and stand on the lit stripe.':'Wait for the cell under the lit tube.';
+      if(Math.abs(z-station.z)>.7 || Math.abs(x-station.x)>1.1) return 'Stand on the lit stripe and face the portal at eye level.';
+      return boss.phase==='recharge'?'Press E now to throw through the portal!':'Aim into the portal. Throw with E when the core turns cyan.';
     } },
 ];
 const chamberIndex = Math.min(CHAMBERS.length - 1, Math.max(0, (parseInt(new URLSearchParams(location.search).get('chamber'), 10) || 1) - 1));
@@ -154,8 +160,7 @@ const sim = createSimulation(level, { arrival: hasLifts });
 const views = createViews(renderer, scene, camera, { low });
 const hud = createHUD(chamberDef);
 const bossHud = level.boss && createBossHud(level);
-const voice = createVoice(level); // the facility voice through the intercom (src/audio/voice.js)
-const story = createStory(level, { chamber: isSpillway ? chamber : null, signage, lifts, voice,
+const story = createStory(level, { chamber: isSpillway ? chamber : null, signage, lifts,
   caption: document.getElementById('caption'), hud: document.getElementById('hud') });
 const tool = createTool(renderer, { low, environment: () => scene.environment });
 const shots = createShotEffects(scene, camera, { low });
@@ -255,6 +260,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) pause
 canvas.addEventListener('contextmenu', e => e.preventDefault());
 canvas.addEventListener('mousedown', e => {
   if (!active) {
+    if (state.boss?.failed) reset();
     if (runOver(state)) {
       if (chamberDef.next) return void moveOn(0);
       reset();
@@ -274,7 +280,12 @@ window.addEventListener('keydown', e => {
   if (settingsPanel.isOpen()) { if (e.code === 'Escape') settingsPanel.dismiss(); return; }
   if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.code === 'Escape') return pause();
-  if (e.code === 'KeyR') return reset();
+  if (e.code === 'KeyR') {
+    const retry = state.boss?.failed && !active;
+    reset();
+    if (retry) start();
+    return;
+  }
   if (!active) return;
   keys.add(e.code);
   if (['KeyE','Space','KeyQ','KeyF','KeyC'].includes(e.code)) presses.push(e.code);
@@ -283,7 +294,9 @@ window.addEventListener('keyup', e => keys.delete(e.code));
 let state = sim.snapshot(), dying = false, recovered = '';
 // Leftover camera roll from a portal crossing; it eases back to upright.
 const roll = new Quaternion(), rollStep = new Quaternion(), UPRIGHT = new Quaternion();
+let failureTime = 0;
 function reset() {
+  failureTime = accumulator = 0;
   roll.identity();
   screen.reset();
   impact.reset();
@@ -297,7 +310,7 @@ function reset() {
 }
 const hudView = {}, NOT_WON = { won: false }; // the HUD sees the win once the exit cab has gone
 const feedback = {
-  bossShield: 'Shielded · hit the exposed core through the marked panel',
+  bossShield: 'Shielded · throw when the core turns cyan',
   bossHit: 'Direct hit',
   button: 'Dispenser busy',
   invalid: 'Aim inside a clear white panel',
@@ -324,8 +337,14 @@ function advance() {
   for (const event of state.events) {
     frameEvents.push(event);
     const say = event.kind === 'invalid' && event.field ? 'Ion field · portal shots stop at it'
+      : event.kind === 'button' && event.disabled ? 'Button offline · '+Math.ceil(event.disabled)+' s'
+      : event.kind === 'bossRoute' ? (event.reason==='unlinked' ? 'Throw the cell through the wall portal by the lit stripe' :
+        event.reason==='outlet' ? 'Link to the high wall marked by the diamond' : 'Use the upright wall facing the lit stripe')
+      : event.kind === 'panelHit' ? level.stations[event.station].name+' wall · '+(event.remaining ? event.remaining+'/5 remaining' : 'destroyed')
+      : event.kind === 'pillarDisabled' ? level.supplies[event.supply].name+' tube offline · 5 s'
+      : event.kind === 'lost' && event.reason === 'laser' ? 'Beam destroyed the cell'
       : event.kind === 'lost' && event.reason === 'field' ? 'The ion field destroyed the cell · delivering a replacement' : feedback[event.kind];
-    if (say && !(event.kind === 'button' && event.accepted) && !(event.kind === 'lost' && event.reason === 'boss') && !(event.kind === 'button' && event.accepted)) notify(say);
+    if (say && !(event.kind === 'button' && event.accepted) && !(event.kind === 'lost' && event.reason === 'boss')) notify(say);
     if (event.kind === 'fire') until = 0;
     // Deaths stop the sim this tick; the notice waits for the fade-in at the respawn.
     if (event.kind === 'fall' || event.kind === 'burned' || event.kind === 'shocked') {
@@ -345,6 +364,10 @@ function frame(now) {
     while (accumulator >= dt && !runOver(state) && !dying) {
       advance();
       accumulator -= dt;
+    }
+    if (state.boss?.failed) {
+      failureTime += elapsed;
+      if (failureTime >= 1.2) pause();
     }
     if (runOver(state)) { pause(); if (chamberDef.next) moveOn(story.crashLeft ? story.crashLeft * 1000 + 300 : 1800); }
   }
@@ -367,7 +390,6 @@ function frame(now) {
     const calm = motionPreference.matches;
     frameInfo.kick = Math.max(laserKick(camera, state.boss, calm), blastKick(camera, frameInfo, calm));
   }
-  voice.listen(camera); // the voice's speakers are placed in the room: your ears follow the camera
   if (preview) {
     if (VIEW?.length === 6) { camera.position.set(VIEW[0], VIEW[1], VIEW[2]); camera.lookAt(VIEW[3], VIEW[4], VIEW[5]); }
     else {

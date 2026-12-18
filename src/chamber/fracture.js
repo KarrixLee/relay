@@ -67,9 +67,10 @@ export function createFracture(root, materials, low=false){
     uniforms:{surface:texture(SPACE_ASSETS.day),cloud:texture(SPACE_ASSETS.sky[1]),spin},
     vertexShader:skyVertex,fragmentShader:skyFragment,clipping:true,depthWrite:false,side:THREE.BackSide,
   }));
-  // One sky surrounds both the fractured west wall and the observatory.
+  // Direction is normalized per fragment. A closed cube gives the same
+  // sky rays as a tessellated sphere, including through the observatory.
   // Opaque geometry fills depth first, shading only visible sky pixels.
-  const backdrop=new THREE.Mesh(own(new THREE.SphereGeometry(55,32,16)),sky);
+  const backdrop=new THREE.Mesh(own(new THREE.BoxGeometry(84,84,84)),sky);
   backdrop.renderOrder=5;
   group.add(backdrop);
   let seed=18209;
@@ -85,7 +86,7 @@ export function createFracture(root, materials, low=false){
     put(m,new THREE.BoxGeometry(w,h,d).rotateX(a).translate(x,y,z));
   }
   function cable(points,r){
-    put(dark,new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points.map(p=>new THREE.Vector3(...p))),low?9:18,r,low?4:6,false));
+    put(dark,new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points.map(p=>new THREE.Vector3(...p))),low?9:15,r,low?4:5,false));
   }
   for(const s of [-1,1]){
     const z=-1.5+s*7.5;
@@ -119,6 +120,74 @@ export function createFracture(root, materials, low=false){
     cable([[x,11.5,z-1],[x-.24,y+.5,z-.8],[x,y,z]],.075);
     slab(hot,x,y,z,.12,.08,.13);
   }
+  // Broken laminates still held by the concrete lip. Use local coordinates
+  // along each sill and into the hole, leaving the planet's silhouette clear.
+  const glassPositions=[], tints=[];
+  function facet(a,b,c,rgba){
+    glassPositions.push(...a,...b,...c);
+    tints.push(...rgba,...rgba,...rgba);
+  }
+  function glint(a,b,width,alpha){
+    const d=b.clone().sub(a);
+    const edge=new THREE.Vector3(0,-d.z,d.y).setLength(width);
+    const left=a.clone().add(edge),right=b.clone().addScaledVector(edge,.45);
+    const tint=[.54,.9,1,alpha];
+    facet(a,b,left,tint);
+    facet(left,b,right,tint);
+  }
+  for(const side of [-1,1]) for(const vertical of [true,false]){
+    const length=vertical?9:15;
+    const point=(along,inset,depth=0)=>new THREE.Vector3(-14.14-depth,
+      vertical?2+along:6.5+side*(4.5-inset), vertical?-1.5+side*(7.5-inset):-9+along);
+    // Severed tie rods with a bent end, ridged shank and fresh steel cut.
+    for(let i=.35;i<length-.1;i+=.42+rnd()*.51){
+      if(rnd()<.27)continue;
+      const span=.95+rnd()*1.34, skew=(rnd()-.5)*1.52;
+      const curve=new THREE.CatmullRomCurve3([point(i,-.35,.24),point(i,.53,.24),
+        point(i+skew*.24,span*.8,.32),point(i+skew,span,.03+rnd()*.85)]);
+      const r=.024+rnd()*.025;
+      put(dark,new THREE.TubeGeometry(curve,low?6:9,r,low?4:5));
+      const axis=new THREE.Vector3(0,1,0);
+      for(let j=1;j<=(low?2:7);j++){
+        const t=j/(low?2:7);
+        // The shank fills the collars. Only the severed tip needs caps.
+        const rib=new THREE.CylinderGeometry(r*1.19,r*1.19,.024,low?4:5,1,t<1);
+        rib.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(axis,curve.getTangentAt(t)));
+        put(steel,rib.translate(...curve.getPointAt(t)));
+      }
+    }
+    for(let i=.12;i<length-.4;){
+      const w=Math.min(length-i,.46+1.42*rnd());
+      const h=.65+1.73*rnd()**2;
+      const a=point(i,-.12), b=point(i+w,-.12);
+      const tip=point(i+w*rnd(),h,.44*rnd());
+      const knee=point(i+w,.28+h*rnd()*.51,.18*rnd());
+      facet(a,b,tip,[.09,.37,.59,.12+rnd()*.27]);
+      facet(b,knee,tip,[.2,.62,.87,.23+rnd()*.17]);
+      glint(a,tip,.017,.55);
+      glint(tip,knee,.029,.91);
+      glint(knee,b,.013,.68);
+      // A wandering crack crossing the facet with short splinter forks.
+      const mix=(p,q,t)=>p.clone().lerp(q,t);
+      let prev=mix(a,tip,.61);
+      for(let k=1;k<=5;k++){
+        const next=mix(prev,mix(b,tip,.3+.45*rnd()),1/(6-k));
+        glint(prev,next,.009,.72);
+        if(k%2===0)glint(next,mix(next,tip,.27+rnd()*.34),.006,.56);
+        prev=next;
+      }
+      i+=w+.04+rnd()*.28;
+    }
+  }
+  const shards=own(new THREE.BufferGeometry());
+  shards.setAttribute('position',new THREE.Float32BufferAttribute(glassPositions,3));
+  shards.setAttribute('color',new THREE.Float32BufferAttribute(tints,4));
+  const pane=new THREE.Mesh(shards,own(new THREE.MeshBasicMaterial({
+    transparent:true,depthWrite:false,side:THREE.DoubleSide,forceSinglePass:true,
+    vertexColors:true,toneMapped:false,
+  })));
+  pane.name='fracture.laminates';
+  group.add(pane);
   for(const [mat,parts] of batches){
     const mesh=new THREE.Mesh(own(mergeGeometries(parts)),mat);
     parts.forEach(g=>g.dispose());

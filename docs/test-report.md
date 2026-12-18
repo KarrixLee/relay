@@ -52,3 +52,18 @@ A harness drove the real modules and frame loop with scripted input; it is not k
 - Patch checked the build in Chrome on an Apple M3 Max at 60 fps over a short local sample with no missing files or console errors. The first visit requests about 39 MB. This was a muted test. The feel of the new recoil and movement still needs hands-on review.
 - The round cab keeps the existing rectangular simulation footprint. The gun uses an illuminated insert for the core. The barrel partially obscures the far claw from the default camera.
 - Completed both the 1280 × 720 standard and 960 × 720 low-quality routes with a quarter-second between shots. One earlier low-quality run missed a link with shots issued on consecutive simulation ticks.
+
+### Stage 4 portal and arena performance
+
+Chrome ran the local Patch game with scripted controls. The close-up comparison used a 2160 × 1350 drawing buffer, both links active and the same fixed simulation ticks. Each median covers 24 samples after three warm-up frames. A one-pixel readback forced the GPU to finish, so these times include synchronization overhead.
+
+| View | Before (ms) | After (ms) | Draw calls before → after |
+| --- | ---: | ---: | ---: |
+| West grate, linked | 11.51 | 11.71 | 447 → 422 |
+| West grate, laser | 15.47 | 14.61 | 466 → 441 |
+| East grate, linked | 11.14 | 11.59 | 464 → 439 |
+| East grate, laser | 13.31 | 12.91 | 493 → 468 |
+
+The two laser views submitted about 26% fewer triangles. Small timing differences varied across runs. The upright opening used a 688 × 816 texture on both sides, with the same pixel density and a full-size fallback for crossings. Keeping both sizes allocated costs about 19% extra portal target memory at this resolution. The floor opening still used the full-size target in both close-ups.
+
+A separate real-time 1440 × 900 replay completed the boss fight and exit lift. Average combat rate went from 57.2 to 60.0 fps and peak combat draws fell from 599 to 558. Startup still took up to 66.7 ms per frame. All 367 tests passed.

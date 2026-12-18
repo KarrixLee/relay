@@ -21,11 +21,19 @@ export function createHUD(chamber = SPILLWAY) {
       entered ||= active;
       hud.classList.toggle('running', active && !won);
       hud.classList.toggle('done', !!won);
+      hud.classList.toggle('failed', !active && !!snapshot.boss?.failed);
       lamps.forEach((lamp, i) => lamp.classList.toggle('on', !!slots[i]));
       const objective = chamber.objective(snapshot);
       show(goal, objective);
       show(notice, active && !won ? message : '');
       if (active && !won) return;
+      if (snapshot.boss?.failed) {
+        show(phase, 'Chamber failed');
+        show(title, 'Walls destroyed');
+        show(brief, 'All four launch walls are gone. Draw the beam away from them on your next run.');
+        show(action, 'Click or press R to retry');
+        return;
+      }
       show(phase, won ? 'Chamber complete' : entered ? 'Paused' : 'Transfer test');
       show(title, won ? 'Transfer complete' : chamber.title ?? 'Spillway');
       show(brief, won ? chamber.done ?? 'The cell is in place and the exit is powered.' : entered ? objective : chamber.brief ?? initialBrief);

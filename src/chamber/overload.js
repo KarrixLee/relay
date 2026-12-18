@@ -1,4 +1,6 @@
-import {createTurbines} from './turbines.js';
+import {createTargetLight} from './targetLight.js';
+import {addFeedWall} from './feedWall.js';
+import {createTurbines,turbineOpenings} from './turbines.js';
 import {addObservatory} from './observatory.js';
 import {addCurvedArena} from './curvedArena.js';
 import {createRubble} from '../fx/rubble.js';
@@ -19,9 +21,13 @@ import {createCinematic} from './cinematic.js';
 
 export function createOverload(scene,level,opts={}) {
   // Replace only the visual boxes. The simulation keeps their cover volumes.
-  const solids=level.solids.filter(s=>!s.id.startsWith('baffle.')&&!s.id.startsWith('shield.'))
+  const stations=level.stations;
+  const feeds=new Map(stations.map((s,i)=>[s.feed,i]));
+  const panels=new Set(level.hosts.filter(h=>feeds.has(h.id)).map(h=>h.solid));
+  const solids=level.solids.filter(s=>!panels.has(s.id)&&!s.id.startsWith('baffle.')&&!s.id.startsWith('shield.'))
+    .flatMap(turbineOpenings)
     .map(s=>s.id==='ceiling'?{...s,surface:'prop'}:s);
-  const base=createBlockout(scene,{...level,solids},opts);
+  const base=createBlockout(scene,{...level,solids,hosts:level.hosts.filter(h=>!feeds.has(h.id))},opts);
   const {root,materials:m}=base, low=opts.low||false;
   addObservatory(root,m,level,low);
   addCurvedArena(root,m,level,low);
@@ -47,42 +53,63 @@ export function createOverload(scene,level,opts={}) {
   const fields=createFields(level,{calm});
   for(const it of fields.items) root.add(it.mesh);
   const bronze=new THREE.MeshStandardMaterial({color:0xad6044,roughness:.48,metalness:.7});
-  for(const [role,parts] of Map.groupBy(level.fields.flatMap(fieldParts),a=>a[0])){
+  for(const [role,parts] of Map.groupBy(level.fields.flatMap(f=>fieldParts(f,true)),a=>a[0])){
     const gs=parts.map(([,g])=>g.index?g.toNonIndexed():g);
     root.add(new THREE.Mesh(mergeGeometries(gs),m[role]??bronze));
     for(const g of gs)g.dispose();
   }
   // Raised link panels hang on twin struts. Only the live circuit glows.
-  const stations=level.stations??[{x:0,feed:'feed'}];
-  const feeds=new Set(stations.map(station=>station.feed));
-  const struts=[], lamps=[];
+  const walls=[];
+  const struts=[];
+  const targetLight=createTargetLight(root,level.hosts,calm);
   const panel=(w,h,d,x,y,z)=>new THREE.BoxGeometry(w,h,d).translate(x,y,z);
   for(const h of level.hosts){
+    if(h.normal[1])continue; // Grated floor panels use the recessed frame in blockout.
     const frame=new THREE.Group();
     frame.position.fromArray(h.center);
     frame.rotation.y=Math.atan2(h.normal[0],h.normal[2]);
     root.add(frame);
-    const lamp=new THREE.MeshBasicMaterial({toneMapped:false});
-    const strips=[];
     for(const side of [-1,1]){
-      strips.push(panel(.055,2.8,.04,side*1.23,0,.01),panel(2.5,.055,.04,0,side*1.43,.01));
       if(!feeds.has(h.id)){
         const [x,,z]=h.center,[a,,c]=h.normal;
         struts.push(panel(.16,5,.16,x-.5*a+side*.87*c,9.5,z-.5*c-side*.87*a));
         struts.push(panel(.28,.63,.28,x-.5*a+side*.87*c,7.3,z-.5*c-side*.87*a));
       }
     }
-    frame.add(new THREE.Mesh(mergeGeometries(strips),lamp));
-    lamps.push({id:h.id,lamp});
+    if(feeds.has(h.id)){
+      const i=feeds.get(h.id);
+      walls[i]=addFeedWall(frame,h,m,i);
+    }
   }
   root.add(new THREE.Mesh(mergeGeometries(struts),m.coated));
   // Recessed concentric seams echo the observatory collar on the deck.
   const rings=[];
+  // Break the decorative deck markings at the edges of both grates.
+  const grates=level.solids.filter(s=>s.surface==='grate');
+  // The tiled deck has only a top face. Line the recesses so the sky
+  // cannot show through under the grates at grazing angles.
+  for(const {min,max} of grates){
+    const x=(min[0]+max[0])/2,z=(min[2]+max[2])/2;
+    const w=max[0]-min[0],d=max[2]-min[2];
+    for(const sign of [-1,1]){
+      rings.push(panel(.04,.54,d,x+sign*(w/2-.02),-.31,z));
+      rings.push(panel(w,.54,.04,x,-.31,z+sign*(d/2-.02)));
+    }
+  }
+  const overGrate=(x,z,pad)=>grates.some(({min,max})=>x>min[0]-pad&&x<max[0]+pad&&z>min[2]-pad&&z<max[2]+pad);
   for(const r of [6.45,6.61,10.7,10.88,13.34]){
-    rings.push(new THREE.RingGeometry(r,r+.046,128).rotateX(-Math.PI/2).translate(0,.009,0));
+    const ring=new THREE.RingGeometry(r,r+.046,128).rotateX(-Math.PI/2).translate(0,.009,0);
+    const keep=[], pos=ring.attributes.position;
+    for(let i=0;i<128;i++){
+      if(overGrate(pos.getX(i),pos.getZ(i),.05)||overGrate(pos.getX(i+1),pos.getZ(i+1),.05))continue;
+      keep.push(...ring.index.array.subarray(i*6,i*6+6));
+    }
+    ring.setIndex(keep);
+    rings.push(ring);
   }
   for(let i=0;i<120;i++){
     const a=i*Math.PI/60, major=i%5===0;
+    if(overGrate(Math.sin(a)*10.42,Math.cos(a)*10.42,.2))continue;
     rings.push(panel(major?.095:.044,.006,major?.37:.13,0,.008,10.42).rotateY(a));
   }
   root.add(new THREE.Mesh(mergeGeometries(rings),m.coated));
@@ -94,42 +121,10 @@ export function createOverload(scene,level,opts={}) {
     for(let i=0;i<3;i++)stripe.push(new THREE.BoxGeometry(.32,.008,.07)
       .rotateY(-side*.58).translate(side*.132,.016,11.95-i*.32));
   }
-  // The throw stripe follows the active feed. Arrows on the clear path
-  // behind the field ends point from the previous station to the new one.
-  const stripeMesh=new THREE.Mesh(mergeGeometries(stripe),new THREE.MeshBasicMaterial({color:0x80e8ef,toneMapped:false}));
+  // Stripe points inward along the active wall's normal.
+  const stripeMesh=new THREE.Mesh(mergeGeometries(stripe).translate(0,0,-12),new THREE.MeshBasicMaterial({color:0x80e8ef,toneMapped:false}));
+  stripeMesh.name='overload.throwStripe';
   root.add(stripeMesh);
-  const path=new THREE.Mesh(new THREE.PlaneGeometry(1,.52).rotateX(-Math.PI/2),
-    new THREE.ShaderMaterial({
-      uniforms:{clock:{value:0},lengthM:{value:1},pulse:{value:calm?0:1}},
-      vertexShader:`
-        varying vec2 pathUV;
-        #include <clipping_planes_pars_vertex>
-        void main(){
-          pathUV=uv;
-          vec4 mvPosition=modelViewMatrix*vec4(position,1.);
-          #include <clipping_planes_vertex>
-          gl_Position=projectionMatrix*mvPosition;
-        }`,
-      fragmentShader:`
-        varying vec2 pathUV;
-        uniform float clock,lengthM,pulse;
-        #include <clipping_planes_pars_fragment>
-        void main(){
-          #include <clipping_planes_fragment>
-          float x=pathUV.x*lengthM;
-          float v=abs(pathUV.y-.5);
-          float line=abs(fract(x*1.22+v*.47)-.5);
-          float body=1.-smoothstep(.052,.052+max(.016,fwidth(line)),line);
-          if(body<.01) discard;
-          float glow=.68+.32*pulse*cos(1.85*x-clock*6.);
-          gl_FragColor=vec4(vec3(.08,.92,1.)*glow,body);
-          #include <colorspace_fragment>
-        }`,
-      transparent:true,depthWrite:false,clipping:true,toneMapped:false,
-    }));
-  path.name='overload.transferRoute';
-  path.visible=false;
-  root.add(path);
   for(const g of [...stripe,...struts])g.dispose();
   m.host.emissive.setHex(0x676f78);
   const sun=root.getObjectByName('light.sun');
@@ -166,19 +161,13 @@ export function createOverload(scene,level,opts={}) {
       }
       boss.update(visual,dt);gantry.update(visual,dt);breach.update(dt);
       const index=s.boss.station??0, station=stations[index];
-      const live=!s.powered && s.boss.phase!=='dead';
-      for(const {id,lamp} of lamps)lamp.color.setHex(!live?0x57ffd6:id===station.feed||id===s.boss.outlet?0x60eeff:0x433740);
+      const live=!s.powered && s.boss.phase!=='dead' && !s.boss.failed;
+      for(let i=0;i<walls.length;i++)walls[i](s.boss.durability?.[i]??5);
+      targetLight.update(s,live,station.feed,dt);
       stripeMesh.visible=live;
-      // Leave lateral clearance for dodging past the cube at the side bays.
-      stripeMesh.position.set(station.x,0,index===0?0:.15);
-      path.visible=live && index>0;
-      if(path.visible){
-        const from=stations[index-1].x, to=station.x, length=Math.abs(to-from);
-        path.position.set((from+to)/2,.026,12.7);
-        path.rotation.y=to>from?0:Math.PI;
-        path.scale.x=length;
-        path.material.uniforms.lengthM.value=length;
-        path.material.uniforms.clock.value+=dt;
+      if(live){
+        stripeMesh.position.set(station.x,0,station.z);
+        stripeMesh.rotation.y=Math.sign(station.x)*Math.PI/2;
       }
     },
     fx(s,frame,camera){
@@ -192,7 +181,7 @@ export function createOverload(scene,level,opts={}) {
       for(const e of frame.events)if(e.kind==='fieldPass'||e.kind==='fieldCleared'||e.reason==='field')fields.impact(null,e.position,1);
     },
     dispose(){
-      cine.dispose();turbines.dispose();rubble.dispose();craters.dispose();trail.dispose();
+      targetLight.dispose();cine.dispose();turbines.dispose();rubble.dispose();craters.dispose();trail.dispose();
       fields.dispose();blast.dispose();strike.dispose();laser.dispose();breach.dispose();gantry.dispose();boss.dispose();base.dispose();
     }};
 }

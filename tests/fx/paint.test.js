@@ -125,3 +125,32 @@ test('a linked portal on C fades the sump pool; unlinked, it stays', () => {
   for (let i = 0; i < 300; i++) fx.update(linked, frame());
   assert.ok(pool() < 0.05, `gone after a few seconds (${pool()})`);
 });
+
+test('separate pours share one sparse draw and skip unchanged texture uploads', () => {
+  const { fx } = setup();
+  const pool = fx.meshes.pools[0], geo = pool.geometry;
+  const shader = { uniforms: {}, vertexShader: '', fragmentShader: '' };
+  pool.material.onBeforeCompile(shader);
+  const texture = shader.uniforms.uField.value;
+  const before = texture.version;
+  const state = { paintEpoch: 1 };
+  const event = paint('speed', ['a', -6, 0, -8, 'b', 6, 0, 8]);
+  fx.update(state, { dt: .1, events: [event] });
+  assert.equal(texture.version, before + 1);
+  const quads = geo.drawRange.count / 6;
+  assert.ok(quads >= 2 && quads <= 8);
+  const pos = geo.attributes.position;
+  const centers = [];
+  for (let i = 0; i < geo.drawRange.count; i += 6) {
+    const first = geo.index.getX(i);
+    centers.push([pos.getX(first) + pool.position.x + .5, pos.getZ(first) + pool.position.z + .5]);
+  }
+  for (const sign of [-1, 1]) {
+    assert.ok(centers.some(([x, z]) => Math.abs(x - sign*6) <= .5 && Math.abs(z - sign*8) <= .5));
+  }
+  fx.update(state, { dt: 0, events: [] });
+  assert.equal(texture.version, before + 1);
+  fx.update({ paintEpoch: 2 }, frame());
+  assert.equal(geo.drawRange.count, 0);
+  fx.dispose();
+});

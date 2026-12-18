@@ -200,3 +200,80 @@ test('startup prepares only clipped variants after the main scene has compiled',
   assert.equal(camera.isPerspectiveCamera, true);
   views.dispose();
 });
+
+test('portal viewport preserves off-axis pixels and expands at a crossing', () => {
+  const { renderer, views, camera } = setup();
+  const pair = [slot(A), slot(B)];
+  let time=0;
+  const render = () => views.render({slots:pair},{events:[],dt:1/60,time:(time+=1/60)});
+  camera.position.set(A.center[0]+5,1.8,A.center[2]);
+  camera.lookAt(A.center[0],1,A.center[2]+1);
+  for(let i=0;i<25;i++)render();
+  const passes=[];
+  renderer.render=(_,virtual)=>{
+    if(!renderer.target)return;
+    const {viewport,scissor,scissorTest}=renderer.target;
+    const point=new THREE.Vector3(.35,.1,-3);
+    const projected=point.clone().applyMatrix4(virtual.projectionMatrix);
+    const full=point.applyMatrix4(camera.projectionMatrix);
+    assert.ok(Math.abs(viewport.x+(1+projected.x)*viewport.z/2-(1+full.x)*320)<1e-6);
+    assert.ok(Math.abs(viewport.y+(1+projected.y)*viewport.w/2-(1+full.y)*180)<1e-6);
+    if(scissorTest)assert.ok(scissor.equals(viewport));
+    passes.push(viewport.toArray());
+  };
+  render();
+  assert.ok(passes[0][2]<320 && passes[0][3]<240);
+  passes.length=0;
+  camera.position.set(A.center[0]+.015,A.center[1],A.center[2]);
+  camera.lookAt(...A.center);
+  render();
+  assert.deepEqual(passes[0],[0,0,640,360]);
+  views.dispose();
+});
+
+test('distant portals reuse compact mip targets at native density, then restore full coverage', () => {
+  const { renderer, scene, views, camera } = setup();
+  const pair = [slot(A), slot(B)];
+  const face = scene.getObjectByName('portal.0').children[0].material.uniforms;
+  const cap = scene.getObjectByName('portal.0.cap').material.uniforms;
+  const w=2880, h=1800;
+  views.resize(w,h);
+  let time=0;
+  const draw = distance => {
+    camera.position.set(A.center[0]+distance,A.center[1],A.center[2]);
+    camera.lookAt(A.center[0], A.center[1], A.center[2]+distance*.22);
+    views.render({slots:pair},{events:[],dt:1/60,time:time++});
+  };
+  draw(12);
+  const full = cap.image.value;
+  let checks=0;
+  renderer.render=(_,virtual)=>{
+    const target=renderer.target;
+    if(!target || target.texture!==face.image.value) return;
+    const {viewport:v}=target;
+    const r=face.sampleRect.value;
+    const p=new THREE.Vector3(.1,.1,-3);
+    const uv=p.clone().applyMatrix4(camera.projectionMatrix);
+    const cropped=p.applyMatrix4(virtual.projectionMatrix);
+    assert.ok(Math.abs(v.x+(1+cropped.x)*v.z/2-((1+uv.x)*r.x/2+r.z)*target.width)<1e-6);
+    assert.ok(Math.abs(v.y+(1+cropped.y)*v.w/2-((1+uv.y)*r.y/2+r.w)*target.height)<1e-6);
+    assert.equal(r.x*target.width,w);
+    assert.equal(r.y*target.height,h);
+    checks++;
+  };
+  draw(12);
+  const tile=face.image.value;
+  assert.ok(tile.generateMipmaps && tile.image.width*tile.image.height < .2*w*h);
+  assert.notEqual(tile,full);
+  let disposals=0;
+  tile.renderTarget.addEventListener('dispose',()=>disposals++);
+  draw(.015);
+  assert.equal(face.image.value,full);
+  assert.deepEqual(face.sampleRect.value.toArray(),[1,1,0,0]);
+  draw(9);
+  assert.equal(face.image.value,tile);
+  assert.equal(checks,3);
+  assert.equal(disposals,0);
+  views.dispose();
+  assert.equal(disposals,1);
+});

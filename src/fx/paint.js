@@ -24,21 +24,32 @@ float ph(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(ph(i), ph(i + vec2(1, 0)), f.x), mix(ph(i + vec2(0, 1)), ph(i + vec2(1, 1)), f.x), f.y); }
 // coverage at a world xz: field plus a little low-frequency wobble so the rim never traces the grid
-float cover(vec2 p) { vec2 f = texture2D(uField, (p - uOrigin) / uSize).rg;
+vec2 fieldAt(vec2 p) { return texture2D(uField, (p - uOrigin) / uSize).rg; }
+float cover(vec2 p, vec2 f) {
   return 2.0 * (f.r + f.g) + (vn(p * 3.1) - 0.5) * 0.28 + (vn(p * 9.7) - 0.5) * 0.12; }
 `;
 const POOL_FRAG = /* glsl */`
 vec2 pw = vPW.xz;
-float c0 = cover(pw);
+vec2 mixF = fieldAt(pw);
+// Noise contributes at most 0.20. Dry fragments can skip all eight noise hashes.
+if (mixF.r + mixF.g <= 0.109) discard;
+float c0 = cover(pw, mixF);
 float paintA = smoothstep(0.42, 0.5, c0);
 if (paintA < 0.01) discard;
-vec2 mixF = texture2D(uField, (pw - uOrigin) / uSize).rg;
+
 diffuseColor.rgb = 0.5 * mix(uBounce, uSpeed, smoothstep(0.3, 0.7, mixF.g / max(mixF.r + mixF.g, 1e-4)));
 diffuseColor.a = paintA;
 // rounded edge: height rises over the first part of the field, normal from its slope
 const float E = 0.025;
-float h0 = smoothstep(0.42, 1.1, c0);
-vec3 paintN = normalize(vec3(-(smoothstep(0.42, 1.1, cover(pw + vec2(E, 0.0))) - h0) * 3.0, 1.0, -(smoothstep(0.42, 1.1, cover(pw + vec2(0.0, E))) - h0) * 3.0));
+vec2 px = pw + vec2(E, 0.0), pz = pw + vec2(0.0, E);
+vec2 fx = fieldAt(px), fz = fieldAt(pz);
+vec3 paintN = vec3(0., 1., 0.);
+// On the flat interior, even the lowest possible noise saturates both slope samples.
+if (c0 < 1.1 || min(fx.r + fx.g, fz.r + fz.g) < 0.651) {
+  float h0 = smoothstep(0.42, 1.1, c0);
+  vec2 slope = smoothstep(vec2(0.42), vec2(1.1), vec2(cover(px, fx), cover(pz, fz))) - h0;
+  paintN = normalize(vec3(-3.0 * slope.x, 1.0, -3.0 * slope.y));
+}
 `;
 
 function poolMaterial(texture, origin, size, colors) {
@@ -90,7 +101,28 @@ export function createPaintEffects(scene, { level, low = false } = {}) {
   const W = 2 * Math.ceil((x1 - x0) * RES / 2), H = Math.ceil((z1 - z0) * RES); // even width: RG8 rows stay 4-byte aligned
   const origin = new THREE.Vector2(x0, z0), size = new THREE.Vector2(W / RES, H / RES);
   const solidById = new Map(level.solids.map(s => [s.id, s]));
-  const plane = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+  // Sparse metre tiles keep the expensive wet shader off the empty deck between
+  // separate pours. One indexed draw per height, no overlapping triangles.
+  const cols = Math.ceil(size.x), rows = Math.ceil(size.y);
+  const plane = new THREE.PlaneGeometry(cols, rows, cols, rows).rotateX(-Math.PI / 2);
+  const tileIndices = plane.index.array;
+  function addTiles(L, x, z) {
+    const margin = R + 1 / RES; // include bilinear filtering beyond the stamp
+    const right = Math.min(cols - 1, Math.floor(x - x0 + margin));
+    const bottom = Math.min(rows - 1, Math.floor(z - z0 + margin));
+    const geo = L.mesh.geometry;
+    for (let j = Math.max(0, Math.floor(z - z0 - margin)); j <= bottom; j++) {
+      for (let i = Math.max(0, Math.floor(x - x0 - margin)); i <= right; i++) {
+        const tile = j * cols + i;
+        if (L.tiles[tile]) continue;
+        L.tiles[tile] = 1;
+        const offset = geo.drawRange.count;
+        for (let n = 0; n < 6; n++) geo.index.array[offset+n] = tileIndices[tile*6+n];
+        geo.drawRange.count += 6;
+        geo.index.needsUpdate = true;
+      }
+    }
+  }
   const layers = [], layerOf = new Map(); // y (cm) -> layer
   function layer(y) {
     const key = Math.round(y * 100);
@@ -99,18 +131,25 @@ export function createPaintEffects(scene, { level, low = false } = {}) {
     const bytes = new Uint8Array(W * H * 2), texture = new THREE.DataTexture(bytes, W, H, THREE.RGFormat, THREE.UnsignedByteType);
     texture.magFilter = texture.minFilter = THREE.LinearFilter;
     texture.needsUpdate = true;
-    const mesh = new THREE.Mesh(plane, poolMaterial(texture, origin, size, colors));
-    mesh.position.y = y + LIFT;
-    mesh.scale.setScalar(1e-4); // empty: nothing to draw, but still compiled with the rest
+    const mesh = new THREE.Mesh(plane.clone(), poolMaterial(texture, origin, size, colors));
+    mesh.position.set(x0 + cols / 2, y + LIFT, z0 + rows / 2);
+    mesh.geometry.setDrawRange(0, 0);
     mesh.receiveShadow = true;
     mesh.frustumCulled = false;
     scene.add(mesh);
-    L = { y, field: new Float32Array(W * H * 2), bytes, texture, mesh, b: [Infinity, Infinity, -Infinity, -Infinity], dirty: [W, H, -1, -1] };
+    L = { y, field: new Float32Array(W * H * 2), bytes, texture, mesh, tiles: new Uint8Array(cols * rows), dirty: false };
     layers.push(L); layerOf.set(key, L);
     return L;
   }
   // floor panels a linked portal drains: host id -> its basin (the panel's solid)
   const basins = new Map((level.hosts ?? []).filter(h => h.normal[1] > 0.5 && solidById.has(h.solid)).map(h => [h.id, solidById.get(h.solid)]));
+  function encode(L, p) {
+    const red = Math.min(255, L.field[p] * 127.5) | 0;
+    const green = Math.min(255, L.field[p + 1] * 127.5) | 0;
+    if (red === L.bytes[p] && green === L.bytes[p + 1]) return;
+    L.bytes[p] = red; L.bytes[p + 1] = green;
+    L.dirty = true;
+  }
   // fade a basin's pool, fastest over the middle, so it reads as running down the hole
   function drainBasin(box, dt) {
     const L = layerOf.get(Math.round(box.max[1] * 100));
@@ -118,7 +157,7 @@ export function createPaintEffects(scene, { level, low = false } = {}) {
     const cx = (box.min[0] + box.max[0]) / 2, cz = (box.min[2] + box.max[2]) / 2, hx = (box.max[0] - box.min[0]) / 2, hz = (box.max[2] - box.min[2]) / 2;
     const ia = Math.max(0, Math.floor((box.min[0] - x0) * RES)), ib = Math.min(W - 1, Math.ceil((box.max[0] - x0) * RES));
     const ja = Math.max(0, Math.floor((box.min[2] - z0) * RES)), jb = Math.min(H - 1, Math.ceil((box.max[2] - z0) * RES));
-    const F = L.field, B = L.bytes;
+    const F = L.field;
     for (let j = ja; j <= jb; j++) {
       const dz = Math.abs(z0 + (j + 0.5) / RES - cz) / hz;
       for (let i = ia; i <= ib; i++) {
@@ -126,10 +165,9 @@ export function createPaintEffects(scene, { level, low = false } = {}) {
         if (F[p] + F[p + 1] < 1e-3) continue;
         const r = Math.max(Math.abs(x0 + (i + 0.5) / RES - cx) / hx, dz), k = Math.exp(-dt * (1 - 0.5 * Math.min(1, r)) / DRAIN);
         F[p] *= k; F[p + 1] *= k;
-        B[p] = Math.min(255, F[p] * 127.5); B[p + 1] = Math.min(255, F[p + 1] * 127.5);
+        encode(L, p);
       }
     }
-    L.texture.needsUpdate = true;
   }
   layer(0); // the decks: created up front so its shader warms behind the loading screen
 
@@ -143,7 +181,7 @@ export function createPaintEffects(scene, { level, low = false } = {}) {
     D.r[i] = r1;
     const ia = Math.max(0, Math.floor((Math.max(x - r1, D.clip[k]) - x0) * RES)), ib = Math.min(W - 1, Math.ceil((Math.min(x + r1, D.clip[k + 1]) - x0) * RES));
     const ja = Math.max(0, Math.floor((Math.max(z - r1, D.clip[k + 2]) - z0) * RES)), jb = Math.min(H - 1, Math.ceil((Math.min(z + r1, D.clip[k + 3]) - z0) * RES));
-    const F = L.field, B = L.bytes;
+    const F = L.field;
     for (let j = ja; j <= jb; j++) {
       const dz = z0 + (j + 0.5) / RES - z;
       for (let ii = ia; ii <= ib; ii++) {
@@ -152,10 +190,9 @@ export function createPaintEffects(scene, { level, low = false } = {}) {
         const p = (j * W + ii) * 2;
         F[p + c] += delta;
         F[p + o] = Math.max(0, F[p + o] - delta);
-        B[p] = Math.min(255, F[p] * 127.5); B[p + 1] = Math.min(255, F[p + 1] * 127.5);
+        encode(L, p);
       }
     }
-    L.texture.needsUpdate = true;
   }
   function finish(i) { // grow to full size now and drop from the list (swap-remove)
     stamp(D.layer[i], i, R);
@@ -170,11 +207,10 @@ export function createPaintEffects(scene, { level, low = false } = {}) {
       if (D.n >= DROPS) finish(0);
       const L = layer(cells[k + 2]), i = D.n++, x = cells[k + 1], z = cells[k + 3];
       D.x[i] = x + (rand() - 0.5) * 0.05; D.z[i] = z + (rand() - 0.5) * 0.05; D.age[i] = 0; D.r[i] = 0; D.coat[i] = coat; D.layer[i] = L;
-      D.clip.set(box ? [box.min[0], box.max[0], box.min[2], box.max[2]] : [-Infinity, Infinity, -Infinity, Infinity], i * 4);
-      const b = L.b;
-      b[0] = Math.min(b[0], x - R); b[1] = Math.min(b[1], z - R); b[2] = Math.max(b[2], x + R); b[3] = Math.max(b[3], z + R);
-      L.mesh.position.set((b[0] + b[2]) / 2, L.y + LIFT, (b[1] + b[3]) / 2);
-      L.mesh.scale.set(b[2] - b[0], 1, b[3] - b[1]);
+      const offset = i * 4;
+      D.clip[offset] = box ? box.min[0] : -Infinity; D.clip[offset+1] = box ? box.max[0] : Infinity;
+      D.clip[offset+2] = box ? box.min[2] : -Infinity; D.clip[offset+3] = box ? box.max[2] : Infinity;
+      addTiles(L, D.x[i], D.z[i]);
       st.cells++;
     }
   }
@@ -182,7 +218,7 @@ export function createPaintEffects(scene, { level, low = false } = {}) {
     D.n = 0; st.cells = 0;
     for (const L of layers) {
       L.field.fill(0); L.bytes.fill(0); L.texture.needsUpdate = true;
-      L.b.fill(Infinity, 0, 2); L.b.fill(-Infinity, 2); L.mesh.scale.setScalar(1e-4);
+      L.tiles.fill(0); L.mesh.geometry.setDrawRange(0, 0);
     }
   }
 
@@ -252,6 +288,11 @@ export function createPaintEffects(scene, { level, low = false } = {}) {
       else stamp(D.layer[i], i, R * (1 - (1 - t) ** 3));
     }
 
+    for (let i = 0; i < layers.length; i++) {
+      const L = layers[i];
+      if (L.dirty) { L.texture.needsUpdate = true; L.dirty = false; }
+    }
+
     // Stream: a sphere on every blob plus a tube to the next blob of its tap (the sim lists them
     // in pour order), so a pour reads as one smooth rope that thins as it speeds up. A blob with no
     // close neighbour (the tip, or just out of a portal) is a drop stretched along its velocity.
@@ -272,7 +313,7 @@ export function createPaintEffects(scene, { level, low = false } = {}) {
       if (loose && speed > 1e-4) { Q[3] = vx / speed; Q[4] = vy / speed; Q[5] = vz / speed; Q[7] = r + speed * 0.012; put(blobs[coat]); }
       else { Q[3] = 0; Q[4] = 1; Q[5] = 0; Q[7] = r; put(blobs[coat]); }
     }
-    for (let k = 0; k < 4; k++) stream[k].instanceMatrix.needsUpdate = true;
+    for (let k = 0; k < 4; k++) if (stream[k].count) stream[k].instanceMatrix.needsUpdate = true;
     if (splash) splash.update(st.time);
   }
 
@@ -292,7 +333,7 @@ export function createPaintEffects(scene, { level, low = false } = {}) {
     scene.remove(...objects, ...layers.map(L => L.mesh));
     blobGeometry.dispose(); segGeometry.dispose();
     plane.dispose();
-    for (const L of layers) { L.texture.dispose(); L.mesh.material.dispose(); }
+    for (const L of layers) { L.texture.dispose(); L.mesh.geometry.dispose(); L.mesh.material.dispose(); }
     for (const m of streamMaterials) m.dispose();
     for (const mesh of [...blobs, ...segs]) mesh.dispose();
     splash?.dispose();

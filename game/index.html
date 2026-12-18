@@ -12,6 +12,8 @@ body{margin:0;overflow:hidden;background:#0b1419;color:#f5fbff;font:15px/1.4 Ari
 canvas{display:block;width:100vw;height:100vh}
 #hud{position:fixed;inset:0;z-index:10;pointer-events:none;text-shadow:0 1px 5px #00141fba;background:linear-gradient(180deg,#04111c8c,transparent 20%,transparent 43%,#04121de8 100%)}
 #hud.running{background:linear-gradient(155deg,#03111780,transparent 23%)}
+#hud.failed{background:linear-gradient(90deg,#05101df2,#06182799 52%,transparent),linear-gradient(0deg,#03101df2,transparent 75%)}
+#hud.failed .label{color:#ff976f}
 header,.controls,.enter,.label,.control{display:flex;align-items:center}
 header{position:absolute;top:6%;left:var(--edge);gap:14px}
 header,.label,.enter{font:600 12px var(--mono);letter-spacing:.14em;text-transform:uppercase}

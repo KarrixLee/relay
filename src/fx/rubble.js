@@ -2,9 +2,9 @@ import * as THREE from 'three';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 
 // Broken armour and its concrete backing share a chamfered shard profile.
-// Four barriers, one batch. Once at rest the pieces cost no simulation work.
+// Eight barriers, one batch. Once at rest the pieces cost no simulation work.
 export function createRubble(root,calm=false){
-  const perWall=calm?22:48;
+  const perWall=calm?16:32;
   const profile=new THREE.Shape();
   profile.moveTo(-.5,-.32);
   profile.lineTo(.17,-.5);
@@ -40,7 +40,7 @@ export function createRubble(root,calm=false){
   const geometry=mergeGeometries(parts);
   for(const g of parts)g.dispose();
   const material=new THREE.MeshStandardMaterial({roughness:.73,metalness:.32,flatShading:true,vertexColors:true});
-  const mesh=new THREE.InstancedMesh(geometry,material,perWall*4);
+  const mesh=new THREE.InstancedMesh(geometry,material,perWall*8);
   mesh.name='overload.rubble';
   mesh.frustumCulled=false;
   mesh.receiveShadow=true;
@@ -58,7 +58,8 @@ export function createRubble(root,calm=false){
     let seed=(event.tick??tick)+37;
     const rand=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
     const [x,y,z]=event.position;
-    for(let i=0;i<perWall && mesh.count<perWall*4;i++){
+    const lateral=event.sourceId?.startsWith('panel.');
+    for(let i=0;i<perWall && mesh.count<perWall*8;i++){
       // The first eight slabs split off the two skins in quarters. The
       // remaining chunks come from the darker core and framing.
       const id=mesh.count++, plate=i<8, beam=i>=8 && i<14;
@@ -71,10 +72,12 @@ export function createRubble(root,calm=false){
       color.setHex(plate?(i%2?0x818898:0xf2e4ce):beam?0x596273:0xa49c92)
         .multiplyScalar(.72+rand()*.5);
       mesh.setColorAt(id,color);
-      flying.push({id,x:x+(plate?(i%2?.59:-.59):rand()*2-1),
-        y:plate?y*(i%4<2?.55:1.47):.24+rand()*y*1.65,z:z+(plate?side*.34:rand()*.6-.3),
-        vx:Math.cos(angle)*speed,vy:(plate?4+rand()*3:rand()*6+.6)*(calm?.5:1),vz:Math.sin(angle)*speed,
-        yaw:plate?0:angle,spin:(rand()<.5?-1:1)*(plate?2+rand()*3:3+rand()*6),
+      const dx=plate?(i%2?.59:-.59):rand()*2-1, dz=plate?side*.34:rand()*.6-.3;
+      const heading=lateral?angle-Math.PI/2:angle;
+      flying.push({id,x:x+(lateral?dz:dx),
+        y:plate?y*(i%4<2?.55:1.47):.24+rand()*y*1.65,z:z+(lateral?-dx:dz),
+        vx:Math.cos(heading)*speed,vy:(plate?4+rand()*3:rand()*6+.6)*(calm?.5:1),vz:Math.sin(heading)*speed,
+        yaw:plate?(lateral?Math.PI/2:0):angle,spin:(rand()<.5?-1:1)*(plate?2+rand()*3:3+rand()*6),
         roll:plate?0:rand()*6,pitch:plate?side*Math.PI/2:rand()*6,
         width,height,depth,bounces:0});
     }

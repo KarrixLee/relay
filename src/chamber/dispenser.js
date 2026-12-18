@@ -1,3 +1,5 @@
+import { pillarGlowGeometry, pillarGlowMaterial } from '../fx/pillarGlow.js';
+import { createPillarFaults } from '../fx/pillar.js';
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -268,7 +270,7 @@ export function createDispenser(level, opts = {}) {
     const d = snapshot.dispenser ?? IDLE;
     const dt = frame.dt ?? 0;
     for (const e of frame.events ?? NO_FRAME.events) {
-      if (e.kind !== 'button') continue;
+      if (e.kind !== 'button' || (e.supply != null && e.supply !== d.supply)) continue;
       pressT = 0;
       if (e.accepted === false) buzzT = 0;
     }
@@ -305,18 +307,20 @@ export function createDispenser(level, opts = {}) {
   }
   update();
 
-  // Only one station can dispense. Reuse its articulated rig and light,
-  // and batch the closed, unlit copies into three draws per station.
+  // A single circulating cell needs one articulated rig. The other supply
+  // keeps its own live lamps and link but batches all closed moving parts.
+  let faults;
   let assembly=group, select=update;
-  if(level.stations?.length){
+  if(level.supplies?.length){
     assembly=new THREE.Group();
     assembly.name='overload.stations';
-    assembly.add(group);
+    faults=createPillarFaults(level.supplies);
+    assembly.add(group,faults.mesh);
     const parked=new THREE.Group(), batches=new Map();
     group.updateMatrixWorld(true);
     group.traverse(obj=>{
-      if(!obj.isMesh || obj.name==='link.lights')return;
-      const mat=obj.material===glass?glass:obj.material===mats.coated?mats.coated:mats.machine;
+      if(!obj.isMesh)return;
+      const mat=obj.material===capMat ? status : [status,glass,mats.coated].includes(obj.material) ? obj.material : mats.machine;
       if(!batches.has(mat))batches.set(mat,[]);
       batches.get(mat).push(obj.geometry.clone().applyMatrix4(obj.matrixWorld));
     });
@@ -325,9 +329,24 @@ export function createDispenser(level, opts = {}) {
       if(mat===glass)idle.renderOrder=GLASS_RENDER_ORDER;
       else idle.receiveShadow=true;
     }
-    const copies=level.stations.map((station,i)=>{
-      const copy=i===0?parked:parked.clone();
-      copy.name='station.'+station.feed;
+    const lamps=[];
+    const haloGeometry=own(pillarGlowGeometry(),geometries);
+    const halos=level.supplies.map(({button})=>{
+      const halo=new THREE.Mesh(haloGeometry,own(pillarGlowMaterial(),materials));
+      halo.name='button.aura';
+      halo.position.fromArray(button.position);
+      halo.renderOrder=4;
+      assembly.add(halo);
+      return halo;
+    });
+    // Reuse the existing point light for spill on nearby machinery.
+    if(glow)assembly.add(glow);
+    const copies=level.supplies.map((station,i)=>{
+      const copy=parked.clone();
+      copy.name='supply.'+station.name;
+      const lamp=own(status.clone(),materials);
+      lamps.push(lamp);
+      for(const child of copy.children)if(child.material===status)child.material=lamp;
       copy.scale.x=Math.sign((station.button.position[0]-station.dispenser.position[0])/(bx-dx));
       copy.position.x=station.dispenser.position[0]-copy.scale.x*dx;
       assembly.add(copy);
@@ -335,7 +354,7 @@ export function createDispenser(level, opts = {}) {
     });
     let last=-1;
     select=(snapshot={},frame)=>{
-      const active=snapshot.boss?.station??0;
+      const active=snapshot.dispenser?.supply??0;
       const index=snapshot.boss?.phase==='dead'?-1:active;
       if(last!==index){
         last=index;
@@ -350,6 +369,41 @@ export function createDispenser(level, opts = {}) {
         if(glow && index<0)glow.intensity=0;
       }
       if(index>=0)update(snapshot,frame);
+      faults.update(snapshot);
+      if(glow && index<0)glow.intensity=0;
+      if(glow && index>=0){
+        glow.position.fromArray(level.supplies[index].dispenser.position);
+        glow.position.y-=1.1;
+      }
+      // Follow the most recent strike, never switch sides with the pulse.
+      let latest=0;
+      for(let i=0;i<lamps.length;i++){
+        const seconds=snapshot.dispenser?.disabled?.[i]??0;
+        const lamp=i===index?status:lamps[i];
+        const halo=halos[i];
+        halo.visible=seconds>0;
+        if(seconds>0){
+          const age=5-seconds;
+          const pulse=smooth(0,.42,seconds)*(.92+.13*Math.sin(age*5.1)+.055*Math.sin(age*12)+.45*Math.exp(-age*6));
+          halo.material.uniforms.strength.value=pulse;
+          lamp.emissive.setHex(0x937bff);
+          lamp.emissiveIntensity=.18+.9*pulse;
+          if(i===index){
+            capMat.emissive.setHex(0x86d9ff);
+            capMat.emissiveIntensity=.21+.65*pulse;
+          }
+          if(glow && seconds>latest){
+            latest=seconds;
+            glow.position.copy(halo.position);
+            glow.position.y+=.55;
+            glow.color.setHex(0x927bff);
+            glow.intensity=1.7*pulse;
+          }
+        }else if(i!==index){
+          lamp.emissive.copy(colors.ready);
+          lamp.emissiveIntensity=index<0?0:.7;
+        }
+      }
     };
     select();
   }
@@ -359,6 +413,7 @@ export function createDispenser(level, opts = {}) {
     update:select,
     dispose() {
       assembly.removeFromParent();
+      faults?.dispose();
       glow?.dispose();
       for (const g of geometries) g.dispose();
       for (const m of materials) m.dispose();

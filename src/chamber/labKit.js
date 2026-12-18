@@ -174,6 +174,28 @@ function narrow(f, put, role) {
   put(role, F.B(h0, h1, y0, y1, -0.02, 0));
   return true;
 }
+// Arena wall tiles only expose one bevel. Keep a closed back for shadow
+// casting, but avoid the 108 triangles of a fully rounded six-sided box.
+function arenaTile(F,l,r,b,t,front) {
+  const vertices=[], indices=[];
+  for (const [inset,z] of [[0,front-PANEL_D],[0,front-.006],[.006,front]]) {
+    for(const [x,y] of [[l+inset,b+inset],[r-inset,b+inset],[r-inset,t-inset],[l+inset,t-inset]])
+      vertices.push(...F.P(x,y,z));
+  }
+  indices.push(0,2,1,0,3,2,8,9,10,8,10,11);
+  for(const base of [0,4])for(let i=0;i<4;i++){
+    const a=base+i,c=base+(i+1)%4;
+    indices.push(a,c,c+4,a,c+4,a+4);
+  }
+  if((F.a===0? -1:1)*F.sign<0)indices.reverse();
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
+  g.setIndex(indices);
+  const flat=g.toNonIndexed();
+  g.dispose();
+  flat.computeVertexNormals();
+  return flat;
+}
 export function wallFace(f, put, ctx = {}) {
   if (narrow(f, put, 'trim')) return;
   const F = frame(f), { P, B, R, H, out } = F, [h0, h1] = F.h, [y0, y1] = F.y, rnd = rng(seedOf(`${f.solid.id}${f.a}${f.sign}${h0}${y0}`));
@@ -210,7 +232,7 @@ export function wallFace(f, put, ctx = {}) {
         for (let y = b0 + 0.08; y < b1 - 0.06; y += 0.07) put('panel', B(a0 + 0.06, a1 - 0.06, y, y + 0.035, -0.02, -0.002));
         continue;
       }
-      const g = R(a0, a1, b0, b1, -PANEL_D + (roll > 0.85 ? -0.012 : 0), front - (roll > 0.85 ? 0.012 : 0), 0.006);
+      const g = ctx.arena ? arenaTile(F,a0,a1,b0,b1,front-(roll>.85?.012:0)) : R(a0, a1, b0, b1, -PANEL_D + (roll > 0.85 ? -0.012 : 0), front - (roll > 0.85 ? 0.012 : 0), 0.006);
       if (d > 0.15) { // knocked out of true: a twist about the panel's own middle
         const ax = [0, 0, 0]; ax[rnd() < 0.5 ? H : 1] = 1;
         bend(g, P((a0 + a1) / 2, (b0 + b1) / 2, 0), ax, (rnd() - 0.5) * 0.03 * d);
@@ -782,7 +804,7 @@ export function kitParts(level, { damage, lamp, flicker, low = false } = {}) {
   const put = (role, g) => parts.push([role, g]);
   const ctx = { damage, lamp, flicker, plants, moss: [] };
   for (const f of kitFaces(level)) {
-    const c = { ...ctx, fallen: f.space.sealed || false };
+    const c = { ...ctx, arena: level.boss && f.space.id==='arena', fallen: f.space.sealed || false };
     if (f.kind === 'wall') wallFace(f, put, c);
     else if (f.kind === 'floor') floorFace(f, put, c);
     else ceilingFace(f, put, c);

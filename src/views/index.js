@@ -32,6 +32,9 @@ export function createViews(renderer, scene, camera, opts = {}) {
       type: low ? THREE.UnsignedByteType : THREE.HalfFloatType,
       depthBuffer: true,
     });
+    // A scissor alone still rebuilds the entire mip chain. A second fixed
+    // surface fits distant apertures at native pixel density.
+    const tile = target.clone();
     const faceMaterial = createFaceMaterial(target.texture, color, low);
     const face = new THREE.Mesh(faceGeometry, faceMaterial);
     face.position.z = FACE_Z;
@@ -57,9 +60,9 @@ export function createViews(renderer, scene, camera, opts = {}) {
     ghost.add(ghostRim);
     ghost.visible = false;
     root.add(ghost);
-    disposables.push(target, faceMaterial, rimMaterial, sparkMaterial, ghostMaterial, capMaterial);
+    disposables.push(target, tile, faceMaterial, rimMaterial, sparkMaterial, ghostMaterial, capMaterial);
     return {
-      group, ghost, cap, target, face, sparks, faceMaterial, rimMaterial, sparkMaterial, ghostMaterial, capMaterial,
+      group, ghost, cap, target, tile, pass: target, face, sparks, faceMaterial, rimMaterial, sparkMaterial, ghostMaterial, capMaterial,
       timeline: createSlotTimeline(), sample: {}, link: 0,
     };
   });
@@ -71,6 +74,11 @@ export function createViews(renderer, scene, camera, opts = {}) {
     const h = Math.max(1, Math.round(height));
     for (const slot of slots) {
       slot.target.setSize(w, h);
+      // Portrait bias fits the upright portal next to a gel grate, including
+      // its blur padding. Align dimensions to the largest sampled mip block.
+      const short = Math.min(w, h);
+      slot.tile.setSize(Math.min(w, 16 * Math.ceil(short * .5 / 16)),
+        Math.min(h, 16 * Math.ceil(short * .6 / 16)));
       slot.faceMaterial.uniforms.texel.value.set(1 / w, 1 / h);
       slot.capMaterial.uniforms.texel.value.set(1 / w, 1 / h);
       slot.sparkMaterial.uniforms.viewportHeight.value = h;
@@ -101,6 +109,7 @@ export function createViews(renderer, scene, camera, opts = {}) {
     try {
       renderer.clippingPlanes = warmPlanes;
       for (const slot of slots) {
+        renderer.setRenderTarget(slot.tile);
         renderer.setRenderTarget(slot.target);
         renderer.render(warmScene, camera); // latches clipping state = 1 plane, allocates the target
       }
@@ -178,6 +187,65 @@ export function createViews(renderer, scene, camera, opts = {}) {
     bounds.center.copy(v3);
     bounds.radius = AXES[1] * 1.08;
     return frustum.intersectsSphere(bounds);
+  }
+
+  // Project the four corners of the entry rectangle. Narrowing the virtual
+  // frustum and viewport together preserves screen UVs at full resolution.
+  // The scissor also bounds clears. A face crossing the near plane needs
+  // the full target because the cap can cover the whole screen.
+  const corner = new THREE.Vector4(), crop = new THREE.Matrix4();
+  function framePortal(slot) {
+    const target = slot.target;
+    const {width:w, height:h} = target;
+    const extent = slot.face.scale.x;
+    const u = slot.faceMaterial.uniforms;
+    slot.pass = target;
+    u.image.value = target.texture;
+    u.sampleRect.value.set(1,1,0,0);
+    let left = w, bottom = h, right = 0, top = 0;
+    virtual.projectionMatrix.copy(camera.projectionMatrix);
+    virtual.projectionMatrixInverse.copy(camera.projectionMatrixInverse);
+    target.viewport.set(0, 0, w, h);
+    target.scissorTest = false;
+    if (slot.cap.visible) return true;
+    for (let i = 0; i < 4; i++) {
+      v3.set((i & 1 ? 1 : -1) * AXES[0] * extent,
+        (i & 2 ? 1 : -1) * AXES[1] * extent, FACE_Z)
+        .applyQuaternion(slot.group.quaternion).add(slot.group.position);
+      corner.set(v3.x,v3.y,v3.z,1).applyMatrix4(viewProjection);
+      if (corner.w <= camera.near) return true;
+      const x = (.5 + .5 * corner.x / corner.w) * w;
+      const y = (.5 + .5 * corner.y / corner.w) * h;
+      left = Math.min(left,x); right = Math.max(right,x);
+      bottom = Math.min(bottom,y); top = Math.max(top,y);
+    }
+    if (left >= w || bottom >= h || right <= 0 || top <= 0) return false;
+    // Edge refraction and blur reach 3% of each axis, plus mip filtering.
+    const x = Math.max(0, Math.floor(left - .03*w - 24));
+    const y = Math.max(0, Math.floor(bottom - .03*h - 24));
+    const width = Math.min(w, Math.ceil(right + .03*w + 24)) - x;
+    const height = Math.min(h, Math.ceil(top + .03*h + 24)) - y;
+    if (width === w && height === h) return true;
+    // Keep the tile within the screen so clamp-to-edge still works when
+    // refraction taps cross a screen edge. Align interior origins to LOD 4
+    // blocks to avoid shimmer from a moving mip grid.
+    const tile = slot.tile, tw = tile.width, th = tile.height;
+    const ox = Math.min(w-tw, x & ~15), oy = Math.min(h-th, y & ~15);
+    if (x+width <= ox+tw && y+height <= oy+th) {
+      slot.pass = tile;
+      u.image.value = tile.texture;
+      u.sampleRect.value.set(w/tw,h/th,-ox/tw,-oy/th);
+    }
+    const pass = slot.pass;
+    pass.viewport.set(pass === tile ? x-ox : x, pass === tile ? y-oy : y, width,height);
+    pass.scissor.copy(pass.viewport);
+    pass.scissorTest = true;
+    crop.set(w/width,0,0,(w-2*x-width)/width,
+      0,h/height,0,(h-2*y-height)/height,
+      0,0,1,0, 0,0,0,1);
+    virtual.projectionMatrix.premultiply(crop);
+    virtual.projectionMatrixInverse.copy(virtual.projectionMatrix).invert();
+    return true;
   }
 
   // The near cap is only needed while the eye is within a few centimetres of the face plane.
@@ -259,18 +327,17 @@ export function createViews(renderer, scene, camera, opts = {}) {
         for (let i = 0; i < 2; i++) {
           if (!slots[i].group.visible || !needsPass(portals[i].pose)) continue;
           updateCap(slots[i], portals[i].pose, slots[i].face.scale.x);
+          if (!framePortal(slots[i])) continue;
           const exit = portals[1 - i].pose;
           const mapped = mapPose(portals[i].pose, exit, eyePose);
           virtual.position.fromArray(mapped.position);
           virtual.quaternion.fromArray(mapped.quaternion);
-          virtual.projectionMatrix.copy(camera.projectionMatrix);
-          virtual.projectionMatrixInverse.copy(camera.projectionMatrixInverse);
           virtual.updateMatrixWorld(true);
           normal.set(0, 0, 1).applyQuaternion(q4.fromArray(exit.quaternion));
           v3.fromArray(exit.position).addScaledVector(normal, CLIP_Z);
           plane.setFromNormalAndCoplanarPoint(normal, v3);
           renderer.clippingPlanes = planes;
-          renderer.setRenderTarget(slots[i].target);
+          renderer.setRenderTarget(slots[i].pass);
           renderer.render(scene, virtual);
           // The shadow maps are view-independent: draw them once per frame, not once per pass.
           renderer.shadowMap.autoUpdate = false;

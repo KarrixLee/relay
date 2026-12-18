@@ -7,9 +7,9 @@ import { createSecurity, ROBOT } from './security.js';
 
 // Tuning lives in docs/physics.md. Keep the two in step.
 const DT = 1/120, EPS = 1e-7;
-// Exit sequence in fixed ticks: 550 ms half-turn, settle, 600 ms slide.
+// Exit sequence in fixed ticks: 300 ms half-turn, 33 ms settle, 350 ms slide.
 // A single reversible clock keeps both halves together during the turn.
-const TURN_TICKS = 66, SLIDE_START = TURN_TICKS + 8, SLIDE_TICKS = 72;
+const TURN_TICKS = 36, SLIDE_START = TURN_TICKS + 4, SLIDE_TICKS = 42;
 const eased = t => t<=0 ? 0 : t>=1 ? 1 : t*t*(3-2*t);
 const G = 15, JUMP = 5.4, RUN = 5, GROUND_ACCEL = 32, AIR_ACCEL = 4, LAND_SPEED = 2;
 // Free cube: Coulomb ground friction, restrained bounce above a threshold, light air drag.
@@ -128,7 +128,14 @@ export function createSimulation(level, options={}) {
   const intact=lifts?level.solids.filter(s=>s.id!==lifts.arrival.solid&&s.id!==lifts.exit.solid):level.solids;
   let fixed=intact;
   const broken=[];
+  const panels=stations?.map(({feed})=>byId(level.hosts.find(h=>h.id===feed).solid));
   function breakCover(box){
+    for(const i of [0,1]) if(slots[i]?.host.solid===box.id){
+      if(heldThrough!==null) release();
+      slots[i]=null;
+      event('closed','player',eye(),{slot:i});
+    }
+    if(cell?.entry && panels?.[stations.findIndex(s=>s.feed===cell.entry)]===box) cell.transferred=false;
     broken.push(box.id);
     fixed=fixed.filter(s=>s!==box);
     solids=solids.filter(s=>s!==box);
@@ -143,13 +150,23 @@ export function createSimulation(level, options={}) {
   const robotDefs=level.robots??[];
   const upOf=b=>new Vector3(0,1,0).applyQuaternion(b.q).y;
   const headingOf=b=>{const f=new Vector3(0,0,-1).applyQuaternion(b.q);return Math.atan2(-f.x,-f.z);};
-  let button=level.button, hatch=level.dispenser, tube=byId('dispenser.tube');
-  function selectStation(){
-    if(!stations) return;
-    const station=stations[boss.station];
-    button=station.button;
-    hatch=station.dispenser;
-    tube=byId(station.tubeId);
+  const supplies=level.supplies, pillars=supplies?.map(s=>byId(s.pedestalId));
+  const disabledUntil=supplies?.map(()=>0);
+  const remaining=i=>Math.max(0,disabledUntil[i]-tick)*DT;
+  let supply=0, hatch=level.dispenser, tube=byId('dispenser.tube');
+  function selectSupply(i){
+    supply=i;
+    hatch=supplies[i].dispenser;
+    tube=byId(supplies[i].tubeId);
+  }
+  function checkLasers(){
+    panels?.forEach((panel,i)=>boss.damagePanel(panel,i));
+    pillars?.forEach((pillar,i)=>{
+      if(remaining(i)||!boss.laserHits(pillar)) return;
+      disabledUntil[i]=tick+Math.round(5/DT);
+      event('pillarDisabled',pillar.id,supplies[i].button.position,{supply:i,duration:5});
+    });
+    if(cell?.phase==='free'&&boss.laserHits(boxOf(cell))) trigger('laser');
   }
   const leafDepth=door.leafDepth ?? door.depth;
   const water=level.triggers.find(t=>t.kind==='hazard');
@@ -173,7 +190,7 @@ export function createSimulation(level, options={}) {
   // shots stop at it. Beams, paint and bolts pass.
   const fields=level.fields??[];
   let checkpoint=null;
-  const boss=level.boss&&createBoss(level.boss,{event,segmentBox,breakCover,stations});
+  const boss=level.boss&&createBoss(level.boss,{event,segmentBox,breakCover,stations,supplies});
   const security=createSecurity(level,{event,blocked:(a,b)=>{
     const o=v(a), d=v(b).sub(o);
     return [...solids,...blockers().filter(x=>x.movable)].some(s=>!isGrate(s)&&sweep(o,d,[0,0,0],s));
@@ -185,7 +202,8 @@ export function createSimulation(level, options={}) {
   }
   function reset(){
     fixed=intact; broken.length=0;
-    checkpoint=null; security.reset(); boss?.reset(); selectStation();
+    checkpoint=null; security.reset(); boss?.reset();
+    if(supplies){disabledUntil.fill(0);selectSupply(0);}
     for(const r of receivers) r.lit=false;
     respawn(); held=false; heldThrough=null;
     bots=robotDefs.map(def=>Object.assign(body([def.position[0],def.position[1]+ROBOT.half[1],def.position[2]]),
@@ -218,7 +236,7 @@ export function createSimulation(level, options={}) {
     return {tick,player:{...describe(player),yaw,pitch},eye:{position:eye().toArray(),quaternion:player.q.toArray()},
       cell:cell&&{...describe(cell),phase:cell.phase},held:!!held&&held===cell,holding:held?held.id??seed.id:null,slots:slots.slice(),padDepth,powered,doorTurn:eased(doorTicks/TURN_TICKS),doorFraction,swingFraction,won,
       beams,contact:touching?contact:0,lit:receivers.filter(r=>r.lit).map(r=>r.id),paintEpoch,blobs:blobList(),
-      dispenser:{...dispenser},lifts:{arrival:liftState('arrival'),exit:liftState('exit')},events:events.slice(),
+      dispenser:{...dispenser,...(supplies&&{supply,disabled:supplies.map((_,i)=>remaining(i))})},lifts:{arrival:liftState('arrival'),exit:liftState('exit')},events:events.slice(),
       ...(boss && {boss:{...boss.view(),broken:broken.slice()}}),shock:Math.max(security.shock,boss?.shock??0),robots:security.view().map((u,i)=>({...u,...describe(bots[i]),held:bots[i]===held,knocked:bots[i].knocked})),checkpoint:checkpoint?.id??null};
   }
   function liftState(id){
@@ -281,9 +299,12 @@ export function createSimulation(level, options={}) {
     return out;
   }
   // A body straddling a linked opening keeps both openings in place.
+  // A thin grate can sit beyond the radius of a cube at the exit plane.
+  // Even then, the gap is for gel only. Apply this to carry and travel alike.
+  const bodyLink=()=>slots.every(s=>s && !s.host.grated);
   function inTransit(){
     const bodies=[player,...(cell?.phase==='free'?[cell]:[]),...bots];
-    return slots.every(Boolean)&&slots.some(({host:h})=>bodies.some(b=>{
+    return bodyLink()&&slots.some(({host:h})=>bodies.some(b=>{
       const half=b===player?dims:halfOf(b);
       return Math.abs(distance(b.p,h))<normalExtent(half,h)-EPS && fits(b.p,h,b===player);
     }));
@@ -352,7 +373,7 @@ export function createSimulation(level, options={}) {
     }
     for(let pass=0;pass<6&&step.lengthSq()>1e-17;pass++){
       let hit={t:1}, opening=null;
-      if(slots.every(Boolean)) {
+      if(bodyLink()) {
         for(const a of slots){
           const h=a.host, d=distance(b.p,h), vn=step.dot(v(h.normal));
           const depth=normalExtent(extent,h);
@@ -548,14 +569,24 @@ export function createSimulation(level, options={}) {
     return solids.some(s=>sweep(from,d,[0,0,0],s));
   }
   function pressButton(){
-    if(!button || (stations && boss.dead)) return false;
+    if(!level.button || (stations && boss.dead)) return false;
+    return supplies ? supplies.some((s,i)=>press(s.button,i)) : press(level.button);
+  }
+  function press(button,i){
     const cap=v(button.position), e=eye(), delta=cap.clone().sub(e), ray=look();
     if(delta.length()>button.reach || ray.dot(delta)<=0 || delta.clone().cross(ray).length()>.35 ||
        sightBlocked(e,cap)) return false;
-    const stocked=dispenser.state==='stocked', accepted=stocked||dispenser.state==='ready';
-    event('button','button',cap,{accepted});
-    if(stocked) setState('dispensing');
-    else if(accepted) trigger('replace');
+    const disabled=supplies?remaining(i):0, stocked=dispenser.state==='stocked';
+    const accepted=!disabled&&(stocked||dispenser.state==='ready');
+    event('button','button',cap,{accepted,...(supplies&&{supply:i,disabled})});
+    if(accepted){
+      if(supplies) selectSupply(i);
+      if(stocked){
+        const [x,y,z]=hatch.position;
+        cell.p.set(x,y+CRADLE+local[1],z);
+        setState('dispensing');
+      }else trigger('replace');
+    }
     return true;
   }
   function use(){
@@ -566,6 +597,7 @@ export function createSimulation(level, options={}) {
       const launch=boss&&held===cell, through=heldThrough;
       release();
       if(launch){
+        boss.launch();
         let dir=look().toArray();
         if(through!==null&&slots.every(Boolean)) dir=mapVector(slots[1-through].pose,slots[through].pose,dir);
         cell.velocity.fromArray(dir).multiplyScalar(14);
@@ -603,7 +635,7 @@ export function createSimulation(level, options={}) {
     const e=eye(), dir=look(), r=Math.max(...halfOf(held)), ext=[r,r,r];
     if(held!==cell) e.y-=KNOCK.drop;
     let link=null;
-    if(slots.every(Boolean)) slots.forEach((a,i)=>{
+    if(bodyLink()) slots.forEach((a,i)=>{
       const h=a.host, d=distance(e,h), s=dir.dot(v(h.normal));
       if(d<0||s>=0) return;
       const len=-d/s;
@@ -680,6 +712,18 @@ export function createSimulation(level, options={}) {
   }
   function dispense(){
     if(!hatch) return;
+    // A failed feed hands its pending delivery to a live tube. If both
+    // are down, freeze the delivery clock until power returns.
+    if(supplies&&remaining(supply)&&(!cell||cell.phase==='tube')&&
+       !['offline','stocked','cooldown'].includes(dispenser.state)){
+      const next=supplies.findIndex((_,i)=>!remaining(i));
+      if(next<0){entered++;return;}
+      selectSupply(next);
+      if(cell){
+        const [x,,z]=hatch.position;
+        cell.p.set(x,cell.p.y,z);
+      }
+    }
     const d=dispenser, done=t=>d.elapsed>=t-1e-9, [x,y,z]=hatch.position;
     d.elapsed=(tick-entered)*DT;
     if(d.state==='ready'){ if(!cell) setState('preparing'); }
@@ -868,7 +912,7 @@ export function createSimulation(level, options={}) {
   function step(input={}){
     if(input.resetPressed) return reset();
     // Without lifts the run freezes on the win; with them it runs until the exit cab has gone.
-    events=[]; if(won&&(!lifts||cabs.exit.phase==='gone'))return snapshot();
+    events=[]; if(boss?.failed||(won&&(!lifts||cabs.exit.phase==='gone')))return snapshot();
     tick++;
     stepLifts();
     solids=[...fixed,...doorBoxes(),...liftBoxes(),...swingBoxes()];
@@ -958,12 +1002,16 @@ export function createSimulation(level, options={}) {
     // cancel the shield and the next cell follows the normal replacement cycle.
     if(boss&&!died){
       const killed=boss.step(DT,player.p,dims,solids);
+      checkLasers();
+      // Let the last wall collapse in view. A simultaneous death would
+      // otherwise leave the respawn blackout frozen behind the retry menu.
+      if(boss.failed) return snapshot();
       if(killed){
         if(held) release();
         const from=lastSight();
         respawn(); died=true; event('shocked','player',player.p,{from,by:'boss',cause:killed});
       }else if(cell?.phase==='free'&&held!==cell&&boss.impact(cell)){
-        selectStation();
+        if(supplies) selectSupply(stations[boss.station].supply);
         trigger('boss');
       }
     }
