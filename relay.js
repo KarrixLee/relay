@@ -297,6 +297,7 @@ let state = sim.snapshot(), dying = false, recovered = '';
 // Leftover camera roll from a portal crossing; it eases back to upright.
 const roll = new Quaternion(), rollStep = new Quaternion(), UPRIGHT = new Quaternion();
 let failureTime = 0;
+const DEATH_SLOW = 0.35;
 function reset() {
   failureTime = accumulator = 0;
   roll.identity();
@@ -359,7 +360,8 @@ function frame(now) {
   renderer.info.reset();
   const elapsed = Math.max(0, Math.min((now - lastTime) / 1000, 12 * dt));
   lastTime = now;
-  const gameDt = active && level.boss ? impact.advance(elapsed, motionPreference.matches) : elapsed;
+  // A death plays in slow motion (DEATH_SLOW of real time): the fall, the world around it, the black.
+  const gameDt = (active && level.boss ? impact.advance(elapsed, motionPreference.matches) : elapsed) * (dying ? DEATH_SLOW : 1);
   if (active) {
     if (dying) clearInput(); else accumulator += gameDt;
     // With lifts the win lets the exit cab close and drop away before the run is over.
@@ -369,7 +371,7 @@ function frame(now) {
     }
     if (state.boss?.failed) {
       failureTime += elapsed;
-      if (failureTime >= (state.boss.collapsed ? .9 : 1.2)) pause(); // a crush pauses on its black
+      if (!state.boss.collapsed && failureTime >= 1.2) pause(); // a crush pauses once its death reaches black (below)
     }
     if (runOver(state)) { pause(); if (chamberDef.next) moveOn(story.crashLeft ? story.crashLeft * 1000 + 300 : 1800); }
   }
@@ -405,7 +407,8 @@ function frame(now) {
   // A death holds the camera on the fall, then fades in at the respawn; the sim waits meanwhile.
   const wasDying = dying;
   dying = !preview && screen.update(state, frameInfo, camera).holding;
-  if (wasDying && !dying && recovered) { notify(recovered); recovered = ''; }
+  if (wasDying && !dying && state.boss?.collapsed) pause();
+  else if (wasDying && !dying && recovered) { notify(recovered); recovered = ''; }
   const ambientDt = preview ? elapsed : frameInfo.dt;
   atmosphere(ambientDt);
   service.update(state, ambientDt);
