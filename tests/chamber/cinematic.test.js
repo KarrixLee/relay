@@ -49,3 +49,14 @@ test('the core dying shatters the dome, rains shards to the deck, turns the ligh
   cine.dispose();
   assert.equal(root.getObjectByName('overload.cine.shafts'), undefined);
 });
+
+test('the dome caves in mid-span over one sector; the rim, the oculus and the far side hold', async () => {
+  const {dentAt, caveIn, DENT} = await import('../../src/chamber/cinematic.js');
+  const at = (deg, t) => { const a = deg * Math.PI / 180, r = 13.65 - 10.55 * t; return new THREE.Vector3(Math.sin(a) * r, 11.2 + 9.8 * t, -Math.cos(a) * r); };
+  const deg = DENT.angle * 180 / Math.PI;
+  for (const p of [at(deg, 0), at(deg, 1), at(deg + 180, .5)]) assert.equal(dentAt(p.x, p.y, p.z), 0);
+  const mid = at(deg, .5), y = mid.y;
+  caveIn(mid);
+  assert.ok(y - mid.y > DENT.depth * .8, `sank ${y - mid.y}`);
+  assert.ok(mid.y > 11, 'still above the arena ceiling line');
+});

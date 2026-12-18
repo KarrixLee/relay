@@ -15,21 +15,62 @@ const NOISE=/* glsl */`
 const CLIP_V=/* glsl */`#include <clipping_planes_pars_vertex>`;
 const CLIP_F=/* glsl */`#include <clipping_planes_pars_fragment>`;
 
-// Fresnel glass: nearly clear face-on so the stars stay sharp, a sheen and the
-// arena's cyan rings at grazing angles, grime streaks, scratches and a sun glint.
+// The dome caves in over the north-east (intact bays 2-6, in view from the stations): a sector of trusses, lamps and glass sags
+// up to `depth` m mid-span with crumpled folds, pulled in toward the axis. Rim and oculus hold.
+export const DENT = { angle: 58 * Math.PI / 180, width: 48 * Math.PI / 180, depth: 4.2, pull: 1.1 };
+// How caved-in the dome is at an undeformed point (0..1), and that point displaced.
+export function dentAt(x, y, z) {
+  const t = (y - 11.2) / 9.8;
+  if (!(t > 0 && t < 1)) return 0;
+  let da = Math.atan2(x, -z) - DENT.angle;
+  da = Math.atan2(Math.sin(da), Math.cos(da));
+  const w = Math.max(0, 1 - Math.abs(da) / DENT.width);
+  return w * w * (3 - 2 * w) * Math.pow(Math.sin(Math.PI * t), 1.2);
+}
+export function caveIn(v) {
+  const k = dentAt(v.x, v.y, v.z);
+  if (!k) return 0;
+  const t = (v.y - 11.2) / 9.8, a = Math.atan2(v.x, -v.z);
+  const fold = .3 * Math.sin(a * 31 + t * 7) * Math.sin(t * 19 + 1.7);
+  const r = Math.hypot(v.x, v.z), pull = 1 - k * DENT.pull / Math.max(r, 1);
+  v.x *= pull; v.z *= pull;
+  v.y -= k * (DENT.depth + fold);
+  return k;
+}
+function cave(mesh) {
+  const g = mesh?.geometry, p = g?.attributes.position;
+  if (!p) return;
+  const rest = p.clone(), dent = new Float32Array(p.count), v = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) {
+    dent[i] = caveIn(v.fromBufferAttribute(p, i));
+    p.setXYZ(i, v.x, v.y, v.z);
+  }
+  g.setAttribute('rest', rest);
+  g.setAttribute('dent', new THREE.BufferAttribute(dent, 1));
+  g.computeVertexNormals();
+  g.computeBoundingSphere();
+}
+
+// Glass, not plastic: almost nothing face-on, a Schlick fresnel at grazing angles, and the
+// arena's own lamp races ray-traced into the reflection so they slide as you move. Thin
+// dark pane edges (the glass's thickness), light grime, a tight sun glint. Pane coordinates
+// come from the undeformed position (`rest`), so the caved-in sector keeps its panes; there
+// a share of panes are gone and the rest are cracked.
 // `shatter` (0..1): after the core dies each pane webs with cracks, and most drop out.
 export function domeGlassMaterial(sun){
   return new THREE.ShaderMaterial({
-    vertexColors:true,transparent:true,depthWrite:false,side:THREE.DoubleSide,clipping:true,toneMapped:false,
+    transparent:true,depthWrite:false,side:THREE.DoubleSide,clipping:true,toneMapped:false,
     blending:THREE.CustomBlending,blendSrc:THREE.OneFactor,blendDst:THREE.OneMinusSrcAlphaFactor,
     uniforms:{sun:{value:sun.clone()},shatter:{value:0},time:{value:0}},
     vertexShader:/* glsl */`
-      varying vec3 vColor,vWorld,vNormal;
+      attribute vec3 rest; attribute float dent;
+      varying vec3 vWorld,vRest,vNormal; varying float vDent;
       ${CLIP_V}
       void main(){
-        vColor=color;
         vec4 w=modelMatrix*vec4(position,1.);
         vWorld=w.xyz;
+        vRest=(modelMatrix*vec4(rest,1.)).xyz;
+        vDent=dent;
         vNormal=normalize(mat3(modelMatrix)*normal);
         vec4 mvPosition=viewMatrix*w;
         #include <clipping_planes_vertex>
@@ -37,52 +78,68 @@ export function domeGlassMaterial(sun){
       }`,
     fragmentShader:/* glsl */`
       uniform vec3 sun; uniform float shatter,time;
-      varying vec3 vColor,vWorld,vNormal;
+      varying vec3 vWorld,vRest,vNormal; varying float vDent;
       ${CLIP_F}
       ${NOISE}
+      // A lamp race (a horizontal ring of light) seen along ray o + s*r.
+      float race(vec3 o,vec3 r,float y,float radius,float width){
+        float s=(y-o.y)/r.y;
+        if(s<0.) return 0.;
+        float d=length(o.xz+r.xz*s)-radius;
+        return exp(-d*d/(width*width));
+      }
       void main(){
         #include <clipping_planes_fragment>
         // Pane coordinates from src/chamber/observatory.js: 24 bays, tiers at t = 0, .26, .59, 1
         // on the cone r = 13.65 - 10.55t, y = 11.2 + 9.8t.
-        float b=atan(vWorld.x,-vWorld.z)/(6.2831853/24.);
+        float b=atan(vRest.x,-vRest.z)/(6.2831853/24.);
         float bay=floor(b), u=fract(b);
-        float t=(vWorld.y-11.2)/9.8;
+        float t=(vRest.y-11.2)/9.8;
         float lo=t<.26?0.:t<.59?.26:.59, hi=t<.26?.26:t<.59?.59:1.;
         float v=(t-lo)/(hi-lo);
         float wide=6.2831853*(13.65-10.55*t)/24., tall=14.4*(hi-lo);
         vec2 local=vec2((u-.5)*wide,(v-.5)*tall);
         float id=hash(vec2(bay,lo*10.+3.));
+        if(hash(vec2(id,7.))<vDent*.3) discard;
         // Two in three panes break, in a random order across the shatter.
         float breakAt=id<.66?.08+id*1.2:2.;
         if(shatter>breakAt) discard;
         float crack=0.;
-        // A few panes that never fall were already cracked; the rest web over just before they go.
-        float old=step(.66,id)*step(id,.76)*.55;
+        // A few panes were already cracked, and every pane in the cave-in; the rest web over just before they go.
+        float old=max(step(.66,id)*step(id,.76)*.55,smoothstep(.15,.45,vDent)*.9);
         float grow=shatter>0.?max(old,breakAt<2.?clamp((shatter-breakAt+.3)/.3,0.,1.):clamp(shatter*1.4-.4,0.,1.)):old;
         if(grow>0.){
           vec2 c=local-(vec2(hash(vec2(id,1.)),hash(vec2(id,2.)))-.5)*vec2(wide,tall)*.5;
           float ang=atan(c.y,c.x)/6.2831853, rad=length(c);
           float spoke=abs(fract(ang*11.+noise(vec2(rad*1.3,id*9.))*.35)-.5)*rad*.57;
           float ring=abs(fract(rad*1.1+noise(vec2(ang*30.,id))*.5)-.5)/1.1;
-          float lines=max(1.-smoothstep(.004,.018,spoke),(1.-smoothstep(.003,.012,ring))*step(.45,noise(vec2(ang*40.,rad*2.))));
+          float lines=max(1.-smoothstep(.003,.014,spoke),(1.-smoothstep(.002,.01,ring))*step(.45,noise(vec2(ang*40.,rad*2.))));
           crack=lines*(1.-smoothstep(grow*3.2-.3,grow*3.2,rad));
         }
         float edge=min(min(u,1.-u)*wide,min(v,1.-v)*tall);
-        float rim=1.-smoothstep(.0,.06,edge);
+        float frame=1.-smoothstep(.0,.035,edge);
         vec3 view=normalize(cameraPosition-vWorld), n=normalize(vNormal);
         if(dot(n,view)<0.) n=-n;
-        float fres=pow(1.-clamp(dot(n,view),0.,1.),3.);
-        // Rain-streak grime runs down the slope, heavier toward the lower frame.
-        float grime=smoothstep(.45,.9,noise(vec2(b*9.,t*2.5)))*(.4+.6*smoothstep(.5,0.,v))+.35*noise(vec2(b*3.,t*14.));
+        float fres=.04+.96*pow(1.-clamp(dot(n,view),0.,1.),5.);
         vec3 r=reflect(-view,n);
-        vec3 refl=r.y<0.?mix(vec3(.02,.03,.045),vec3(.05,.5,.65),smoothstep(.12,.0,abs(r.y+.34))*.5)
-                         :mix(vec3(.03,.05,.09),vec3(.18,.3,.48),r.y);
-        float cosSun=max(dot(r,sun),0.);
-        float glint=pow(cosSun,260.)*4.+pow(cosSun,16.)*.15;
-        float alpha=clamp(.05+.45*fres+.07*grime+.35*rim+.6*crack,0.,.9);
-        vec3 rgb=vColor*.25*alpha+refl*(.15+.8*fres)+vec3(1.,.93,.8)*glint
-                +vec3(.55,.85,1.)*rim*(.25+.5*fres)+vec3(.85,.95,1.)*crack*.9;
-        gl_FragColor=vec4(rgb,alpha);
+        // What the glass reflects: the dark arena with its lamp races, or space.
+        vec3 env=vec3(.02,.024,.03);
+        if(r.y<-.02){
+          env+=vec3(.55,.95,1.)*race(vWorld,r,9.64,13.12,.07)*1.6;   // gallery lamp race
+          env+=vec3(1.,.5,.18)*race(vWorld,r,9.95,12.94,.05)*1.1;     // amber pilot lamps
+          env+=vec3(.75,.9,1.)*race(vWorld,r,10.88,13.11,.12)*.6;    // ceramic band
+          env+=vec3(.15,.75,.85)*(race(vWorld,r,0.,6.5,.07)+race(vWorld,r,0.,10.75,.07))*.6; // deck seams
+          env+=vec3(.05,.052,.058)*race(vWorld,r,0.,0.,9.);           // the lit deck
+        }else env+=vec3(.01,.015,.03)*r.y;
+        float glint=pow(max(dot(r,sun),0.),900.)*14.;
+        float grime=smoothstep(.55,.95,noise(vec2(b*9.,t*2.5)))*(.3+.7*smoothstep(.5,0.,v))+.25*noise(vec2(b*3.,t*14.));
+        // Premultiplied: a faint grey-green body, then reflection and glints added on top.
+        // Dust on the glass catches the arena's light; it is what shows the surface face-on.
+        float dust=.35*noise(vWorld.xz*1.7+vWorld.y)+.65*grime;
+        float body=.03+.1*dust+.55*frame+.5*crack;
+        vec3 rgb=vec3(.035,.05,.05)*body+vec3(.1,.12,.14)*dust*.55+env*fres*2.2+vec3(1.,.95,.85)*glint
+                +vec3(.75,.9,.95)*crack*.6+vec3(.4,.6,.6)*frame*fres;
+        gl_FragColor=vec4(rgb,clamp(body+fres*.35,0.,.92));
         #include <colorspace_fragment>
       }`,
   });
@@ -237,6 +294,7 @@ function shards(count){
   const items=Array.from({length:count},()=>{
     const bay=rnd()*Math.PI*2, t=.05+rnd()*.9, r=13.65-10.55*t;
     const home=new THREE.Vector3(Math.sin(bay)*r,11.2+9.8*t,-Math.cos(bay)*r);
+    caveIn(home);
     return {home,delay:.25+home.distanceTo(new THREE.Vector3(0,4,0))/26+rnd()*.7,size:.07+rnd()*rnd()*.42,
       axis:new THREE.Vector3(rnd()-.5,rnd()-.5,rnd()-.5).normalize(),spin:4+rnd()*10,yaw:rnd()*6.3,
       p:new THREE.Vector3(),v:new THREE.Vector3(),angle:0,landed:false};
@@ -395,6 +453,7 @@ function letterbox(){
 export function createCinematic(root,m,{low=false,calm=false}={}){
   const sunLight=root.getObjectByName('light.sun');
   const toSun=sunLight.position.clone().sub(sunLight.target.position).normalize();
+  for(const name of ['trusses','lights','glass'])cave(root.getObjectByName('observatory.'+name));
   const glass=root.getObjectByName('observatory.glass');
   const glassMat=domeGlassMaterial(toSun);
   if(glass){glass.material.dispose();glass.material=glassMat;}
