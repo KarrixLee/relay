@@ -245,10 +245,10 @@ export function trailPoints(level) {
   return out;
 }
 
-// Dots for a pad's trail: the level's own runs if it gives them (level.shutter.trail: [{ n, path }],
+// Dots for a pad's trail: the level's own runs if it gives them (level.swing.trail: [{ n, path }],
 // dots every ~DOT_STEP along each run, lying on its surface n), else floor dots from pad to door.
 export function padTrail(level) {
-  const runs = level.shutter?.trail;
+  const runs = level.swing?.trail;
   if (!runs) { const y = level.pad.position[1]; return { pts: trailPoints(level).map(([x, z]) => [x, y, z]), normals: null }; }
   const pts = [], normals = [];
   for (const { n, path } of runs) {
@@ -373,9 +373,7 @@ export function createProps(level, mats, opts = {}) {
         m.emissiveIntensity = powered ? 3 : 1.5;
       }
     }
-    // with a shutter the pad's own circuit is the shutter: it lights when the pad holds the cell
-    const live = level.shutter ? snapshot.shutterFraction > 0 || (snapshot.padDepth ?? 0) > 0.03 : powered === true;
-    if (level.shutter) for (const m of [cellGlow, padGlow]) { m.emissive.copy(live ? POWERED : IDLE); m.emissiveIntensity = live ? 3 : 1.5; }
+    const live = powered === true;
     const breathe = pad.step(live, dt);
     if (live) padGlow.emissiveIntensity = 2.6 + 1.6 * breathe;
     stepTrail(trail, live, dt);

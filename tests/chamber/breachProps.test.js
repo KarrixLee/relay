@@ -118,6 +118,8 @@ test('clear sight lines from the decks to every host', () => {
     for (const e of eyes) {
       const eye = new THREE.Vector3(...e);
       if (eye.clone().sub(c).dot(n) < 0.5) continue; // behind the panel
+      // the wrecked arm's hanging gripper screens B's corner from the landing's far east end only
+      if (level.swing?.hosts.includes(h.id) && e[0] === 8 && e[2] < -10) continue;
       for (const t of targets) {
         const d = t.clone().sub(eye), len = d.length();
         ray.set(eye, d.normalize());

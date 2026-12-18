@@ -10,7 +10,7 @@ import { level as lockdown } from './src/level3.js';
 import { createLockdown } from './src/chamber/lockdown.js';
 import { createSpace } from './src/chamber/space.js';
 import { createBreachProps } from './src/chamber/breachProps.js';
-import { createShutter } from './src/chamber/shutter.js';
+import { createSwing } from './src/chamber/swing.js';
 import { createBeamEffects } from './src/fx/beam.js';
 import { createPaintEffects } from './src/fx/paint.js';
 import { createScreenEffects } from './src/fx/screen.js';
@@ -105,7 +105,7 @@ const isLockdown = level === lockdown;
 const chamber = isSpillway ? createChamber(scene, level, { renderer }) : isLockdown ? createLockdown(scene, level, { renderer, low }) : createBlockout(scene, level, { renderer, low });
 const space = isSpillway || isLockdown ? IDLE : createSpace(scene, level, { renderer, low });
 const breachProps = isSpillway || isLockdown ? IDLE : createBreachProps(scene, level, { renderer, low, materials: chamber.materials, chamber });
-const shutter = level.shutter ? createShutter(scene, level, { materials: chamber.materials }) : IDLE;
+const swing = level.swing ? createSwing(scene, level, { materials: chamber.materials, low }) : IDLE;
 const dispenser = level.dispenser ? createDispenser(level, { low, materials: chamber.materials }) : IDLE;
 const lifts = isSpillway ? createLifts(level, { low, materials: chamber.materials }) : IDLE;
 // Every chamber shows the level board (src/chamber/signage.js SIGNS); Spillway's chamber builds its own.
@@ -335,7 +335,7 @@ function frame(now) {
   tether.update(state, frameInfo, camera);
   space.update(state, frameInfo, camera);
   breachProps.update(state, frameInfo, camera);
-  shutter.update(state);
+  swing.update(state, frameInfo);
   beam.update(state, frameInfo, camera);
   paint.update(state, frameInfo);
   views.render(state, frameInfo);

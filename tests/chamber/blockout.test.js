@@ -26,6 +26,7 @@ test('every host shows the white host finish on its usable face', () => {
   chamber.root.traverse((o) => o.isMesh && !o.name.startsWith('space.') && meshes.push(o));
   const ray = new THREE.Raycaster();
   for (const h of level.hosts) {
+    if (level.swing?.hosts.includes(h.id)) continue; // B's hinged slab: swing.js (tests/chamber/swing.test.js)
     const n = new THREE.Vector3(...h.normal);
     for (const [du, dv] of [[0, 0], [0.4, 0.4], [-0.4, -0.4]]) {
       const p = new THREE.Vector3(...h.center).addScaledVector(new THREE.Vector3(...h.right), du * h.width)
@@ -149,9 +150,9 @@ test('hull geometry stays out of the keep-out volumes', () => {
   // (west of the leg the pit's south side is the block's wall: its panels sit up to 6 cm proud)
   bad('over the pit rim', (v) => (inside(v, leg, 9.75, -9.97, -4.03) || inside(v, -9.75, leg, -9.97, -4.06)) && v[1] > -0.03 && v[1] < 3);
   // beam lines, radius 0.4 (wall faces excepted: the beam starts and ends on them)
-  for (const [x0, y, z] of [[level.emitters[0].position[0] + 0.05, 0.45, 4], [-9.9, 4.65, -7]]) bad(`beam line y ${y} z ${z}`, (v) => v[0] > x0 && v[0] < 9.9 && Math.hypot(v[1] - y, v[2] - z) < 0.4);
+  for (const [x0, y, z] of [[level.emitters[0].position[0] + 0.05, 0.45, 4], [-9.9, 4.65, level.receivers[0].position[2]]]) bad(`beam line y ${y} z ${z}`, (v) => v[0] > x0 && v[0] < 9.9 && Math.hypot(v[1] - y, v[2] - z) < 0.4);
   // paint streams, the cell dispenser tube and the button
-  for (const [p, r, y1] of [[level.pourers[0].position, 1, 4], [level.pourers[1].position, 1, 5.5], [level.dispenser.position, 0.6, 9.6], [level.button.position, 0.6, 1.5]]) {
+  for (const [p, r, y1] of [[level.pourers[0].position, 1, 4], [level.pourers[1].position, 1, level.pourers[1].position[1]], [level.dispenser.position, 0.6, 9.6], [level.button.position, 0.6, 1.5]]) {
     bad(`clear column at ${p}`, (v) => Math.hypot(v[0] - p[0], v[2] - p[2]) < r && v[1] > 0.005 && v[1] < y1);
   }
   // 0.3 m in front of every host face

@@ -272,6 +272,7 @@ const kitFlicker = ([x, , z]) => Math.abs(x) < 2.2 && z > 15.5 && z < 17.5;
  * opts.renderer enables the HDRI environment (PMREM); without it `ready` resolves at once.
  */
 export function createBlockout(scene, level, { renderer, low = false, loadTexture } = {}) {
+  if (level.swing) level = { ...level, solids: level.solids.filter((s) => !s.swing) }; // B's slab: swing.js
   const root = new THREE.Group();
   root.name = 'chamber';
   const mats = createMaterials(loadTexture);
@@ -320,7 +321,7 @@ export function createBlockout(scene, level, { renderer, low = false, loadTextur
   cell.position.fromArray(level.cell.position);
   disposables.push(cellGlow);
   root.add(door.group, cell);
-  // a cell pad (Breach: it opens the shutter over A) and the floor dots that run from it to what it
+  // a cell pad (Breach: it swings B round) and the dots that run from it to what it
   // switches; both light while the pad holds the cell
   const padGlow = level.pad && new THREE.MeshStandardMaterial({ name: 'padGlow', color: 0x101214, emissive: IDLE, emissiveIntensity: 1.5, roughness: 0.3 });
   const pad = level.pad && buildPad(level.pad, mats, padGlow, level.cell.size ?? 0.6);
@@ -374,9 +375,9 @@ export function createBlockout(scene, level, { renderer, low = false, loadTextur
         for (const l of door.leaves) l.position.x = l.userData.openX * f;
       }
       if (pad) {
-        const hid = level.shutter?.hiddenFrom, eye = snapshot.eye?.position;
+        const hid = level.swing?.hiddenFrom, eye = snapshot.eye?.position;
         pad.group.visible = trail.group.visible = !(hid && eye && eye.every((x, k) => x >= hid.min[k] && x <= hid.max[k]));
-        const depth = snapshot.padDepth ?? 0, live = (snapshot.shutterFraction ?? 0) > 0 || depth > 0.03;
+        const depth = snapshot.padDepth ?? 0, live = (snapshot.swingFraction ?? 0) > 0 || depth > 0.03;
         pad.plate.position.y = -0.05 - depth;
         for (const m of [padGlow, cellGlow]) { m.emissive.copy(live ? POWERED : IDLE); m.emissiveIntensity = live ? 3 : 1.5; }
         const breathe = pad.step(live, dt);

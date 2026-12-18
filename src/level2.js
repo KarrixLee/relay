@@ -42,7 +42,13 @@ export const level = {
     box('sump.C', 'deck', [4, -3, 6], [8, -0.5, 10]),
     box('grate.C', 'grate', [4, -0.06, 6], [8, 0, 10]),
     box('deck.landing', 'deck', [-10, -3, -14], [10, 0, -10]),
-    box('deck.ledge', 'deck', [-10, -3, -20], [10, 2.2, -14]),
+    // the ledge, cut round a 4 x 4 m sump under a grate (as C's): the blue tube pours onto panel L
+    box('deck.ledge', 'deck', [-10, -3, -20], [2, 2.2, -14]),
+    box('deck.ledge.e', 'deck', [6, -3, -20], [10, 2.2, -14]),
+    box('deck.ledge.n', 'deck', [2, -3, -20], [6, 2.2, -18.6]),
+    box('deck.ledge.s', 'deck', [2, -3, -14.6], [6, 2.2, -14]),
+    box('sump.L', 'deck', [2, -3, -18.6], [6, 1.8, -14.6]),
+    box('grate.L', 'grate', [2, 2.14, -18.6], [6, 2.2, -14.6]),
     // shell
     // south wall: the corridor mouth (x -2..2, 3.8 m high) opens at the leg's west corner; west of it
     // the wall closes the hydroponics lab and the optics lab (kit: it faces those two only)
@@ -62,16 +68,24 @@ export const level = {
     pane('glass.hydro.s', [-2.1, 0, 7.6], [-2, 3, 11.6], { state: 'intact', bays: 3, seed: 4 }),
     box('block.e.end', 'wall', [-2.5, 0, 11.6], [-2, 3, 12]),
     // north face, over the pit: the hydroponics lab's back window looks out across the north leg
-    box('block.n.w', 'wall', [-10.5, -3, -4], [-7.2, 10, -3.5]),
+    // (split round Bn, B's rest pose: block.n.Bn fills it while B is swung away)
+    box('block.n.w', 'wall', [-10.5, -3, -4], [-9.84, 10, -3.5]),
+    box('block.n.w.low', 'wall', [-9.84, -3, -4], [-7.2, 4.2, -3.5]),
+    box('block.n.w.high', 'wall', [-9.84, 7, -4], [-7.2, 10, -3.5]),
+    box('block.n.w.e', 'wall', [-7.44, 4.2, -4], [-7.2, 7, -3.5]),
+    box('block.n.Bn', 'wall', [-9.84, 4.2, -4], [-7.44, 7, -3.5], { swingFill: true }),
     box('block.n.e', 'wall', [-2.8, -3, -4], [-2, 10, -3.5]),
     box('block.n.low', 'wall', [-7.2, -3, -4], [-2.8, 0.7, -3.5]),
     box('block.n.high', 'wall', [-7.2, 2.9, -4], [-2.8, 10, -3.5]),
     pane('glass.hydro.pit', [-7.2, 0.7, -4], [-2.8, 2.9, -3.9], { state: 'cracked', cracks: 3, bays: 3, seed: 9 }),
-    // west wall: the north leg's far end, B high over the pit
-    box('wall.west.n', 'wall', [-10.5, -3, -20.5], [-10, 10, -8.2]),
-    box('wall.west.b.low', 'wall', [-10.5, -3, -8.2], [-10, 4.2, -5.8]),
-    box('wall.west.b.high', 'wall', [-10.5, 7, -8.2], [-10, 10, -5.8]),
-    box('wall.west.s', 'wall', [-10.5, -3, -5.8], [-10, 10, -4]),
+    // west wall: the north leg's far end. B is a hinged slab in its corner with the block, high
+    // over the pit (level.swing; its two poses are the sim's own solids, not these)
+    // (split round B's swung pose: wall.west.B fills it while B rests on the block)
+    box('wall.west', 'wall', [-10.5, -3, -20.5], [-10, 10, -6.56]),
+    box('wall.west.low', 'wall', [-10.5, -3, -6.56], [-10, 4.2, -4]),
+    box('wall.west.high', 'wall', [-10.5, 7, -6.56], [-10, 10, -4]),
+    box('wall.west.c', 'wall', [-10.5, 4.2, -4.16], [-10, 7, -4]),
+    box('wall.west.B', 'wall', [-10.5, 4.2, -6.56], [-10, 7, -4.16], { swingFill: true }),
     box('wall.east.s', 'wall', [10, -3, 5.2], [10.5, 10, 12.5]),
     box('wall.east.mid', 'wall', [10, -3, -10.4], [10.5, 10, 2.8]),
     box('wall.east.a.high', 'wall', [10, 2.8, 2.8], [10.5, 10, 5.2]),
@@ -99,7 +113,10 @@ export const level = {
     // (render: dispenser.js)
     box('dispenser.tube', 'prop', [-1.65, 3, 5.75], [-0.75, 10, 6.65]),
     box('button.pedestal', 'prop', [-1.62, 0, 8.98], [-1.18, 0.95, 9.42]),
-    box('panel.B', 'trim', [-10.8, 4.2, -8.2], [-9.8, 7, -5.8]),
+    // B's two poses (level.swing): the sim uses only the one it rests in, swing.js draws the slab.
+    // Each runs 1 m back through the wall (as every host panel does), into its split.
+    box('panel.Bn', 'trim', [-9.84, 4.2, -4.16], [-7.44, 7, -3.16], { swing: true }),
+    box('panel.B', 'trim', [-11, 4.2, -6.56], [-9.84, 7, -4.16], { swing: true }),
     box('panel.W', 'trim', [2.4, 0, 2.5], [4.8, 2.8, 2.9], { dress: true }), // its back and sides: lab kit
 
     // ---- arrival corridor (x -2..2, z 12..24, ceiling 3.8) between two glass-walled labs ----
@@ -169,18 +186,23 @@ export const level = {
     // into A; B, high on the far wall of the north leg (in view once you reach the pit edge), sends
     // it across to the receiver
     { id: 'A', solid: 'panel.A', center: [9.8, 1.4, 4], right: [0, 0, 1], up: [0, 1, 0], normal: [-1, 0, 0], width: 2.4, height: 2.8 },
-    // high over the pit: anyone who walks through to B falls into the breach, so B is beam-only
-    { id: 'B', solid: 'panel.B', center: [-9.8, 5.6, -7], right: [0, 0, -1], up: [0, 1, 0], normal: [1, 0, 0], width: 2.4, height: 2.8 },
+    // B: one hinged slab high in the corner of the west wall and the block, white on both faces.
+    // Bn: at rest it lies on the block, facing north over the pit (paint out of it lands on the
+    // landing). B: with the cell on the pad it swings onto the west wall, facing the receiver.
+    { id: 'Bn', solid: 'panel.Bn', center: [-8.64, 5.6, -4.16], right: [-1, 0, 0], up: [0, 1, 0], normal: [0, 0, -1], width: 2.4, height: 2.8 },
+    { id: 'B', solid: 'panel.B', center: [-9.84, 5.6, -5.36], right: [0, 0, -1], up: [0, 1, 0], normal: [1, 0, 0], width: 2.4, height: 2.8 },
     // faces the runway: paint leaving it lands 1.5 to 3.3 m short of the pit edge
     { id: 'W', solid: 'panel.W', center: [3.6, 1.4, 2.5], right: [-1, 0, 0], up: [0, 1, 0], normal: [0, 0, -1], width: 2.4, height: 2.8 },
     // floor panel under the grate, straight below the orange tube
     { id: 'C', solid: 'sump.C', center: [6, -0.5, 8], right: [1, 0, 0], up: [0, 0, -1], normal: [0, 1, 0], width: 3, height: 3 },
+    // floor panel in the ledge sump, under the grate, straight below the blue tube
+    { id: 'L', solid: 'sump.L', center: [4, 1.8, -16.6], right: [1, 0, 0], up: [0, 0, -1], normal: [0, 1, 0], width: 3, height: 3 },
   ],
   triggers: [
     { id: 'exit', kind: 'exit', min: [-1, 2.2, -24], max: [1, 4.2, -22] },
   ],
   emitters: [{ id: 'emitter', position: [-1.95, 0.45, 4], direction: [1, 0, 0] }],
-  receivers: [{ id: 'receiver', position: [9.95, 4.65, -7], normal: [-1, 0, 0], radius: 0.6 }],
+  receivers: [{ id: 'receiver', position: [9.95, 4.65, -5.36], normal: [-1, 0, 0], radius: 0.6 }], // level with B
   // Render-only: where the blast tore the hull open (all solids above stay as collision).
   // The bomb went off under the floor; damage radiates from `blast`.
   blast: { position: [1.5, -2.5, -7], radius: 14 },
@@ -199,7 +221,7 @@ export const level = {
   // rate = blobs per second; speed = outlet speed (m/s) along direction; spread = outlet width (m)
   pourers: [
     { id: 'tube.speed', kind: 'speed', position: [6, 4, 8], direction: [0, -1, 0], speed: 1, rate: 40, spread: 0.05 },
-    { id: 'tube.bounce', kind: 'bounce', position: [0, 5.5, -12.2], direction: [0, -1, 0], speed: 1, rate: 30, spread: 0.05 },
+    { id: 'tube.bounce', kind: 'bounce', position: [4, 4.1, -16.6], direction: [0, -1, 0], speed: 1, rate: 30, spread: 0.05 }, // over L: the drop gives paint out of Bn the speed to clear the pit
   ],
   // in the corridor, facing the mouth: the torn corner is in view past its right edge
   spawn: { id: 'spawn', position: [-0.6, 0, 21.8], yaw: -0.1 },
@@ -209,14 +231,19 @@ export const level = {
   // Pedestal push button. position = top centre of the cap; pressed with E within reach and clear sight.
   button: { id: 'button', position: [-1.4, 1.0, 9.2], radius: 0.16, reach: 1.8 },
   // Cell pad across the pit, on the landing: carry the cell over on the speed strip. A cell resting
-  // on it opens the shutter over B (and the exit door wants it too: power needs every source).
-  // trail = the dots from the pad to the shutter: runs of [x, y, z] waypoints on a surface (n).
-  pad: { id: 'pad', position: [-6.5, 0, -12.3], radius: 0.6 }, // west end: left as you land
-  // hiddenFrom: walls hide the pad, its dots and the shutter from the arrival corridor (eye in this
-  // box), so they are not drawn there (spawn is the chamber's busiest view)
-  shutter: { id: 'shutter.B', host: 'B', hiddenFrom: { min: [-2.5, -3, 14], max: [2.5, 10, 25] }, trail: [
-    { n: [0, 1, 0], path: [[-7.45, 0, -12.3], [-9.55, 0, -12.3]] },
-    { n: [1, 0, 0], path: [[-10, 0.45, -12.3], [-10, 3.85, -12.3], [-10, 3.85, -9.95]] }, // straight runs only: up, then across
-  ] },
+  // on it swings B round to face the receiver (and the exit door wants it too: power needs every
+  // source); lift it off and B swings back.
+  pad: { id: 'pad', position: [-4.5, 0, -12.3], radius: 0.6 },
+  // swing: B's hinge (x, z: the centre of the corner square of side t, the slab's thickness), its
+  // poses (hosts: at rest, swung), their solids (in level.solids, swing: true) and the wall that
+  // fills each pose's split while B is not in it (swingFill: true; drawn always); time = seconds.
+  // hiddenFrom: walls hide the pad, its dots and the slab from the arrival corridor (eye in this
+  // box), so they are not drawn there (spawn is the chamber's busiest view).
+  // trail = the dots from the pad to the hinge: runs of [x, y, z] waypoints on a surface (n).
+  swing: { id: 'swing.B', hinge: [-9.92, -4.08], t: 0.16, y: [4.2, 7], time: 1.4, hosts: ['Bn', 'B'], solids: ['panel.Bn', 'panel.B'], fills: ['block.n.Bn', 'wall.west.B'],
+    hiddenFrom: { min: [-2.5, -3, 14], max: [2.5, 10, 25] }, trail: [
+      { n: [0, 1, 0], path: [[-5.45, 0, -12.3], [-5.45, 0, -13.5], [-9.55, 0, -13.5]] },
+      { n: [1, 0, 0], path: [[-10, 0.45, -13.5], [-10, 3.85, -13.5], [-10, 3.85, -6.9]] }, // straight runs only: up, then across
+    ] },
   door: { id: 'door', position: [0, 2.2, -20.25], width: 2, height: 3, depth: 0.5, leafDepth: 0.12, normal: [0, 0, 1] },
 };

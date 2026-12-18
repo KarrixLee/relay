@@ -5,24 +5,28 @@ import {level} from '../../src/level2.js';
 import {controls} from './rig.js';
 
 // Spawn is in the arrival corridor: walk out of its mouth onto the start deck first.
-// Most runs start with the cell already on the pad (the shutter over A open); the full run fetches it.
+// Most runs start with the cell already on the pad (B swung round to the receiver); the full run fetches it.
 const padded = { ...level, cell: { ...level.cell, position: [level.pad.position[0], 0.3, level.pad.position[2]] } };
 const enter = (lv = padded) => { const c = controls(lv); c.walk(0, 10); return c; };
-// Take the cell from under the dispenser, carry it over the pit on the speed strip (paint first)
-// and set it on the pad on the landing: the shutter over B opens.
-function padCell(c) {
+// Take the cell from under the dispenser and carry it over the pit on the speed strip (paint first).
+function carryOver(c) {
   c.walk(-0.2, 7.2);
   assert.ok(c.aim(level.cell.position, {usePressed: true}).held, 'picked up the cell');
   const {s: over, fell} = sprintJump(c);
   assert.ok(!fell && over.held, 'carried the cell over the pit');
-  c.walk(3.6, -10.5); c.walk(-6.5, -10.5); c.walk(-6.5, -11.0); // round the blue pool
-  c.aim([-6.5, 0.9, -12.3]);
+}
+// Set the held cell on the pad on the landing: B swings round to face the receiver.
+function onPad(c) {
+  const [x, , z] = level.pad.position;
+  c.walk(x, z + 1.3);
+  c.aim([x, 0.9, z]);
   c.tick({}, 60);
   c.tick({usePressed: true});
   const s = c.tick({}, 240);
-  assert.ok(!s.held && s.shutterFraction === 1, `cell on the pad, shutter open (${s.shutterFraction})`);
+  assert.ok(!s.held && s.swingFraction === 1, `cell on the pad, B swung (${s.swingFraction})`);
   return s;
 }
+const padCell = (c) => { carryOver(c); return onPad(c); };
 const H = Object.fromEntries(level.hosts.map(h => [h.id, h]));
 const cellsOf = (events, coat) => events.filter(e => e.kind === 'paint' && e.coat === coat)
   .flatMap(e => { const o = []; for (let i = 0; i < e.cells.length; i += 4) o.push([e.cells[i + 1], e.cells[i + 3], e.cells[i + 2]]); return o; });
@@ -35,8 +39,8 @@ function paintRunway(c) {
   c.aim(H.W.center, {fireSlot: 1});
   return c.tick({}, 360);
 }
-// B is on the far wall of the north leg: the lab block hides it until you stand at the pit edge.
-const toElbow = (c) => { c.walk(6.5, 2); c.walk(6.5, -2.5); };
+// B is in the far corner of the north leg: the lab block hides it until you stand at the pit edge.
+const toElbow = (c) => { c.walk(6.5, 2); c.walk(6.5, -3.6); };
 function routeBeam(c) {
   toElbow(c);
   c.aim(H.A.center, {fireSlot: 0});
@@ -69,31 +73,60 @@ test('breach: beam reaches the receiver only through A and B, and powers the doo
   assert.equal(c.tick({}, 120).doorFraction, 1);
 });
 
-test('breach: full run — paint through the grate, beam, sprint over the pit, bounce up, exit', () => {
+test('breach: full run — orange over the pit, blue out of B at rest, B swung for the beam, bounce up, exit', () => {
   const c = enter(level);
-  assert.equal(c.tick({}).shutterFraction, 0, 'B starts shut');
+  assert.equal(c.tick({}).swingFraction, 0, 'B rests on the block');
   paintRunway(c);
   const strip = cellsOf(c.events, 'speed').filter((p) => !inSump(p));
   assert.ok(strip.length > 20, `runway cells ${strip.length}`);
   assert.ok(strip.every(([x, z]) => z < 2.5 && z > -4), 'paint lands on the runway');
-  padCell(c); // over the pit with the cell: B opens
-  c.aim(H.A.center, {fireSlot: 0});
-  const s = c.aim(H.B.center, {fireSlot: 1});
-  assert.ok(s.player.position[2] < -10, 'on the landing');
-  assert.deepEqual(c.tick({}, 2).beams.map(b => b.end), ['portal', 'receiver']);
+  carryOver(c);
+  // the cell as a step at the ledge face: from on top of it, a jump shows L through the grate
+  c.walk(4, -13);
+  c.tick({usePressed: true});
+  let s = c.tick({}, 120);
+  assert.ok(!s.held && s.cell.position[2] < -13.2, `cell at the ledge face (z ${s.cell.position[2].toFixed(2)})`);
+  c.tick({moveZ: 1, jumpPressed: true});
+  c.tick({moveZ: 1}, 30);
+  s = c.tick({}, 90);
+  assert.ok(s.player.grounded && s.player.position[1] > 1.4, `standing on the cell (y ${s.player.position[1].toFixed(2)})`);
+  assert.ok(c.aim(H.L.center, {fireSlot: 0}).slots[0] === null || c.sim.snapshot().slots[0]?.host.id !== 'L', 'L out of sight from the cell top');
+  c.tick({jumpPressed: true});
+  c.tick({}, 40); // near the top of the jump
+  assert.equal(c.aim(H.L.center, {fireSlot: 0}).slots[0]?.host.id, 'L', 'L placed from the top of a jump');
   c.tick({}, 60);
+  // link L to B at rest: blue arcs out of B over the pit onto the landing
+  assert.equal(c.aim(H.Bn.center, {fireSlot: 1}).slots[1]?.host.id, 'Bn');
+  const from = c.events.length;
+  c.tick({}, 360);
+  // (the blobs already out of W, linked to L for a moment, still land on the runway)
+  const blue = cellsOf(c.events.slice(from), 'bounce').filter(([x, z, y]) => y === 0 && z < -10 && z > -14);
+  assert.ok(blue.length > 20, `blue on the landing (${blue.length})`);
+  // the cell onto the pad: B swings round (its portal closes), then A to B for the beam
+  c.walk(4, -11.6); // down off the cell
+  const cell = c.sim.snapshot().cell.position;
+  c.walk(cell[0], cell[2] + 1.1);
+  assert.ok(c.aim([cell[0], 0.3, cell[2]], {usePressed: true}).held, 'took the cell back');
+  s = onPad(c);
+  assert.equal(s.slots[1], null, 'the portal on B at rest closed as it swung');
+  c.aim(H.A.center, {fireSlot: 0});
+  c.aim(H.B.center, {fireSlot: 1});
+  s = c.tick({}, 2);
+  assert.deepEqual(s.beams.map(b => b.end), ['portal', 'receiver']);
+  assert.ok(c.tick({}, 120).powered);
   // off the blue patch a plain jump does not reach the 2.2 m ledge
-  c.walk(4, -12.2);
-  const off = c.sim.snapshot();
-  c.aim([4, off.eye.position[1], -20]);
+  c.walk(0, -12.6);
+  c.aim([0, c.sim.snapshot().eye.position[1], -20]);
   c.tick({moveZ: 1, jumpPressed: true});
   assert.ok(c.tick({moveZ: 1}, 120).player.position[1] < 1.5, 'plain jump stays below the ledge');
-  c.walk(0, -12.2);
-  const at = c.sim.snapshot();
-  c.aim([0, at.eye.position[1], -20]);
+  // on it, the bounce does
+  const [bx, bz] = [blue.reduce((a, p) => a + p[0], 0) / blue.length, Math.min(...blue.map((p) => p[1])) + 0.25];
+  c.walk(bx, bz);
+  c.aim([bx, c.sim.snapshot().eye.position[1], -20]);
   c.tick({moveZ: 1, jumpPressed: true});
   const up = c.tick({moveZ: 1}, 120);
-  assert.ok(up.player.position[1] > 3, 'bounced onto the ledge');
+  assert.ok(up.player.position[1] > 3, `bounced onto the ledge (y ${up.player.position[1].toFixed(2)})`);
+  c.walk(0, -16);
   assert.equal(c.walk(0, -23).won, true);
   assert.ok(c.events.some(e => e.kind === 'coatJump' && e.coat === 'bounce'));
 });
@@ -168,7 +201,8 @@ test('every wall panel is deep enough to walk through', () => {
   // A portal lets a body through its own panel only: anything else within reach behind the face
   // stops the player short of the plane (Breach shipped with 20 cm panels on the hull).
   for (const L of [level, spillway]) for (const h of L.hosts) {
-    if (h.normal[1]) continue;
+    // B's slab hangs 4.2 m up over the pit: bodies only ever come out of it
+    if (h.normal[1] || L.swing?.hosts.includes(h.id)) continue;
     const behind = h.center.map((c, i) => c - h.normal[i] * 0.6);
     for (const b of L.solids) {
       if (b.id === h.solid) continue;
@@ -247,18 +281,24 @@ test('breach: a portal under the grate is a closed panel for the player: no lean
   assert.ok(s.player.position[2] < 2.5 - 0.25, `stopped at the wall, not inside the opening (z ${s.player.position[2].toFixed(2)})`);
 });
 
-test('breach: B stays shut until the cell is on the pad; taking it off shuts B and closes its portal', () => {
+test('breach: B rests facing north; the cell on the pad swings it to the receiver, and taking it swings it back', () => {
   const c = enter(level);
   toElbow(c);
-  assert.equal(c.aim(H.B.center, {fireSlot: 1}).slots[1], null, 'no portal on the shut shutter');
+  assert.equal(c.aim(H.B.center, {fireSlot: 1}).slots[1], null, 'the west wall is bare while B rests on the block');
   paintRunway(c);
-  padCell(c);
+  carryOver(c);
+  c.tick({usePressed: true}); // set the cell down: no shots while holding it
+  const cell = c.tick({}, 120).cell.position;
+  assert.equal(c.aim(H.Bn.center, {fireSlot: 1}).slots[1]?.host.id, 'Bn', 'B at rest takes a portal from the landing');
+  assert.ok(c.aim([cell[0], 0.3, cell[2]], {usePressed: true}).held, 'picked the cell back up');
+  let s = onPad(c);
+  assert.equal(s.slots[1], null, 'its portal closed as it swung');
   assert.equal(c.aim(H.B.center, {fireSlot: 1}).slots[1]?.host.id, 'B');
-  c.walk(-6.5, -11.0);
-  assert.ok(c.aim([-6.5, 0.3, -12.3], {usePressed: true}).held, 'took the cell back');
-  const s = c.tick({}, 240);
-  assert.equal(s.shutterFraction, 0);
-  assert.equal(s.slots[1], null, 'the portal on B closed with the shutter');
+  const [x, , z] = level.pad.position;
+  assert.ok(c.aim([x, 0.3, z], {usePressed: true}).held, 'took the cell back');
+  s = c.tick({}, 240);
+  assert.equal(s.swingFraction, 0);
+  assert.equal(s.slots[1], null, 'the portal on B closed as it swung back');
 });
 
 test('breach: a linked portal on C drains the orange pool in the sump; it pools again once unlinked', () => {

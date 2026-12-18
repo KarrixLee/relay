@@ -110,14 +110,13 @@ const isGrate=s=>s.surface==='grate';
 // on the deck at spawn with every lift idle and its cab floor a static solid.
 export function createSimulation(level, options={}) {
   const {pad,door,cell:seed,button}=level;
-  // A shutter over one host (Breach: over A): shut until the cell rests on the pad. While not fully
-  // open it is a solid plate a few cm proud of the host, so shots, beams, paint and bodies stop on it.
-  const shutter=level.shutter, shutHost=shutter&&level.hosts.find(h=>h.id===shutter.host);
-  const shutBox=shutHost&&(()=>{
-    const c=v(shutHost.center), n=v(shutHost.normal), r=v(shutHost.right).multiplyScalar(shutHost.width/2+.1), u=v(shutHost.up).multiplyScalar(shutHost.height/2+.1);
-    const pts=[c.clone().addScaledVector(n,.02),c.clone().addScaledVector(n,.16)].flatMap(q=>[q.clone().add(r).add(u),q.clone().sub(r).sub(u)]);
-    return {id:shutter.id,surface:'prop',min:xyz.map(k=>Math.min(...pts.map(q=>q[k]))),max:xyz.map(k=>Math.max(...pts.map(q=>q[k])))};
-  })();
+  // A hinged host (Breach: B). At rest (swingFraction 0) its first pose is the host; with the cell
+  // on the pad it swings (over swing.time s) to its second pose, and back when the cell is taken.
+  // Only a pose it rests in is a solid (and a host): mid-swing neither is, and a portal on a pose
+  // it leaves closes.
+  const swing=level.swing, swingHosts=swing?swing.hosts:[], byId=id=>level.solids.find(s=>s.id===id);
+  const swingSolids=swing?swing.solids.map(byId):[], swingFills=swing?swing.fills.map(byId):[];
+  if(swing) level={...level,solids:level.solids.filter(s=>!s.swing&&!s.swingFill)}; // the poses and fills come and go (swingBoxes)
   const lifts=options.arrival&&level.lifts?level.lifts:null;
   // With lifts running the player starts (and recovers) in the arrival cab.
   const spawn=lifts?{...level.spawn,position:[...lifts.arrival.floor]}:level.spawn;
@@ -141,7 +140,7 @@ export function createSimulation(level, options={}) {
     max:[0,1,2].map(i=>Math.max(...level.solids.map(s=>s.max[i])))};
   bounds.min[1]=Math.max(bounds.min[1],-3);
   let player,cell,bots=[],yaw,pitch,held,heldThrough,yawOffset,trapped,tick,slots,events,sequence=0,revision=0;
-  let shutterFraction=0,powered,padDepth,doorFraction,won,support,solids,dispenser,entered,releasedAt,cabs,replay=false;
+  let swingFraction=0,powered,padDepth,doorFraction,won,support,solids,dispenser,entered,releasedAt,cabs,replay=false;
   const emitters=level.emitters??[], receivers=level.receivers??[], pourers=level.pourers??[];
   let beams,contact,clearFor,touching,taps,paint,paintEpoch=0,seedRand,drainedLink=0,died=false; // died: a death this tick; the cell goes back to the dispenser at the end of it
 
@@ -175,14 +174,14 @@ export function createSimulation(level, options={}) {
     cell={...body(seed.position),phase:'free'}; slots=[null,null]; events=[];
     beams=[]; contact=clearFor=0; touching=false; paint=new Map(); paintEpoch++; seedRand=1; drainedLink=0; died=false;
     taps=pourers.map(def=>({def,acc:0,next:0,blobs:[],poured:0,wx:0,wz:0}));
-    tick=support=padDepth=doorFraction=shutterFraction=0; won=powered=false;
+    tick=support=padDepth=doorFraction=swingFraction=0; won=powered=false;
     dispenser={state:'ready',elapsed:0,hatch:0,blocked:false}; entered=0;
     // A stocked chamber starts with its cell held up in the tube; the button lets it down.
     if(seed.stocked&&hatch){const [x,y,z]=hatch.position;cell={...body([x,y+CRADLE+local[1],z]),phase:'tube'};dispenser.state='stocked';}
     // The first arrival plays in full; a reset replays its last metre and the stop.
     cabs={arrival:{phase:lifts?'arriving':'idle',t:replay?LIFT.resetFrom:0},exit:{phase:lifts?'open':'idle',t:0}};
     replay=true;
-    solids=[...fixed,...doorBoxes(),...liftBoxes(),...shutterBoxes()];
+    solids=[...fixed,...doorBoxes(),...liftBoxes(),...swingBoxes()];
     ride();
     return snapshot();
   }
@@ -193,7 +192,7 @@ export function createSimulation(level, options={}) {
   }
   function snapshot(){
     return {tick,player:{...describe(player),yaw,pitch},eye:{position:eye().toArray(),quaternion:player.q.toArray()},
-      cell:cell&&{...describe(cell),phase:cell.phase},held:!!held&&held===cell,holding:held?held.id??seed.id:null,slots:slots.slice(),padDepth,powered,doorFraction,shutterFraction,won,
+      cell:cell&&{...describe(cell),phase:cell.phase},held:!!held&&held===cell,holding:held?held.id??seed.id:null,slots:slots.slice(),padDepth,powered,doorFraction,swingFraction,won,
       beams,contact:touching?contact:0,lit:receivers.filter(r=>r.lit).map(r=>r.id),paintEpoch,blobs:blobList(),
       dispenser:{...dispenser},lifts:{arrival:liftState('arrival'),exit:liftState('exit')},events:events.slice(),
       shock:security.shock,robots:security.view().map((u,i)=>({...u,...describe(bots[i]),held:bots[i]===held,knocked:bots[i].knocked})),checkpoint:checkpoint?.id??null};
@@ -248,10 +247,11 @@ export function createSimulation(level, options={}) {
       {id:door.id+'.right',min:[x+gap,y,z-b], max:[x+gap+a,y+door.height,z+b]},
     ];
   }
-  const shutterBoxes=()=>shutBox&&shutterFraction<1?[shutBox]:[];
-  // Shot and sight blockers: door leaves, the shutter, the free cell and the robots.
+  // each pose: its slab while B rests in it, else the wall that fills its split
+  const swingBoxes=()=>!swing?[]:[0,1].map(k=>swingFraction===k?swingSolids[k]:swingFills[k]);
+  // Shot and sight blockers: door leaves, the free cell and the robots.
   function blockers(){
-    const out=[...doorBoxes(),...shutterBoxes()];
+    const out=[...doorBoxes()];
     if(cell?.phase==='free') out.push(boxOf(cell));
     for(const r of bots) out.push(boxOf(r));
     return out;
@@ -275,14 +275,16 @@ export function createSimulation(level, options={}) {
       event('shot','player',p,{slot,origin:o.toArray(),normal,result,...extra});
     if(held){event('blocked','player',o,{slot});shot('blocked',o,null);return;}
     const stops=[...blockers(),...fields]; // a shot ends at an EF
-    const hit=raycast(level,o.toArray(),d.toArray(),stops);
+    // B's slab is wall for a shot (a host's own solid is in the level, not a blocker)
+    const lv=swing?{...level,solids:[...level.solids,...swingBoxes()]}:level;
+    const hit=raycast(lv,o.toArray(),d.toArray(),stops);
     const point=hit?hit.point:o.clone().addScaledVector(d,50).toArray(), normal=hit?[...hit.normal]:null;
     if(hit&&fields.includes(hit.solid)){event('invalid','player',point,{slot,normal,field:hit.solid.id});shot('rejected',point,normal,{field:hit.solid.id});return;}
     const busy=inTransit();
     // A shot over the other opening takes its place: the other one closes.
-    let h=!busy&&tryPlace(level,o.toArray(),d.toArray(),slots[1-slot]?.host,stops);
+    let h=!busy&&tryPlace(lv,o.toArray(),d.toArray(),slots[1-slot]?.host,stops);
     let displaced=false;
-    if(!h&&!busy&&slots[1-slot]&&(h=tryPlace(level,o.toArray(),d.toArray(),null,stops))){
+    if(!h&&!busy&&slots[1-slot]&&(h=tryPlace(lv,o.toArray(),d.toArray(),null,stops))){
       slots[1-slot]=null;displaced=true;
     }
     if(!h){event('invalid','player',point,{slot,normal});shot('rejected',point,normal);return;}
@@ -817,7 +819,7 @@ export function createSimulation(level, options={}) {
     events=[]; if(won&&(!lifts||cabs.exit.phase==='gone'))return snapshot();
     tick++;
     stepLifts();
-    solids=[...fixed,...doorBoxes(),...liftBoxes(),...shutterBoxes()];
+    solids=[...fixed,...doorBoxes(),...liftBoxes(),...swingBoxes()];
     yaw+=input.yawDelta||0; pitch=clamp(pitch+(input.pitchDelta||0),-1.56,1.56);
     player.q.copy(orientation(yaw,pitch));
     // A riding player can look around; moving, jumping, firing and grabbing wait.
@@ -902,12 +904,12 @@ export function createSimulation(level, options={}) {
     // the pad sinks once it holds the cell (whatever else the room still needs)
     const padLive=!!pad&&support>=12;
     if(pad) padDepth=clamp(padDepth+(padLive?1:-1)*DT*.3,0,.04);
-    if(shutBox){
-      // opens while the pad holds the cell; shuts again when it is taken, once nothing is in its way
-      const inWay=[player,cell,...bots].some(b=>b&&overlaps(b.p,b===player?dims:halfOf(b),shutBox));
-      if(padLive) shutterFraction=Math.min(1,shutterFraction+DT/1.6);
-      else if(!inWay) shutterFraction=Math.max(0,shutterFraction-DT/1.1);
-      if(shutterFraction<1) for(const i of [0,1]) if(slots[i]?.host.id===shutter.host){slots[i]=null;event('closed','player',player.p,{slot:i,shutter:shutter.id});}
+    if(swing){
+      swingFraction=clamp(swingFraction+(padLive?1:-1)*DT/swing.time,0,1);
+      for(const i of [0,1]){
+        const k=swingHosts.indexOf(slots[i]?.host.id);
+        if(k>=0&&swingFraction!==k){slots[i]=null;event('closed','player',player.p,{slot:i,swing:swing.id});}
+      }
     }
     if(onPad){cell.p.y=pad.position[1]+lift-padDepth;cell.velocity.set(0,0,0);}
     const blocked=[player,cell,...bots].some(b=>b&&Math.abs(b.p.x-door.position[0])<door.width/2+.31&&
