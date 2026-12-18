@@ -109,9 +109,9 @@ export const SIGNS = {
   },
   'relay-lockdown': {
     number: 3, name: 'LOCKDOWN', code: 'LKD',
-    objectives: [['TOPPLE THE', 'HALL UNIT'], ['RETRIEVE THE', 'ENERGY CELL'], ['SHIELD THEN', 'THROW CELL'], ['OVERLOAD', 'THE UNIT'], ['DELIVER CELL', 'TO THE PLATE'], ['PROCEED TO', 'THE EXIT']],
+    objectives: [['TOPPLE THE', 'HALL UNIT'], ['RETRIEVE THE', 'ENERGY CELL'], ['SHIELD THEN', 'THROW CELL'], ['OVERLOAD', 'THE UNIT'], ['PORTAL CELL', 'PAST THE EF'], ['PROCEED TO', 'THE EXIT']],
     distant: ['GRAB', 'CELL', 'THROW', 'BEAM', 'PLACE', 'EXIT'],
-    ticker: 'TEST CELL 03 \u00b7 SECURITY LOCKDOWN IN EFFECT \u00b7 UNITS FIRE ON SIGHT \u00b7 UNITS ARE BLIND BEHIND \u00b7 DOWNED UNITS STAY DOWN \u00b7 THE CELL STOPS A BOLT \u00b7 ION FIELDS CLEAR LINKS \u00b7 ',
+    ticker: 'TEST CELL 03 \u00b7 SECURITY LOCKDOWN IN EFFECT \u00b7 UNITS FIRE ON SIGHT \u00b7 UNITS ARE BLIND BEHIND \u00b7 DOWNED UNITS STAY DOWN \u00b7 THE CELL STOPS A BOLT \u00b7 ION FIELDS DESTROY CELLS \u00b7 ',
     picto: [3, 1, 1, 6, 2, 3], steps: [1, 2, 3, 4, 5, 6],
     // by where the player is: the hall, the lab, the gauntlet, the atrium until its unit is out, then the plate
     objectiveFor: (s) => {
@@ -126,7 +126,7 @@ export const SIGNS = {
       ['SECURITY UNIT', 'HZ-01  BLIND FROM BEHIND', 'amber', 'robot'],
       ['ENERGY CELL', 'EQ-02  STOPS A BOLT', 'teal', 'cell'],
       ['LASER BEAM', 'HZ-03  OVERLOADS UNITS', 'amber', 'beam'],
-      ['ION FIELD', 'HZ-04  CLEARS LINKS', 'amber', 'field'],
+      ['ION FIELD', 'HZ-04  NO CELLS NO SHOTS', 'amber', 'field'],
       ['DROP EDGE', 'HZ-05  FLOOR COLLAPSED', 'amber', 'drop'],
     ],
     // the balcony's north wall east of the glass, straight ahead out of the arrival corridor

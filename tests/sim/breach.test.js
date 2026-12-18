@@ -5,7 +5,24 @@ import {level} from '../../src/level2.js';
 import {controls} from './rig.js';
 
 // Spawn is in the arrival corridor: walk out of its mouth onto the start deck first.
-const enter = () => { const c = controls(level); c.walk(0, 10); return c; };
+// Most runs start with the cell already on the pad (the shutter over A open); the full run fetches it.
+const padded = { ...level, cell: { ...level.cell, position: [level.pad.position[0], 0.3, level.pad.position[2]] } };
+const enter = (lv = padded) => { const c = controls(lv); c.walk(0, 10); return c; };
+// Take the cell from under the dispenser, carry it over the pit on the speed strip (paint first)
+// and set it on the pad on the landing: the shutter over B opens.
+function padCell(c) {
+  c.walk(-0.2, 7.2);
+  assert.ok(c.aim(level.cell.position, {usePressed: true}).held, 'picked up the cell');
+  const {s: over, fell} = sprintJump(c);
+  assert.ok(!fell && over.held, 'carried the cell over the pit');
+  c.walk(3.6, -10.5); c.walk(-6.5, -10.5); c.walk(-6.5, -11.0); // round the blue pool
+  c.aim([-6.5, 0.9, -12.3]);
+  c.tick({}, 60);
+  c.tick({usePressed: true});
+  const s = c.tick({}, 240);
+  assert.ok(!s.held && s.shutterFraction === 1, `cell on the pad, shutter open (${s.shutterFraction})`);
+  return s;
+}
 const H = Object.fromEntries(level.hosts.map(h => [h.id, h]));
 const cellsOf = (events, coat) => events.filter(e => e.kind === 'paint' && e.coat === coat)
   .flatMap(e => { const o = []; for (let i = 0; i < e.cells.length; i += 4) o.push([e.cells[i + 1], e.cells[i + 3], e.cells[i + 2]]); return o; });
@@ -53,15 +70,17 @@ test('breach: beam reaches the receiver only through A and B, and powers the doo
 });
 
 test('breach: full run — paint through the grate, beam, sprint over the pit, bounce up, exit', () => {
-  const c = enter();
+  const c = enter(level);
+  assert.equal(c.tick({}).shutterFraction, 0, 'B starts shut');
   paintRunway(c);
   const strip = cellsOf(c.events, 'speed').filter((p) => !inSump(p));
   assert.ok(strip.length > 20, `runway cells ${strip.length}`);
   assert.ok(strip.every(([x, z]) => z < 2.5 && z > -4), 'paint lands on the runway');
-  routeBeam(c);
-  const {s, fell} = sprintJump(c);
-  assert.equal(fell, false);
-  assert.ok(s.player.position[2] < -10, 'landed beyond the pit');
+  padCell(c); // over the pit with the cell: B opens
+  c.aim(H.A.center, {fireSlot: 0});
+  const s = c.aim(H.B.center, {fireSlot: 1});
+  assert.ok(s.player.position[2] < -10, 'on the landing');
+  assert.deepEqual(c.tick({}, 2).beams.map(b => b.end), ['portal', 'receiver']);
   c.tick({}, 60);
   // off the blue patch a plain jump does not reach the 2.2 m ledge
   c.walk(4, -12.2);
@@ -102,15 +121,13 @@ test('breach: a steady stream grows the patch without repainting a cell', () => 
 });
 
 test('breach: a resting cell blocks the beam', () => {
-  const c = enter();
-  routeBeam(c);
-  c.walk(6.5, 6.5); c.walk(-0.2, 7.2);
+  const c = enter(level);
+  c.walk(-0.2, 7.2);
   assert.ok(c.aim(level.cell.position, {usePressed: true}).held);
   c.walk(0.3, 5.6);
   c.tick({usePressed: true});
   const s = c.tick({}, 120);
   assert.equal(s.beams[0].end, 'cell');
-  assert.equal(s.powered, false);
 });
 
 test('breach: beam contact slows, and kills after 2 s', () => {
@@ -220,4 +237,35 @@ test('breach: a portal under the grate is a closed panel for the player: no lean
   for (let i = 0; i < 120; i++) s = c.tick({moveZ: 1});
   assert.equal(c.events.slice(from).filter(e => e.kind === 'transfer').length, 0);
   assert.ok(s.player.position[2] < 2.5 - 0.25, `stopped at the wall, not inside the opening (z ${s.player.position[2].toFixed(2)})`);
+});
+
+test('breach: B stays shut until the cell is on the pad; taking it off shuts B and closes its portal', () => {
+  const c = enter(level);
+  toElbow(c);
+  assert.equal(c.aim(H.B.center, {fireSlot: 1}).slots[1], null, 'no portal on the shut shutter');
+  paintRunway(c);
+  padCell(c);
+  assert.equal(c.aim(H.B.center, {fireSlot: 1}).slots[1]?.host.id, 'B');
+  c.walk(-6.5, -11.0);
+  assert.ok(c.aim([-6.5, 0.3, -12.3], {usePressed: true}).held, 'took the cell back');
+  const s = c.tick({}, 240);
+  assert.equal(s.shutterFraction, 0);
+  assert.equal(s.slots[1], null, 'the portal on B closed with the shutter');
+});
+
+test('breach: a linked portal on C drains the orange pool in the sump; it pools again once unlinked', () => {
+  const c = enter(level);
+  c.tick({}, 300);
+  assert.ok(c.events.some(e => e.kind === 'paint' && e.sourceId === 'sump.C'), 'orange pools in the sump');
+  const from = c.events.length;
+  paintRunway(c); // links C and W
+  const drained = c.events.slice(from).filter(e => e.kind === 'drain' && e.sourceId === 'sump.C');
+  assert.equal(drained.length, 1, 'drained once on linking');
+  assert.ok(drained[0].cells.length > 8);
+  const at = c.events.indexOf(drained[0]);
+  assert.ok(!c.events.slice(at).some(e => e.kind === 'paint' && e.sourceId === 'sump.C'), 'nothing pools while linked');
+  const back = c.events.length;
+  c.aim(H.A.center, {fireSlot: 0}); // C closes: the stream lands in the sump again
+  c.tick({}, 300);
+  assert.ok(c.events.slice(back).some(e => e.kind === 'paint' && e.sourceId === 'sump.C'), 'pools again');
 });

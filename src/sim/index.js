@@ -108,6 +108,14 @@ const isGrate=s=>s.surface==='grate';
 // on the deck at spawn with every lift idle and its cab floor a static solid.
 export function createSimulation(level, options={}) {
   const {pad,door,cell:seed,button}=level;
+  // A shutter over one host (Breach: over A): shut until the cell rests on the pad. While not fully
+  // open it is a solid plate a few cm proud of the host, so shots, beams, paint and bodies stop on it.
+  const shutter=level.shutter, shutHost=shutter&&level.hosts.find(h=>h.id===shutter.host);
+  const shutBox=shutHost&&(()=>{
+    const c=v(shutHost.center), n=v(shutHost.normal), r=v(shutHost.right).multiplyScalar(shutHost.width/2+.1), u=v(shutHost.up).multiplyScalar(shutHost.height/2+.1);
+    const pts=[c.clone().addScaledVector(n,.02),c.clone().addScaledVector(n,.16)].flatMap(q=>[q.clone().add(r).add(u),q.clone().sub(r).sub(u)]);
+    return {id:shutter.id,surface:'prop',min:xyz.map(k=>Math.min(...pts.map(q=>q[k]))),max:xyz.map(k=>Math.max(...pts.map(q=>q[k])))};
+  })();
   const lifts=options.arrival&&level.lifts?level.lifts:null;
   // With lifts running the player starts (and recovers) in the arrival cab.
   const spawn=lifts?{...level.spawn,position:[...lifts.arrival.floor]}:level.spawn;
@@ -131,13 +139,15 @@ export function createSimulation(level, options={}) {
     max:[0,1,2].map(i=>Math.max(...level.solids.map(s=>s.max[i])))};
   bounds.min[1]=Math.max(bounds.min[1],-3);
   let player,cell,bots=[],yaw,pitch,held,heldThrough,yawOffset,trapped,tick,slots,events,sequence=0,revision=0;
-  let powered,padDepth,doorFraction,won,support,solids,dispenser,entered,releasedAt,cabs,replay=false;
+  let shutterFraction=0,powered,padDepth,doorFraction,won,support,solids,dispenser,entered,releasedAt,cabs,replay=false;
   const emitters=level.emitters??[], receivers=level.receivers??[], pourers=level.pourers??[];
-  let beams,contact,clearFor,touching,taps,paint,paintEpoch=0,seedRand;
+  let beams,contact,clearFor,touching,taps,paint,paintEpoch=0,seedRand,drainedLink=0;
   // Security units and checkpoints (chamber 3; src/sim/security.js). A death puts the player back
   // at the last checkpoint reached, if any; a reset at spawn.
   const checkpoints=level.checkpoints??[];
-  // Ion fields: a body crossing one closes both portals (cells, shots, beams and paint pass).
+  // Ion fields (EF): the player crossing one closes both portals. A cell that touches one is
+  // destroyed (a new one comes from the dispenser), a robot is fried (down for good), and portal
+  // shots stop at it. Beams, paint and bolts pass.
   const fields=level.fields??[];
   let checkpoint=null;
   const security=createSecurity(level,{event,blocked:(a,b)=>{
@@ -160,16 +170,16 @@ export function createSimulation(level, options={}) {
       if(r.knocked){ r.q.multiply(new Quaternion().setFromAxisAngle(new Vector3(0,0,1),Math.PI/2)); r.p.y=r.def.position[1]+ROBOT.half[0]; }
     }
     cell={...body(seed.position),phase:'free'}; slots=[null,null]; events=[];
-    beams=[]; contact=clearFor=0; touching=false; paint=new Map(); paintEpoch++; seedRand=1;
+    beams=[]; contact=clearFor=0; touching=false; paint=new Map(); paintEpoch++; seedRand=1; drainedLink=0;
     taps=pourers.map(def=>({def,acc:0,next:0,blobs:[],poured:0,wx:0,wz:0}));
-    tick=support=padDepth=doorFraction=0; won=powered=false;
+    tick=support=padDepth=doorFraction=shutterFraction=0; won=powered=false;
     dispenser={state:'ready',elapsed:0,hatch:0,blocked:false}; entered=0;
     // A stocked chamber starts with its cell held up in the tube; the button lets it down.
     if(seed.stocked&&hatch){const [x,y,z]=hatch.position;cell={...body([x,y+CRADLE+local[1],z]),phase:'tube'};dispenser.state='stocked';}
     // The first arrival plays in full; a reset replays its last metre and the stop.
     cabs={arrival:{phase:lifts?'arriving':'idle',t:replay?LIFT.resetFrom:0},exit:{phase:lifts?'open':'idle',t:0}};
     replay=true;
-    solids=[...fixed,...doorBoxes(),...liftBoxes()];
+    solids=[...fixed,...doorBoxes(),...liftBoxes(),...shutterBoxes()];
     ride();
     return snapshot();
   }
@@ -180,7 +190,7 @@ export function createSimulation(level, options={}) {
   }
   function snapshot(){
     return {tick,player:{...describe(player),yaw,pitch},eye:{position:eye().toArray(),quaternion:player.q.toArray()},
-      cell:cell&&{...describe(cell),phase:cell.phase},held:!!held&&held===cell,holding:held?held.id??seed.id:null,slots:slots.slice(),padDepth,powered,doorFraction,won,
+      cell:cell&&{...describe(cell),phase:cell.phase},held:!!held&&held===cell,holding:held?held.id??seed.id:null,slots:slots.slice(),padDepth,powered,doorFraction,shutterFraction,won,
       beams,contact:touching?contact:0,lit:receivers.filter(r=>r.lit).map(r=>r.id),paintEpoch,blobs:blobList(),
       dispenser:{...dispenser},lifts:{arrival:liftState('arrival'),exit:liftState('exit')},events:events.slice(),
       shock:security.shock,robots:security.view().map((u,i)=>({...u,...describe(bots[i]),held:bots[i]===held,knocked:bots[i].knocked})),checkpoint:checkpoint?.id??null};
@@ -235,9 +245,10 @@ export function createSimulation(level, options={}) {
       {id:door.id+'.right',min:[x+gap,y,z-b], max:[x+gap+a,y+door.height,z+b]},
     ];
   }
-  // Shot and sight blockers: door leaves, the free cell and the robots.
+  const shutterBoxes=()=>shutBox&&shutterFraction<1?[shutBox]:[];
+  // Shot and sight blockers: door leaves, the shutter, the free cell and the robots.
   function blockers(){
-    const out=doorBoxes();
+    const out=[...doorBoxes(),...shutterBoxes()];
     if(cell?.phase==='free') out.push(boxOf(cell));
     for(const r of bots) out.push(boxOf(r));
     return out;
@@ -260,13 +271,15 @@ export function createSimulation(level, options={}) {
     const shot=(result,p,normal,extra={})=>
       event('shot','player',p,{slot,origin:o.toArray(),normal,result,...extra});
     if(held){event('blocked','player',o,{slot});shot('blocked',o,null);return;}
-    const hit=raycast(level,o.toArray(),d.toArray(),blockers());
+    const stops=[...blockers(),...fields]; // a shot ends at an EF
+    const hit=raycast(level,o.toArray(),d.toArray(),stops);
     const point=hit?hit.point:o.clone().addScaledVector(d,50).toArray(), normal=hit?[...hit.normal]:null;
+    if(hit&&fields.includes(hit.solid)){event('invalid','player',point,{slot,normal,field:hit.solid.id});shot('rejected',point,normal,{field:hit.solid.id});return;}
     const busy=inTransit();
     // A shot over the other opening takes its place: the other one closes.
-    let h=!busy&&tryPlace(level,o.toArray(),d.toArray(),slots[1-slot]?.host,blockers());
+    let h=!busy&&tryPlace(level,o.toArray(),d.toArray(),slots[1-slot]?.host,stops);
     let displaced=false;
-    if(!h&&!busy&&slots[1-slot]&&(h=tryPlace(level,o.toArray(),d.toArray(),null,blockers()))){
+    if(!h&&!busy&&slots[1-slot]&&(h=tryPlace(level,o.toArray(),d.toArray(),null,stops))){
       slots[1-slot]=null;displaced=true;
     }
     if(!h){event('invalid','player',point,{slot,normal});shot('rejected',point,normal);return;}
@@ -531,9 +544,10 @@ export function createSimulation(level, options={}) {
     // Keep whichever face is nearest the player: the cell looks the same every quarter turn.
     const f=new Vector3(0,0,-1).applyQuaternion(pick.q), r=new Vector3(1,0,0).applyQuaternion(pick.q);
     const heading=Math.abs(f.y)<.7?Math.atan2(-f.x,-f.z):Math.atan2(-r.z,r.x);
-    // a robot keeps its heading (and a fallen one its tilt) as it is carried
+    // a robot keeps its heading as it is carried: a live one exactly, a wreck hangs upright-ish,
+    // slumped (it falls back over when let go)
     if(pick===cell) yawOffset=Math.round(wrap(heading-yaw)/(Math.PI/2))*Math.PI/2;
-    else { yawOffset=wrap(heading-yaw); pick.tilt=orientation(heading,0).invert().multiply(pick.q); }
+    else { yawOffset=wrap(heading-yaw); pick.tilt=pick.knocked?new Quaternion().setFromAxisAngle(new Vector3(1,0,.6).normalize(),.35):orientation(heading,0).invert().multiply(pick.q); }
     event('pickup',pick.id??seed.id,pick.p);
   }
   // where bolts land: the eye's level, a hand under it (the held cell sits there)
@@ -594,7 +608,7 @@ export function createSimulation(level, options={}) {
     if(cell){
       if(held===cell){held=false;heldThrough=null;}
       event('dissolve',seed.id,cell.p,{quaternion:cell.q.toArray(),reason});
-      if(reason!=='replace') event('lost',seed.id,cell.p);
+      if(reason!=='replace') event('lost',seed.id,cell.p,{reason});
       cell=null; support=0;
     }
     // Without a dispenser a new cell appears at its seed position at once.
@@ -661,7 +675,26 @@ export function createSimulation(level, options={}) {
       }
     if(cells.length) event('paint',box.id,q,{coat:kind,cells});
   }
+  // A linked portal on a floor panel drains the paint in its basin (the panel's solid): the cells go
+  // at once, the renderer fades the pool out while the link holds. Once on each new link.
+  function drainLinked(){
+    const link=slots[0]&&slots[1]?slots[0].revision*1e6+slots[1].revision:0;
+    if(!link||link===drainedLink) return;
+    drainedLink=link;
+    for(const {host:h} of slots){
+      const box=h.normal[1]>.5&&fixed.find(s=>s.id===h.solid);
+      if(!box) continue;
+      const yk=Math.round(box.max[1]*100), c=PAINT.cell, cells=[];
+      for(const key of paint.keys()){
+        const [y,i,j]=key.split(':').map(Number), x=(i+.5)*c, z=(j+.5)*c;
+        if(y!==yk||x<box.min[0]||x>box.max[0]||z<box.min[2]||z>box.max[2]) continue;
+        paint.delete(key); cells.push(key,x,box.max[1],z);
+      }
+      if(cells.length) event('drain',box.id,v(h.center),{cells});
+    }
+  }
   function pour(){
+    drainLinked();
     for(const tap of taps){
       const {def,blobs}=tap;
       tap.acc+=def.rate*DT;
@@ -777,7 +810,7 @@ export function createSimulation(level, options={}) {
     events=[]; if(won&&(!lifts||cabs.exit.phase==='gone'))return snapshot();
     tick++;
     stepLifts();
-    solids=[...fixed,...doorBoxes(),...liftBoxes()];
+    solids=[...fixed,...doorBoxes(),...liftBoxes(),...shutterBoxes()];
     yaw+=input.yawDelta||0; pitch=clamp(pitch+(input.pitchDelta||0),-1.56,1.56);
     player.q.copy(orientation(yaw,pitch));
     // A riding player can look around; moving, jumping, firing and grabbing wait.
@@ -836,6 +869,12 @@ export function createSimulation(level, options={}) {
     pour();
     traceBeams();
     for(const c of checkpoints) if(checkpoint!==c&&inside(player.p,c)){checkpoint=c;event('checkpoint',c.id,c.position);}
+    const inField=(p,h)=>fields.find(f=>overlaps(p,h,f));
+    if(cell&&cell.phase!=='tube'){const f=inField(cell.p,cellHalf(cell.q)); if(f) trigger('field');}
+    for(const r of bots) if(!r.lost&&!r.knocked&&inField(r.p,halfOf(r))){
+      if(held===r) release();
+      knock(r,r.velocity.clone(),'field'); // fried: down for good wherever it lands
+    }
     for(const f of fields) if(slots.some(Boolean)&&overlaps(player.p,dims,f)){
       if(heldThrough!==null) release();
       for(const i of [0,1]) if(slots[i]){slots[i]=null;event('closed','player',player.p,{slot:i,field:f.id});}
@@ -853,7 +892,16 @@ export function createSimulation(level, options={}) {
     if(powered!==want){
       powered=want;event(powered?'powered':'unpowered',(pad??receivers[0]??door).id,(pad??receivers[0]??door).position);
     }
-    if(pad) padDepth=clamp(padDepth+(powered?1:-1)*DT*.3,0,.04);
+    // the pad sinks once it holds the cell (whatever else the room still needs)
+    const padLive=!!pad&&support>=12;
+    if(pad) padDepth=clamp(padDepth+(padLive?1:-1)*DT*.3,0,.04);
+    if(shutBox){
+      // opens while the pad holds the cell; shuts again when it is taken, once nothing is in its way
+      const inWay=[player,cell,...bots].some(b=>b&&overlaps(b.p,b===player?dims:halfOf(b),shutBox));
+      if(padLive) shutterFraction=Math.min(1,shutterFraction+DT/1.6);
+      else if(!inWay) shutterFraction=Math.max(0,shutterFraction-DT/1.1);
+      if(shutterFraction<1) for(const i of [0,1]) if(slots[i]?.host.id===shutter.host){slots[i]=null;event('closed','player',player.p,{slot:i,shutter:shutter.id});}
+    }
     if(onPad){cell.p.y=pad.position[1]+lift-padDepth;cell.velocity.set(0,0,0);}
     const blocked=[player,cell,...bots].some(b=>b&&Math.abs(b.p.x-door.position[0])<door.width/2+.31&&
       Math.abs(b.p.z-door.position[2])<leafDepth/2+.31);

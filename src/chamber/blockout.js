@@ -3,7 +3,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { createMaterials, MATERIAL_SPECS } from './materials.js';
-import { buildCell, buildDoor } from './props.js';
+import { buildCell, buildDoor, buildPad, buildTrail, padTrail, stepTrail } from './props.js';
 import { boxUV } from './index.js';
 import { HDRI } from './dressing.js';
 import { createHull, hullSolid, slab, box } from './hull.js';
@@ -320,6 +320,12 @@ export function createBlockout(scene, level, { renderer, low = false, loadTextur
   cell.position.fromArray(level.cell.position);
   disposables.push(cellGlow);
   root.add(door.group, cell);
+  // a cell pad (Breach: it opens the shutter over A) and the floor dots that run from it to what it
+  // switches; both light while the pad holds the cell
+  const padGlow = level.pad && new THREE.MeshStandardMaterial({ name: 'padGlow', color: 0x101214, emissive: IDLE, emissiveIntensity: 1.5, roughness: 0.3 });
+  const pad = level.pad && buildPad(level.pad, mats, padGlow, level.cell.size ?? 0.6);
+  const trail = level.pad && (({ pts, normals }) => buildTrail(pts, mats, normals))(padTrail(level));
+  if (pad) { root.add(pad.group, trail.group); disposables.push(padGlow); }
   // photosensitivity: ?lowq or prefers-reduced-motion get a calm variant of every flashing light
   const calm = low || (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches);
   const hull = createHull(level, { materials: mats, loadTexture, low, calm, handoff: ['furn', 'screen', 'wire', 'lamp', 'glass'] });
@@ -366,6 +372,16 @@ export function createBlockout(scene, level, { renderer, low = false, loadTextur
       if (snapshot.doorFraction != null) {
         const f = THREE.MathUtils.clamp(snapshot.doorFraction, 0, 1);
         for (const l of door.leaves) l.position.x = l.userData.openX * f;
+      }
+      if (pad) {
+        const hid = level.shutter?.hiddenFrom, eye = snapshot.eye?.position;
+        pad.group.visible = trail.group.visible = !(hid && eye && eye.every((x, k) => x >= hid.min[k] && x <= hid.max[k]));
+        const depth = snapshot.padDepth ?? 0, live = (snapshot.shutterFraction ?? 0) > 0 || depth > 0.03;
+        pad.plate.position.y = -0.05 - depth;
+        for (const m of [padGlow, cellGlow]) { m.emissive.copy(live ? POWERED : IDLE); m.emissiveIntensity = live ? 3 : 1.5; }
+        const breathe = pad.step(live, dt);
+        if (live) padGlow.emissiveIntensity = 2.6 + 1.6 * breathe;
+        stepTrail(trail, live, dt);
       }
       if (snapshot.powered != null && snapshot.powered !== powered) {
         powered = snapshot.powered;

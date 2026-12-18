@@ -11,7 +11,7 @@ import { createSparkPool, rand } from './common.js';
 //   (two InstancedMeshes per coat).
 // - Splashes: droplets from a common.js spark pool on splash and coatJump events (skipped on low).
 // Nothing allocates per frame; field memory is allocated when a new floor height first gets paint.
-const BLOBS = 128, DROPS = 2048, RES = 12, R = 0.3, GROW = 0.7, LIFT = 0.016;
+const BLOBS = 128, DROPS = 2048, RES = 12, R = 0.3, GROW = 0.7, LIFT = 0.016, DRAIN = 0.7; // DRAIN: s, pool fade while linked
 export const PAINT_COLORS = [0x2b62ff, 0xff6a1a]; // cobalt and orange: clear of teal and amber links and the red beam
 
 const prof = (d2, r) => (r > 0 && d2 < r * r ? (1 - d2 / (r * r)) ** 2 : 0);
@@ -108,6 +108,28 @@ export function createPaintEffects(scene, { level, low = false } = {}) {
     L = { y, field: new Float32Array(W * H * 2), bytes, texture, mesh, b: [Infinity, Infinity, -Infinity, -Infinity], dirty: [W, H, -1, -1] };
     layers.push(L); layerOf.set(key, L);
     return L;
+  }
+  // floor panels a linked portal drains: host id -> its basin (the panel's solid)
+  const basins = new Map((level.hosts ?? []).filter(h => h.normal[1] > 0.5 && solidById.has(h.solid)).map(h => [h.id, solidById.get(h.solid)]));
+  // fade a basin's pool, fastest over the middle, so it reads as running down the hole
+  function drainBasin(box, dt) {
+    const L = layerOf.get(Math.round(box.max[1] * 100));
+    if (!L) return;
+    const cx = (box.min[0] + box.max[0]) / 2, cz = (box.min[2] + box.max[2]) / 2, hx = (box.max[0] - box.min[0]) / 2, hz = (box.max[2] - box.min[2]) / 2;
+    const ia = Math.max(0, Math.floor((box.min[0] - x0) * RES)), ib = Math.min(W - 1, Math.ceil((box.max[0] - x0) * RES));
+    const ja = Math.max(0, Math.floor((box.min[2] - z0) * RES)), jb = Math.min(H - 1, Math.ceil((box.max[2] - z0) * RES));
+    const F = L.field, B = L.bytes;
+    for (let j = ja; j <= jb; j++) {
+      const dz = Math.abs(z0 + (j + 0.5) / RES - cz) / hz;
+      for (let i = ia; i <= ib; i++) {
+        const p = (j * W + i) * 2;
+        if (F[p] + F[p + 1] < 1e-3) continue;
+        const r = Math.max(Math.abs(x0 + (i + 0.5) / RES - cx) / hx, dz), k = Math.exp(-dt * (1 - 0.5 * Math.min(1, r)) / DRAIN);
+        F[p] *= k; F[p + 1] *= k;
+        B[p] = Math.min(255, F[p] * 127.5); B[p + 1] = Math.min(255, F[p + 1] * 127.5);
+      }
+    }
+    L.texture.needsUpdate = true;
   }
   layer(0); // the decks: created up front so its shader warms behind the loading screen
 
@@ -220,6 +242,8 @@ export function createPaintEffects(scene, { level, low = false } = {}) {
       else if (e.kind === 'splash') droplets(e.position, coat, 4, 1.4, 1.4);
       else if (e.kind === 'coatJump') droplets(e.position, coat, 14, 2.2, 0.8);
     }
+    const slots = state?.slots;
+    if (slots?.[0] && slots[1]) for (const s of slots) { const box = basins.get(s.host?.id ?? s.hostId); if (box) drainBasin(box, dt); }
     // spread: each drop eases out to full size; finished ones leave the list
     for (let i = D.n - 1; i >= 0; i--) {
       D.age[i] += dt;

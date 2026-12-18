@@ -13,12 +13,12 @@
 //          M| pad  |   R3 (on the lip,  ':'      |         up on the DAIS; R3 stands on the ledge
 //           |------+   facing south) ion field   |         back from its lip, watching the floor
 //   z -26   +=========G=========ledge face=====+  <- dead ground under the lip: R3 can't see in
-//           | ATRIUM floor (-2)               [: entry from the gauntlet (z -22..-18), a field
+//           | ATRIUM floor (-2)               [  entry from the gauntlet (z -22..-18)
 //   z -11  E<~~~~~~~~~~~~~~~ beam ~~~~~~~~~ [emitter      | GAUNTLET (-2), x -8.5..-4.5
 //   z -8    +-------------F (mid)-------------+           | R2 on the floor at z -12,
 //          x -33                            x -9          |   facing south down the gauntlet
 //                                                         |
-//   z 6                                   +--:door-------+-----------------------------+
+//   z 6                                   +---door-------+-----------------------------+
 //                                         |  CELL LAB (-2)   button  dispenser         |
 //   z 17.5                                +------------------------------+ neck +------+
 //   z 24    +---------------------------------------------------------- +  :   +------+
@@ -30,7 +30,7 @@
 //                        |  | ARRIVAL corridor (0), spawn
 //   z 60                 +--+  (sealed bulkhead)
 //          x -10    -2   2   6                                                     x 12
-//   ':' = an ion field: one across every doorway between spaces, one across the ledge.
+//   ':' = an ion field (EF): the arrival doorway, the neck, across the ledge west of H.
 //
 // The lesson order, one idea at a time, each a new way past a unit:
 //  1 OBS: the first live unit seen through glass (glass blocks sight and bolts), the board beside
@@ -42,10 +42,11 @@
 //    the cell and keep it between you and its slit (the cell blocks sight and bolts), walk up and
 //    throw the cell into it: knocked over. Take the cell back.
 //  4 ATRIUM: from the dead ground under the ledge, link E (in the beam) and F (on the south wall,
-//    level with R3): the beam burns R3 out (or climb behind it and throw it off). Then link G
-//    (ledge face) and H (ledge wall) and carry the cell up. 5 LEDGE: the ion field west of H closes
-//    every portal that crosses it with you; link K (north wall) and M (over the dais) to reach the
-//    pad, set the cell on it, exit. No step needs a link to survive a doorway field.
+//    level with R3): the beam burns R3 out (or climb G to H behind it and throw it off).
+//  5 THE EF: the field across the ledge destroys a cell and stops portal shots, so the cell can't
+//    be carried to the dais. From the open floor link G (low in the ledge face) and M (over the
+//    dais, seen past the field's end); carry the cell into G and out of M onto the dais, set it
+//    on the pad, exit. (K, H: the long way up for the player alone.)
 
 const box = (id, surface, min, max, extra) => ({ id, surface, min, max, ...extra });
 const kit = (id, surface, min, max, extra) => ({ id, surface, min, max, kit: true, ...extra });
@@ -125,6 +126,9 @@ export const level = {
 
     // ---- GAUNTLET (-2): x -8.5..-4.5, z -22..10.5, ceiling 2; R2 hangs at z -10 ----
     box('deck.gauntlet', 'deck', [-8.5, -3, -22], [-4.5, -2, 10.5]),
+    // the floor through the two doorways (the walls' thickness)
+    box('deck.door.lab', 'deck', [-4.5, -3, 8], [-4, -2, 10.5]),
+    box('deck.door.atrium', 'deck', [-9, -3, -22], [-8.5, -2, -18]),
     box('wall.gauntlet.w', 'wall', [-9, -2, -7.5], [-8.5, 2, 11]),
     box('wall.gauntlet.s', 'wall', [-9, -2, 10.5], [-4.5, 2, 11]),
     box('wall.gauntlet.n', 'wall', [-8.5, -2, -22.5], [-4, 2, -22]),
@@ -137,6 +141,8 @@ export const level = {
     box('deck.ledge.e', 'deck', [-13.8, -2, -27], [-9, 2, -26]),
     box('deck.ledge.g', 'deck', [-16.2, 0.8, -27], [-13.8, 2, -26]),
     box('panel.G', 'trim', [-16.2, -2, -27], [-13.8, 0.8, -26]),
+    // a column at the ledge field's south end, floor to roof: the cell can't be held out round it
+    box('column.ledge', 'wall', [-12.9, -2, -26], [-11.9, 10, -24.6]),
     // west wall, cut round E (low, in the beam's path)
     box('wall.atrium.w', 'wall', [-33.5, -3, -33.3], [-33, 10.5, -12.2]),
     box('wall.atrium.w.n', 'wall', [-33.5, -3, -38.5], [-33, 10.5, -35.7]),
@@ -195,14 +201,17 @@ export const level = {
   triggers: [
     { id: 'exit', kind: 'exit', min: [-15, 2, -42], max: [-13, 4, -40] },
   ],
-  // Ion fields (src/sim/index.js): the player crossing one closes both portals. Cells, robots,
-  // shots, beams and paint pass. One fills every doorway between spaces (no step needs a link to
-  // survive one); the ledge's spans it just west of H, so the climb's link is gone after it.
+  // Ion fields, EF (src/sim/index.js): you pass (both portals close); a cell that touches one is
+  // destroyed and a robot is fried; portal shots stop at it; beams, paint and bolts pass.
+  //  corridor: the first one, on the way in: walk through it, see a shot stop on it (plaque).
+  //  neck: between R1's hall and the lab: carry R1 into it and it is fried (one more way down).
+  //  ledge: across the ledge west of H, floor to well over head height: the cell can't be walked
+  //    to the dais; it goes up by portal, G low in the ledge face to M over the dais, both shot
+  //    from the atrium floor, which sees M past the field's end.
+  // The lab and the gauntlet carry the cell through, so their doorways have no field.
   fields: [
     { id: 'field.corridor', min: [-2, 0, 50.1], max: [2, 3.8, 50.4] },
     { id: 'field.neck', min: [8, -2, 23.6], max: [11, 1.4, 23.9] },
-    { id: 'field.lab', min: [-4.4, -2, 8], max: [-4.1, 1, 10.5] },
-    { id: 'field.gauntlet', min: [-8.9, -2, -22], max: [-8.6, 1.5, -18] },
     { id: 'field.ledge', min: [-12.6, 2, -38], max: [-12.2, 6.2, -26] },
   ],
   emitters: [{ id: 'emitter', position: [-9.05, -1.15, -11], direction: [-1, 0, 0] }],
@@ -231,6 +240,9 @@ export const level = {
     { id: 'neck', min: [8, -2, 17.5], max: [11, 1.4, 23.5], guide: 0.5 },
     { id: 'lab', min: [-4, -2, 6], max: [12, 2, 17.5] },
     { id: 'gauntlet', min: [-8.5, -2, -22], max: [-4.5, 2, 10.5] },
+    // the two open doorways' reveals (the walls' thickness): dressed jambs, floor and head
+    { id: 'door.lab', min: [-4.5, -2, 8], max: [-4, 1, 10.5] },
+    { id: 'door.atrium', min: [-9, -2, -22], max: [-8.5, 1.5, -18] },
     { id: 'atrium', min: [-33, -2, -26], max: [-9, 10, -8] },
     { id: 'ledge', min: [-33, 2, -38], max: [-9, 10, -26] },
   ],

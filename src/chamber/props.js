@@ -108,7 +108,7 @@ function hologramMaterial(size) {
       }`,
   });
 }
-function buildPad(pad, mats, glow, cube = 0.6) {
+export function buildPad(pad, mats, glow, cube = 0.6) {
   const g = new THREE.Group();
   g.name = 'pad';
   g.position.fromArray(pad.position);
@@ -245,6 +245,22 @@ export function trailPoints(level) {
   return out;
 }
 
+// Dots for a pad's trail: the level's own runs if it gives them (level.shutter.trail: [{ n, path }],
+// dots every ~DOT_STEP along each run, lying on its surface n), else floor dots from pad to door.
+export function padTrail(level) {
+  const runs = level.shutter?.trail;
+  if (!runs) { const y = level.pad.position[1]; return { pts: trailPoints(level).map(([x, z]) => [x, y, z]), normals: null }; }
+  const pts = [], normals = [];
+  for (const { n, path } of runs) {
+    pts.push(path[0]); normals.push(n);
+    for (let i = 1; i < path.length; i++) {
+      const a = path[i - 1], b = path[i], k = Math.max(1, Math.round(Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) / DOT_STEP));
+      for (let j = 1; j <= k; j++) { pts.push(a.map((v, m) => v + ((b[m] - v) * j) / k)); normals.push(n); }
+    }
+  }
+  return { pts, normals };
+}
+
 // Inset discs: an instanced metal bezel plus an instanced glass core. The core colour is a
 // shader of uProgress (dots lit so far), so lighting up in sequence costs one uniform per frame.
 // pts: [[x, y, z]] in order; normals (optional, per dot): the surface each disc lies on (default up).
@@ -356,9 +372,12 @@ export function createProps(level, mats, opts = {}) {
         m.emissiveIntensity = powered ? 3 : 1.5;
       }
     }
-    const breathe = pad.step(powered === true, dt);
-    if (powered) padGlow.emissiveIntensity = 2.6 + 1.6 * breathe;
-    stepTrail(trail, powered, dt);
+    // with a shutter the pad's own circuit is the shutter: it lights when the pad holds the cell
+    const live = level.shutter ? snapshot.shutterFraction > 0 || (snapshot.padDepth ?? 0) > 0.03 : powered === true;
+    if (level.shutter) for (const m of [cellGlow, padGlow]) { m.emissive.copy(live ? POWERED : IDLE); m.emissiveIntensity = live ? 3 : 1.5; }
+    const breathe = pad.step(live, dt);
+    if (live) padGlow.emissiveIntensity = 2.6 + 1.6 * breathe;
+    stepTrail(trail, live, dt);
   }
 
   return { ready: transit.ready, dispose: transit.dispose, cell, pad: pad.group, padPlate: pad.plate, doorLeaves: door.leaves, groups: [cell, pad.group, door.group, indicators.group], trail, update };

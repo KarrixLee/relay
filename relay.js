@@ -10,6 +10,7 @@ import { level as lockdown } from './src/level3.js';
 import { createLockdown } from './src/chamber/lockdown.js';
 import { createSpace } from './src/chamber/space.js';
 import { createBreachProps } from './src/chamber/breachProps.js';
+import { createShutter } from './src/chamber/shutter.js';
 import { createBeamEffects } from './src/fx/beam.js';
 import { createPaintEffects } from './src/fx/paint.js';
 import { createScreenEffects } from './src/fx/screen.js';
@@ -49,7 +50,7 @@ const CHAMBERS = [
     done: 'The beam is home and the breach is crossed.', preview: { position: [-1, 2.3, 13.2], target: [4, 4.6, -15] }, // from the corridor mouth: hall, TEST CONTROL
     objective: ({ powered }) => powered ? 'Exit powered. Cross the breach and climb to the door.'
       : 'Send the beam into the receiver above the ledge. Paint helps you cross.' },
-  { level: lockdown, title: 'Lockdown', brief: 'Ship security is armed and fires on sight. Its units are blind behind and cannot get up once knocked down. Get the cell to the plate.',
+  { level: lockdown, title: 'Lockdown', brief: 'Ship security is armed and fires on sight. Its units are blind behind and cannot get up once knocked down. Ion fields let you through, never a cell or a shot. Get the cell to the plate.',
     done: 'Every unit is down. The cell is in place and the exit is powered.', preview: { position: [1.5, 2.2, 50.5], target: [-2, 0, 30] }, // from the balcony door: the glass, the hall below
     objective: ({ powered, held, holding, robots, player }) => {
       const zone = zoneAt(lockdown, player.position), unit = (id) => robots?.find((r) => r.id === id);
@@ -60,7 +61,8 @@ const CHAMBERS = [
       if (zone === 'lab') return held ? 'Hold the cell up between you and the next unit.' : 'Press the button (E) and take the cell.';
       if (zone === 'gauntlet') return unit('R2')?.alive ? 'Cell held up at the unit; walk at it and let go (E) to knock it down.' : held ? 'Carry the cell on to the atrium.' : 'Pick the cell back up (E).';
       if (unit('R3')?.alive) return 'From under the ledge, send the beam into the unit with portals.';
-      return held ? 'Carry the cell up and set it on the plate on the dais.' : 'Link the panels, take the cell up to the ledge.';
+      if (zone === 'ledge') return held ? 'Set the cell on the plate on the dais.' : 'Pick up the cell (E) and set it on the plate.';
+      return 'The ion field eats cells and stops shots. From the floor, link the low panel and the one over the dais; carry the cell through.';
     } },
 ];
 const chamberIndex = Math.min(CHAMBERS.length - 1, Math.max(0, (parseInt(new URLSearchParams(location.search).get('chamber'), 10) || 1) - 1));
@@ -103,6 +105,7 @@ const isLockdown = level === lockdown;
 const chamber = isSpillway ? createChamber(scene, level, { renderer }) : isLockdown ? createLockdown(scene, level, { renderer, low }) : createBlockout(scene, level, { renderer, low });
 const space = isSpillway || isLockdown ? IDLE : createSpace(scene, level, { renderer, low });
 const breachProps = isSpillway || isLockdown ? IDLE : createBreachProps(scene, level, { renderer, low, materials: chamber.materials, chamber });
+const shutter = level.shutter ? createShutter(scene, level, { materials: chamber.materials }) : IDLE;
 const dispenser = level.dispenser ? createDispenser(level, { low, materials: chamber.materials }) : IDLE;
 const lifts = isSpillway ? createLifts(level, { low, materials: chamber.materials }) : IDLE;
 // Every chamber shows the level board (src/chamber/signage.js SIGNS); Spillway's chamber builds its own.
@@ -273,7 +276,9 @@ function advance() {
   state = sim.snapshot();
   for (const event of state.events) {
     frameEvents.push(event);
-    if (feedback[event.kind] && !(event.kind === 'button' && event.accepted)) notify(feedback[event.kind]);
+    const say = event.kind === 'invalid' && event.field ? 'Ion field · portal shots stop at it'
+      : event.kind === 'lost' && event.reason === 'field' ? 'The ion field destroyed the cell · delivering a replacement' : feedback[event.kind];
+    if (say && !(event.kind === 'button' && event.accepted)) notify(say);
     if (event.kind === 'fire') until = 0;
     // Deaths stop the sim this tick; the notice waits for the fade-in at the respawn.
     if (event.kind === 'fall' || event.kind === 'burned' || event.kind === 'shocked') {
@@ -330,6 +335,7 @@ function frame(now) {
   tether.update(state, frameInfo, camera);
   space.update(state, frameInfo, camera);
   breachProps.update(state, frameInfo, camera);
+  shutter.update(state);
   beam.update(state, frameInfo, camera);
   paint.update(state, frameInfo);
   views.render(state, frameInfo);

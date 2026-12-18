@@ -292,7 +292,7 @@ void main() {
     float id = floor(cyc), life = sin(3.14159 * fract(cyc));
     float h = (0.12 + 0.76 * hash(vec2(id, float(k) + float(i) * 7.0))) * vSize.y;
     float x = hash(vec2(id * 1.3, float(k))) > 0.5 ? m.x : vSize.x - m.x;
-    float reach = (0.2 + 0.3 * hash(vec2(id, 9.0 + float(k)))) * vSize.x;
+    float reach = min((0.2 + 0.3 * hash(vec2(id, 9.0 + float(k)))) * vSize.x, 1.6); // metres: short on a long field too
     float jag = (noise(vec2(x * 5.0, id * 3.1 + float(k))) - 0.5) * 0.4 + (noise(vec2(x * 16.0, id + float(k) * 5.0)) - 0.5) * 0.12;
     float d = abs(m.y - h - jag * smoothstep(0.0, 0.3, x));
     arcs += (exp(-d * 70.0) + 0.25 * exp(-d * 14.0)) * (1.0 - smoothstep(reach * 0.5, reach, x)) * life * life;
@@ -361,7 +361,8 @@ export const PLAQUES = [
   { icon: 'robot', dye: '#ef8a12', title: 'BLIND FROM BEHIND', lines: ['COVER TO COVER, THEN GRAB IT (E)', 'THROW IT DOWN: IT CANNOT RISE'], at: [-8.2, 0.6, 41.18], rotY: Math.PI },
   { icon: 'cell', dye: '#08a5b3', title: 'THE CELL STOPS A BOLT', lines: ['HOLD IT UP AS A SHIELD', 'THROW IT TO KNOCK A UNIT DOWN'], at: [-3.98, 0.1, 12.4], rotY: Math.PI / 2 },
   { icon: 'beam', dye: '#ef8a12', title: 'BEAMS OVERLOAD UNITS', lines: ['STAY UNDER THE LEDGE', 'SEND THE BEAM INTO IT'], at: [-9.02, 0.6, -14.6], rotY: -Math.PI / 2 },
-  { icon: 'field', dye: '#ef8a12', title: 'ION FIELD', lines: ['CLEARS PORTAL LINKS', 'RE-LINK ON THE FAR SIDE'], at: [-10.6, 5.25, -37.98], rotY: 0 },
+  { icon: 'field', dye: '#ef8a12', title: 'ION FIELD', lines: ['DESTROYS CELLS, STOPS SHOTS', 'THE FLOOR SEES OVER THE DAIS'], at: [-10.6, 5.25, -37.98], rotY: 0 },
+  { icon: 'field', dye: '#ef8a12', title: 'ION FIELD AHEAD', lines: ['YOU PASS, YOUR LINKS CLOSE', 'NO CELL, NO PORTAL SHOT'], at: [1.98, 1.7, 52.6], rotY: -Math.PI / 2 },
 ];
 const PW = 1.3, PH = 0.62, PX = 512, PY = 244;
 function drawPlaques() {

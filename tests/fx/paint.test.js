@@ -101,3 +101,27 @@ test('paint allocates nothing per frame while blobs stream', async () => {
   fx.dispose();
   assert.equal(scene.children.length, 0);
 });
+
+test('a linked portal on C fades the sump pool; unlinked, it stays', () => {
+  const { fx } = setup();
+  const sump = [];
+  for (let i = 18; i < 30; i++) for (let j = 26; j < 38; j++) sump.push(`-50:${i}:${j}`, (i + 0.5) * 0.25, -0.5, (j + 0.5) * 0.25);
+  const ev = { kind: 'paint', coat: 'speed', cells: sump, position: [6, -0.5, 8], sourceId: 'sump.C' };
+  const open = { blobs: new Float32Array(0), paintEpoch: 1, slots: [null, null] };
+  fx.update(open, frame([ev]));
+  for (let i = 0; i < 60; i++) fx.update(open, frame());
+  const pool = () => fx.stats().coverage(-0.5, 6, 8)[1];
+  const full = pool();
+  assert.ok(full > 0.5, `pooled (${full})`);
+  for (let i = 0; i < 60; i++) fx.update(open, frame());
+  assert.equal(pool(), full, 'no portal: nothing drains');
+  const linked = { ...open, slots: [{ host: { id: 'C' } }, { host: { id: 'W' } }] };
+  for (let i = 0; i < 60; i++) fx.update(linked, frame());
+  const after1 = pool();
+  assert.ok(after1 < full * 0.5 && after1 > 0.01, `drains slowly (${full} -> ${after1} in 1 s)`);
+  const half = { ...open, slots: [{ host: { id: 'C' } }, null] };
+  for (let i = 0; i < 60; i++) fx.update(half, frame());
+  assert.equal(pool(), after1, 'unlinked: the rest stays');
+  for (let i = 0; i < 300; i++) fx.update(linked, frame());
+  assert.ok(pool() < 0.05, `gone after a few seconds (${pool()})`);
+});

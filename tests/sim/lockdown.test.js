@@ -96,35 +96,20 @@ test('lockdown: the full run, spawn to exit', () => {
   c.tick({}, 10);
   assert.ok(c.events.some((e) => e.kind === 'robotDown' && e.sourceId === 'R3'), 'the beam burned R3 out');
   assert.equal(kinds(c.events, 'zap').filter((z) => z.sourceId === 'R3').length, 0, 'never shot from the dead ground');
-  // out in the open now R3 is gone: G in the ledge face, H up on the ledge wall
-  c.walk(-13, -13);
+  // the EF across the ledge: the cell can't be walked to the dais and no shot passes it. From the
+  // open floor (R3 gone) link G, low in the ledge face, and M over the dais, past the field's end
+  c.walk(-20, -12);
   c.aim(H.G.center, {fireSlot: 0});
-  assert.deepEqual(c.aim(H.H.center, {fireSlot: 1}).slots.map((x) => x?.hostId), ['G', 'H']);
-  c.walk(-12.6, -19);
-  assert.ok(c.aim(c.sim.snapshot().cell.position, {usePressed: true}).held);
+  assert.deepEqual(c.aim(H.M.center, {fireSlot: 1}).slots.map((x) => x?.hostId), ['G', 'M']);
+  const cellAt = c.sim.snapshot().cell.position;
+  c.walk(cellAt[0] - 1.2, cellAt[2] + 0.6);
+  assert.ok(c.aim(c.sim.snapshot().cell.position, {usePressed: true}).held, 'the cell in hand');
   c.walk(-15, -23);
   const g = c.sim.snapshot();
   c.aim([-15, g.eye.position[1], -30]);
-  const up = c.tick({moveZ: 1}, 120);
-  assert.equal(zoneAt(level, up.player.position), 'ledge', 'walked through G onto the ledge');
-  assert.ok(up.held, 'with the cell');
-  // the ion field west of H: crossing it closes both portals, the climb link with them
-  const before = c.events.length;
-  const across = c.walk(-14, -31);
-  assert.ok(c.events.slice(before).some((e) => e.kind === 'fieldCleared'), 'the field cleared the link');
-  assert.deepEqual(across.slots, [null, null]);
-  assert.ok(across.held, 'the cell passes the field');
-  // K low in the north wall, M over the dais: walk into K, out onto the dais by the pad
-  c.walk(-16, -30);
-  c.tick({usePressed: true}); c.tick({}, 60); // set it down to shoot
-  c.aim(H.K.center, {fireSlot: 0});
-  assert.deepEqual(c.aim(H.M.center, {fireSlot: 1}).slots.map((x) => x?.hostId), ['K', 'M']);
-  assert.ok(c.aim(c.sim.snapshot().cell.position, {usePressed: true}).held);
-  c.walk(-19, -34);
-  c.aim([-19, 3.6, -40]);
   const dais = c.tick({moveZ: 1}, 120);
-  assert.ok(dais.player.position[1] > 4.4 && dais.player.position[0] < -27, 'out of M on the dais');
-  assert.ok(dais.held);
+  assert.ok(dais.player.position[1] > 4.4 && dais.player.position[0] < -27, 'into G, out of M on the dais');
+  assert.ok(dais.held, 'with the cell');
   c.walk(-30.5, -33.5);
   c.aim([-29.5, 4.7, -35]);
   c.tick({}, 60);
@@ -137,6 +122,7 @@ test('lockdown: the full run, spawn to exit', () => {
   assert.equal(c.walk(-14, -41.5).won, true);
   assert.equal(kinds(c.events, 'shocked').length, 0, 'never shot down');
   assert.equal(kinds(c.events, 'fall').length + kinds(c.events, 'burned').length, 0);
+  assert.equal(kinds(c.events, 'dissolve').length, 0, 'the cell never touched a field');
 });
 
 test('lockdown: spawn, the corridor and the balcony are safe; the first unit is seen through glass', () => {
@@ -224,16 +210,52 @@ test('lockdown: the beam out of F runs square into R3', () => {
   assert.ok(Math.abs(exit[0] - foot[0]) < 0.2 && exit[1] > foot[1] + 0.2 && exit[1] < foot[1] + 1.1, 'through its body');
 });
 
-test('lockdown: every doorway between spaces carries an ion field', () => {
-  const doors = [['corridor', 'obs'], ['hall', 'lab'], ['lab', 'gauntlet'], ['gauntlet', 'atrium']];
-  for (const [a, b] of doors) {
-    const f = level.fields.find((x) => {
-      const mid = x.min.map((v, k) => (v + x.max[k]) / 2), thin = x.max[0] - x.min[0] < x.max[2] - x.min[2] ? 0 : 2;
-      const near = (d) => { const p = mid.slice(); p[thin] += d; p[1] = x.min[1] + 0.5; return zoneAt(level, p); };
-      return [near(-0.6), near(0.6)].sort().join() === [a, b].sort().join();
-    });
-    assert.ok(f, `a field between ${a} and ${b}`);
+test('lockdown: EFs at the arrival doorway, the neck and across the ledge; none on the cell\'s way', () => {
+  const at = (x) => [-0.6, 0.6].map((d) => zoneAt(level, [(x.min[0] + x.max[0]) / 2, x.min[1] + 0.5, (d < 0 ? x.min[2] : x.max[2]) + d]));
+  assert.deepEqual(level.fields.map((f) => f.id), ['field.corridor', 'field.neck', 'field.ledge']);
+  assert.deepEqual(at(level.fields[0]).sort(), ['corridor', 'obs']);
+  // the cell's way, dispenser to G: lab, the gauntlet's doorways, the atrium floor: no field on it
+  const way = [[8, 12], [-2.5, 9.2], [-6.5, 9.2], [-6.5, -20], [-11, -20], [-15, -24]];
+  for (let i = 1; i < way.length; i++) for (let k = 0; k <= 20; k++) {
+    const x = way[i - 1][0] + (way[i][0] - way[i - 1][0]) * k / 20, z = way[i - 1][1] + (way[i][1] - way[i - 1][1]) * k / 20;
+    assert.ok(!level.fields.some((f) => x > f.min[0] - 0.4 && x < f.max[0] + 0.4 && z > f.min[2] - 0.4 && z < f.max[2] + 0.4 && f.min[1] < -1), `field on the cell's way at ${x},${z}`);
   }
+});
+
+// up on the ledge east of its EF, with a free cell beside you (R3 is out of range from here)
+const onLedge = () => controls({...level, spawn: {...level.spawn, position: [-10, 2, -31], yaw: Math.PI / 2}, cell: {...level.cell, position: [-11, 2.3, -30.2], stocked: false}});
+
+test('lockdown: the ledge EF destroys a carried cell, and a new one comes down in the lab', () => {
+  const c = onLedge();
+  c.tick({}, 30);
+  assert.ok(c.aim(c.sim.snapshot().cell.position, {usePressed: true}).held);
+  c.walk(-14, -31); // west, across the field
+  assert.equal(c.sim.snapshot().held, false);
+  assert.equal(kinds(c.events, 'dissolve').filter((e) => e.reason === 'field').length, 1, 'destroyed in the field');
+  c.tick({}, 400);
+  const fresh = c.sim.snapshot().cell.position;
+  assert.ok(Math.hypot(fresh[0] - level.dispenser.position[0], fresh[2] - level.dispenser.position[2]) < 0.6, 'redelivered at the lab dispenser');
+});
+
+test('lockdown: no shot from the ledge east of the EF reaches M or K', () => {
+  const c = onLedge();
+  for (const [x, z] of [[-10, -31], [-11.5, -36], [-11.5, -27.5]]) {
+    c.walk(x, z);
+    for (const id of ['M', 'K']) c.aim(H[id].center, {fireSlot: 0});
+    assert.deepEqual(c.sim.snapshot().slots, [null, null], `from ${x},${z}`);
+  }
+  assert.ok(kinds(c.events, 'shot').every((e) => e.field === 'field.ledge'), 'every shot ended on the field');
+});
+
+test('lockdown: R1 carried into the neck EF is fried, down for good', () => {
+  const c = controls({...level, spawn: {...level.spawn, position: [9.5, -2, 29], yaw: 0}}); // behind R1
+  c.walk(8.4, 32.6);
+  assert.equal(c.aim(middle(unit(c, 'R1')), {usePressed: true}).holding, 'R1');
+  c.tick({}, 20);
+  c.walk(9.5, 25.5);
+  c.walk(9.5, 22.5);
+  assert.ok(!unit(c, 'R1').alive && unit(c, 'R1').knocked, 'fried');
+  assert.equal(c.events.find((e) => e.kind === 'robotDown' && e.sourceId === 'R1')?.cause, 'field');
 });
 
 test('lockdown: no seam between spaces shows the void (every boundary is walled, glazed or opens into a space)', () => {

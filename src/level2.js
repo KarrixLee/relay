@@ -208,5 +208,15 @@ export const level = {
   dispenser: { id: 'dispenser', position: [-1.2, 3, 6.2], radius: 0.45, top: 10 },
   // Pedestal push button. position = top centre of the cap; pressed with E within reach and clear sight.
   button: { id: 'button', position: [-1.4, 1.0, 9.2], radius: 0.16, reach: 1.8 },
+  // Cell pad across the pit, on the landing: carry the cell over on the speed strip. A cell resting
+  // on it opens the shutter over B (and the exit door wants it too: power needs every source).
+  // trail = the dots from the pad to the shutter: runs of [x, y, z] waypoints on a surface (n).
+  pad: { id: 'pad', position: [-6.5, 0, -12.3], radius: 0.6 }, // west end: left as you land
+  // hiddenFrom: walls hide the pad, its dots and the shutter from the arrival corridor (eye in this
+  // box), so they are not drawn there (spawn is the chamber's busiest view)
+  shutter: { id: 'shutter.B', host: 'B', hiddenFrom: { min: [-2.5, -3, 14], max: [2.5, 10, 25] }, trail: [
+    { n: [0, 1, 0], path: [[-7.45, 0, -12.3], [-9.55, 0, -12.3]] },
+    { n: [1, 0, 0], path: [[-10, 0.45, -12.1], [-10, 3.85, -9.95]] },
+  ] },
   door: { id: 'door', position: [0, 2.2, -20.25], width: 2, height: 3, depth: 0.5, leafDepth: 0.12, normal: [0, 0, 1] },
 };

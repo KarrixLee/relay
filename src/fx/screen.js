@@ -46,6 +46,7 @@ const CSS = (low) => `
 .sfx .heat{background:radial-gradient(ellipse 130% 75% at 50% 112%,rgba(255,170,80,.6) 0,rgba(235,60,25,.38) 40%,transparent 72%),radial-gradient(ellipse at 50% 45%,transparent 42%,rgba(50,0,6,.5) 78%,rgba(18,0,4,.92) 100%)}
 .sfx .pulse{background:radial-gradient(ellipse at 50% 50%,transparent 48%,rgba(255,40,24,.22) 76%,rgba(255,70,40,.6) 100%)}
 .sfx .charge{background:radial-gradient(ellipse at 50% 50%,transparent 48%,rgba(60,105,255,.32) 76%,rgba(125,170,255,.72) 100%);mix-blend-mode:screen}
+.sfx .ion{background:radial-gradient(ellipse at 50% 50%,transparent 50%,rgba(140,90,255,.28) 78%,rgba(175,125,255,.55) 100%);mix-blend-mode:screen}
 .sfx .grain{inset:-200px;mix-blend-mode:screen;background-size:192px 192px;image-rendering:pixelated;-webkit-mask-image:radial-gradient(ellipse at 50% 50%,transparent 38%,#000 80%);mask-image:radial-gradient(ellipse at 50% 50%,transparent 38%,#000 80%)}
 .sfx .coatB{inset:-3%;background:${lensPaint('43,98,255')}}
 .sfx .coatS{inset:-3%;background:${lensPaint('255,106,26')}}
@@ -67,7 +68,7 @@ const CSS = (low) => `
 .sfx .wipe{background:#000;box-shadow:0 -2px 0 #71f5e0,0 -10px 28px rgba(113,245,224,.55)}
 `;
 // Stacking order: the arc canvas goes in after `flash`, under the death layers.
-const LAYERS = ['coatB', 'coatS', 'heat', 'pulse', 'grain', 'charge', 'flash', 'zap', 'murk', 'bubbles', 'ripple', 'burn', 'shot', 'vignette', 'black', 'crt', 'scan', 'wipe'];
+const LAYERS = ['coatB', 'coatS', 'heat', 'pulse', 'grain', 'charge', 'ion', 'flash', 'zap', 'murk', 'bubbles', 'ripple', 'burn', 'shot', 'vignette', 'black', 'crt', 'scan', 'wipe'];
 
 // Colour split for the game canvas on glitch ticks: red one way, green/blue the other.
 const TEAR_SVG = `<filter id="sfx-tear" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB">
@@ -143,6 +144,8 @@ export function createScreenEffects({ low = false, reducedMotion } = {}) {
 
   // transition: phase 0 idle, 1 die, 2 hold, 3 fade
   let phase = 0, t = 0, cause = 'pit', clock = 0, heat = 0;
+  // crossing an ion field (EF): a faint violet rim and a tiny quick shake, so the reset is felt
+  let ion = 0, ionT = 9, ionDir = 1;
   // paint over the lens: each drench tops up `coat`; `lens` eases toward it (in over ~0.4 s, out over ~4 s)
   const coat = { bounce: 0, speed: 0 }, lens = { bounce: 0, speed: 0 };
   const fromP = [0, 0, 0], fromQ = [0, 0, 0, 1];
@@ -411,6 +414,7 @@ export function createScreenEffects({ low = false, reducedMotion } = {}) {
         const kind = events[i].kind;
         if (kind === 'fall' || kind === 'burned' || kind === 'shocked') start(events[i]);
         else if (kind === 'drenched') { const c = events[i].coat; coat[c] = Math.min(1, coat[c] + 0.2); }
+        else if (kind === 'fieldCleared') { ion = 1; ionT = 0; ionDir = Math.random() < 0.5 ? -1 : 1; }
       }
       if (phase === 1 && t >= dieTime()) { phase = 2; t -= dieTime(); }
       if (phase === 2 && t >= HOLD) { phase = 3; t -= HOLD; }
@@ -431,11 +435,18 @@ export function createScreenEffects({ low = false, reducedMotion } = {}) {
       else if (camera && motion && heat > 0.01) jitter(camera);
       overlays(k);
       paintLens(dt);
+      ion *= Math.exp(-dt / 0.35); if (ion < 0.01) ion = 0;
+      put(L.ion, phase ? 0 : 0.55 * ion);
+      ionT += dt;
+      if (camera && motion && !phase && ionT < 0.3) { // a damped buzz, under a degree
+        const a = 0.01 * Math.exp(-ionT / 0.07) * Math.sin(ionT * 75);
+        camera.rotateZ(a * ionDir); camera.rotateX(0.4 * a); camera.updateMatrixWorld();
+      }
       out.holding = phase === 1 || phase === 2;
       return out;
     },
     reset() {
-      phase = 0; t = 0; heat = 0; out.holding = false; coat.bounce = coat.speed = lens.bounce = lens.speed = 0;
+      phase = 0; t = 0; heat = 0; ion = 0; ionT = 9; out.holding = false; coat.bounce = coat.speed = lens.bounce = lens.speed = 0;
       electric(0, 0, false, null);
       for (const name of LAYERS) put(L[name], 0);
     },

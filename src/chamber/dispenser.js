@@ -254,7 +254,7 @@ export function createDispenser(level, opts = {}) {
     [dx - half, dz - half, dx + half, dz - half], [dx - half, dz + half, dx + half, dz + half],
     [dx - half, dz - half, dx - half, dz + half], [dx + half, dz - half, dx + half, dz + half],
   ];
-  const floorY = 0;
+  const floorY = ped.min[1]; // the floor the pedestal stands on (chamber 3's lab is at -2)
   const bar = (w, h, [x0, z0, x1, z1]) => box(Math.abs(x1 - x0) + w, h, Math.abs(z1 - z0) + w, (x0 + x1) / 2, floorY, (z0 + z1) / 2);
   mesh(merged(runs.map((r) => bar(0.07, 0.002, r))), inset, 'link.inset', link, false).receiveShadow = true;
   mesh(merged(runs.map((r) => bar(0.032, 0.004, r))), status, 'link.lights', link, false);

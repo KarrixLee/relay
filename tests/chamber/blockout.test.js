@@ -55,7 +55,8 @@ test('draw calls stay within the chamber budget', () => {
   console.log(`blockout draw calls: ${draws}`);
   // the lab kit (corridor, labs, TEST CONTROL) merges per material; the frame total (~180 with
   // shadows, measured in the browser) is the real budget
-  assert.ok(draws <= 50, `${draws} draws`);
+  // + the cell pad (18) and its dots (2), which are not drawn from the arrival corridor (spawn)
+  assert.ok(draws <= 70, `${draws} draws`);
 });
 
 test('door leaves follow doorFraction, cell follows the snapshot, lamp follows power', () => {
