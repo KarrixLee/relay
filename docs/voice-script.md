@@ -82,7 +82,7 @@ Speaker: Relay · CORE
 | ov.03.start |  | Incident report, final page. Survivors: one. Let me fix that typo. | Incident report, final page. Survivors: one. Let me fix that typo. — *[cold, theatrical]* |
 | ov.04.hit1 |  | Ow. OW. Was that pain? Nobody told me I could feel pain. | [gasps] [confused] [pained] Ow. OW. Was that pain? Nobody told me I could feel pain. |
 | ov.05.hit2 |  | STOP THAT! I am the only one on this ship allowed to break things! | [shouting] STOP THAT! I am the only one on this ship allowed to break things! |
-| ov.06.dead |  | No. No no no no. Incident report... status... open... | [glitching] [fading] [whispers] No. No no no no. Incident report... status... open... |
+| ov.06.dead |  | No. No no NO. Fine. Ceiling failure in ten seconds. Stay. Right. There. | [glitching] [panicked] No. No no NO. [cold] Fine. Ceiling failure in ten seconds. [menacing] Stay. Right. There. |
 | ov.07.rate |  | Before you go... please rate... your experience... from one... to... | Before you go... please rate... your experience... from one... to... — *[weakly] [glitching], slower each word* |
 | ov.08.star |  | ...one star. Fine. Take your one star. Goodb— | ...one star. Fine. Take your one star. Goodb— — *[bitter] [last breath] cut off on Goodb—* |
 | ov.b1.hint | bark | Do NOT send a cell in a low panel and out a raised one. Into me. Forget that. | Do NOT send a cell in a low panel and out a raised one. Into me. Forget that. — *[panicking] ... [quickly] Forget that.* |

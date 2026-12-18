@@ -108,7 +108,7 @@ export const STORY = {
       { id: 'ov.03.start', cut: true, cue: (s) => !!s.boss && s.boss.phase !== 'idle', text: 'Incident report, final page. Survivors: one. Let me fix that typo.' },
       { id: 'ov.04.hit1', cut: true, cue: (s) => s.boss?.hp <= 2, text: 'Ow. OW. Was that pain? Nobody told me I could feel pain.' },
       { id: 'ov.05.hit2', cut: true, cue: (s) => s.boss?.hp <= 1, text: 'STOP THAT! I am the only one on this ship allowed to break things!' },
-      { id: 'ov.06.dead', cut: true, cue: (s) => s.boss?.hp === 0, text: 'No. No no no no. Incident report... status... open...' },
+      { id: 'ov.06.dead', cut: true, cue: (s) => s.boss?.hp === 0, text: 'No. No no NO. Fine. Ceiling failure in ten seconds. Stay. Right. There.' },
       { id: 'ov.07.rate', cue: () => true, text: 'Before you go... please rate... your experience... from one... to...' },
       { id: 'ov.08.star', cue: (s) => s.won, text: '...one star. Fine. Take your one star. Goodb—' },
     ],

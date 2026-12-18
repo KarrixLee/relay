@@ -23,11 +23,11 @@ test('the sun shafts start at the west breach and come down inside the arena', (
   assert.ok(box.min.y < .5 && box.max.y > 9, `${box.min.y} ${box.max.y}`);
 });
 
-test('the core dying shatters the dome, rains shards to the deck, turns the lights red, and a restart undoes it', () => {
+test('the core dying shatters the dome, rains shards and the ceiling, turns the lights red, and a restart undoes it', () => {
   const {root, sun, start, glass, cine} = rig();
   assert.equal(glass.material.type, 'ShaderMaterial');
   const shards = root.getObjectByName('overload.cine.shards');
-  const alive = {boss: {phase: 'recharge'}}, dead = {boss: {phase: 'dead'}};
+  const alive = {boss: {phase: 'recharge', escape: null}}, dead = {boss: {phase: 'dead', escape: 5}, player: {position: [-6, 0, 6]}};
   cine.update(alive, [], 1 / 60);
   assert.equal(shards.visible, false);
   cine.update(dead, [{kind: 'bossHit', hp: 0}], 1 / 60);
@@ -40,11 +40,23 @@ test('the core dying shatters the dome, rains shards to the deck, turns the ligh
     assert.ok(Math.abs(p.y - .012) < 1e-6, `shard ${i} at ${p.y}`);
   }
   assert.ok(start.color.r > start.color.b * 3, 'start light is red');
-  assert.ok(start.userData.base > 48 && sun.intensity < 2);
+  assert.ok(sun.intensity < 2);
+  // The ceiling comes down: pieces rest on the deck, never on the player or the run to the exit.
+  const collapse = root.getObjectByName('overload.cine.collapse');
+  let landed = 0;
+  for (const mesh of collapse.children.filter(o => o.isInstancedMesh)) for (let i = 0; i < mesh.count; i++) {
+    mesh.getMatrixAt(i, m);
+    p.setFromMatrixPosition(m);
+    if (m.elements[0] === 0 && m.elements[1] === 0 && m.elements[2] === 0) continue;
+    if (p.y < 1) landed++;
+    assert.ok(Math.hypot(p.x + 6, p.z - 6) > 2.3, `piece ${i} landed on the player`);
+  }
+  assert.ok(landed > 10, `${landed} pieces down`);
   cine.update(alive, [], 1 / 60);
   assert.equal(glass.material.uniforms.shatter.value, 0);
   assert.equal(shards.visible, false);
-  assert.equal(start.userData.base, 48);
+  assert.equal(start.intensity, 48);
+  assert.ok(Math.abs(start.color.r - start.color.b) < .15, 'start light back to white');
   assert.equal(sun.intensity, 2);
   cine.dispose();
   assert.equal(root.getObjectByName('overload.cine.shafts'), undefined);
