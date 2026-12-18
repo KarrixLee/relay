@@ -1,6 +1,7 @@
-// Chamber 3, Lockdown: the ship's security units have gone hostile. Same schema as src/level2.js,
-// plus robots (security units: sight cone, lock-on, electric bolts; src/sim/security.js) and
-// checkpoints (where a death puts you back once you have reached them).
+// Chamber 3, Lockdown: the ship's security robots have gone hostile. Same schema as src/level2.js,
+// plus robots (floor-standing, gyro-balanced security units: sight cone, lock-on, electric bolts;
+// src/sim/security.js) that can be picked up, carried and thrown like the cell, and once knocked
+// over never stand again, and checkpoints (where a death puts you back once you have reached them).
 // Deeper into the wreck than Breach: a balcony floor fallen into the hall below, a collapsed ceiling
 // bay, dead light runs, and the units that were meant to keep the deck safe shooting at anyone.
 //
@@ -8,38 +9,43 @@
 // three levels: an S, never a box.
 //
 //   z -42          [exit vestibule]
-//   z -38   +--DAIS(4.4)--R3--K---[door]:|-------+H        ATRIUM, upper LEDGE (2): the exit; the pad
-//          M| pad  |             ion field ':'  |         up on the DAIS; R3 on the north wall,
-//           |------+  LEDGE (2)                 |         looking south over everything
+//   z -38   +--DAIS(4.4)------K---[door]:|-------+H        ATRIUM, upper LEDGE (2): the exit; the pad
+//          M| pad  |   R3 (on the lip,  ':'      |         up on the DAIS; R3 stands on the ledge
+//           |------+   facing south) ion field   |         back from its lip, watching the floor
 //   z -26   +=========G=========ledge face=====+  <- dead ground under the lip: R3 can't see in
-//           | ATRIUM floor (-2)               [  entry from the gauntlet (z -22..-18)
+//           | ATRIUM floor (-2)               [: entry from the gauntlet (z -22..-18), a field
 //   z -11  E<~~~~~~~~~~~~~~~ beam ~~~~~~~~~ [emitter      | GAUNTLET (-2), x -8.5..-4.5
-//   z -8    +-------------F (high)------------+           | R2 on the ceiling at z -10,
-//          x -33                            x -9          |   looking south down the gauntlet
+//   z -8    +-------------F (mid)-------------+           | R2 on the floor at z -12,
+//          x -33                            x -9          |   facing south down the gauntlet
 //                                                         |
-//   z 6                                   +---door-------+-----------------------------+
+//   z 6                                   +--:door-------+-----------------------------+
 //                                         |  CELL LAB (-2)   button  dispenser         |
 //   z 17.5                                +------------------------------+ neck +------+
-//   z 24    +---------------------------------------------------------- +      +------+
-//           | SENTRY HALL (-2)     slab        crates        pillar   R1 (east wall,    |
-//           |   (the collapsed ceiling bay and wreckage are cover)         looking west)|
+//   z 24    +---------------------------------------------------------- +  :   +------+
+//           | SENTRY HALL (-2)     slab        crates   column            R1 (on the   |
+//           |   (the collapsed ceiling bay and wreckage are cover)      floor, facing west)
 //   z 41.6  |POCKET+=====glass=====+ board                                             |
-//           | (-2) |  OBS (0)      |  <- balcony; its west floor fell into the pocket   |
-//   z 50    +------+-----+  +------+----------------------------------------------------+
+//           | (-2) |  OBS (0)  R0  |  <- balcony; its west floor fell into the pocket   |
+//   z 50    +------+-----+ :+------+----------------------------------------------------+
 //                        |  | ARRIVAL corridor (0), spawn
 //   z 60                 +--+  (sealed bulkhead)
 //          x -10    -2   2   6                                                     x 12
+//   ':' = an ion field: one across every doorway between spaces, one across the ledge.
 //
 // The lesson order, one idea at a time, each a new way past a unit:
-//  1 OBS: the first unit seen through glass (glass blocks sight and bolts), the board beside it.
+//  1 OBS: the first live unit seen through glass (glass blocks sight and bolts), the board beside
+//    it; a dead one (R0) lies on the balcony: pick it up, carry it, throw it (E), no risk.
 //  2 SENTRY HALL: drop through the collapsed floor; R1 sweeps the hall: move cover to cover while
-//    it looks away. It locks on (amber to red, 0.7 s) before it fires: break sight and it gives up.
+//    it looks away (it locks on, amber to red over 1.1 s, before it fires: break sight and it
+//    gives up), round behind it where it is blind, pick it up and throw it down: it can't get up.
 //  3 CELL LAB: the button lets the cell down. GAUNTLET: R2 watches a corridor with no cover; carry
-//    the cell and keep it between you and its eye (the cell blocks sight and bolts), walk under it.
-//  4 ATRIUM: from the dead ground under the ledge, link E (in the beam) and F (high on the south
-//    wall, aimed at R3): the beam burns R3 out. Then link G (ledge face) and H (ledge wall) and carry
-//    the cell up. 5 LEDGE: the ion field west of H closes every portal that crosses it with you;
-//    link K (north wall) and M (over the dais) to reach the pad, set the cell on it, exit.
+//    the cell and keep it between you and its slit (the cell blocks sight and bolts), walk up and
+//    throw the cell into it: knocked over. Take the cell back.
+//  4 ATRIUM: from the dead ground under the ledge, link E (in the beam) and F (on the south wall,
+//    level with R3): the beam burns R3 out (or climb behind it and throw it off). Then link G
+//    (ledge face) and H (ledge wall) and carry the cell up. 5 LEDGE: the ion field west of H closes
+//    every portal that crosses it with you; link K (north wall) and M (over the dais) to reach the
+//    pad, set the cell on it, exit. No step needs a link to survive a doorway field.
 
 const box = (id, surface, min, max, extra) => ({ id, surface, min, max, ...extra });
 const kit = (id, surface, min, max, extra) => ({ id, surface, min, max, kit: true, ...extra });
@@ -81,6 +87,7 @@ export const level = {
     box('wall.hall.w', 'wall', [-10.5, -3, 23.5], [-10, 6.5, 50.5]),
     box('wall.hall.e', 'wall', [12, -3, 23.5], [12.5, 6.5, 41.6]),
     box('wall.hall.s', 'wall', [6, -3, 41.2], [12.5, 6, 41.6]),
+    box('wall.hall.s.low', 'wall', [-6, -2, 41.2], [6, 0, 41.6]), // under the balcony: no slot to the void
     box('wall.hall.n.w', 'wall', [-10.5, -3, 23.5], [8, 6.5, 24]),
     box('wall.hall.n.e', 'wall', [11, -3, 23.5], [12.5, 6.5, 24]),
     box('wall.hall.n.head', 'wall', [8, 1.4, 23.5], [11, 6.5, 24]),
@@ -97,16 +104,17 @@ export const level = {
 
     // ---- NECK (-2): x 8..11, z 17.5..23.5, the dog-leg into the lab ----
     box('deck.neck', 'deck', [8, -3, 17.5], [11, -2, 23.5]),
-    box('wall.neck.w', 'wall', [7.5, -2, 17.5], [8, 1.4, 23.5]),
-    box('wall.neck.e', 'wall', [11, -2, 17.5], [11.5, 1.4, 23.5]),
-    box('ceiling.neck', 'ceiling', [7.5, 1.4, 17.5], [11.5, 1.8, 23.5]),
+    box('wall.neck.w', 'wall', [7.5, -2, 18], [8, 1.4, 23.5]),
+    box('wall.neck.e', 'wall', [11, -2, 18], [11.5, 1.4, 23.5]),
+    box('ceiling.neck', 'ceiling', [7.5, 1.4, 18], [11.5, 1.8, 23.5]),
 
     // ---- CELL LAB (-2): x -4..12, z 6..17.5, ceiling 2 ----
     box('deck.lab', 'deck', [-4, -3, 6], [12, -2, 17.5]),
     box('wall.lab.n.w', 'wall', [-4.5, -2, 17.5], [8, 2, 18]),
     box('wall.lab.n.e', 'wall', [11, -2, 17.5], [12.5, 2, 18]),
+    box('wall.lab.n.head', 'wall', [8, 1.4, 17.5], [11, 2, 18]), // over the neck: no slot to the void
     box('wall.lab.e', 'wall', [12, -2, 5.5], [12.5, 2, 18]),
-    box('wall.lab.s', 'wall', [-4.5, -2, 5.5], [12.5, 2, 6]),
+    box('wall.lab.s', 'wall', [-4, -2, 5.5], [12.5, 2, 6]),
     // shared with the gauntlet: a doorway at z 8..10.5
     box('wall.lab.w.s', 'wall', [-4.5, -2, 10.5], [-4, 2, 18]),
     box('wall.gauntlet.e', 'wall', [-4.5, -2, -22.5], [-4, 2, 8]),
@@ -118,9 +126,9 @@ export const level = {
     // ---- GAUNTLET (-2): x -8.5..-4.5, z -22..10.5, ceiling 2; R2 hangs at z -10 ----
     box('deck.gauntlet', 'deck', [-8.5, -3, -22], [-4.5, -2, 10.5]),
     box('wall.gauntlet.w', 'wall', [-9, -2, -7.5], [-8.5, 2, 11]),
-    box('wall.gauntlet.s', 'wall', [-9, -2, 10.5], [-4, 2, 11]),
-    box('wall.gauntlet.n', 'wall', [-9, -2, -22.5], [-4, 2, -22]),
-    box('ceiling.gauntlet', 'ceiling', [-9, 2, -22.5], [-4, 2.4, 11]),
+    box('wall.gauntlet.s', 'wall', [-9, -2, 10.5], [-4.5, 2, 11]),
+    box('wall.gauntlet.n', 'wall', [-8.5, -2, -22.5], [-4, 2, -22]),
+    box('ceiling.gauntlet', 'ceiling', [-8.5, 2, -22.5], [-4, 2.4, 11]),
 
     // ---- ATRIUM (-2 floor, 2 ledge): x -33..-9, z -38..-8, ceiling 10 ----
     box('deck.atrium', 'deck', [-33, -3, -26], [-9, -2, -8]),
@@ -140,19 +148,19 @@ export const level = {
     box('wall.atrium.w.s', 'wall', [-33.5, -3, -9.8], [-33, 10.5, -7.5]),
     box('wall.atrium.w.e', 'wall', [-33.5, 0.8, -12.2], [-33, 10.5, -9.8]),
     box('panel.E', 'trim', [-34, -2, -12.2], [-32.8, 0.8, -9.8]),
-    // south wall, cut round F (high, square on to R3)
+    // south wall, cut round F (level with R3 up on the ledge)
     box('wall.atrium.s.w', 'wall', [-33.5, -3, -8], [-25.2, 10.5, -7.5]),
     box('wall.atrium.s.e', 'wall', [-22.8, -3, -8], [-8.5, 10.5, -7.5]),
-    box('wall.atrium.s.low', 'wall', [-25.2, -3, -8], [-22.8, 3.8, -7.5]),
-    box('wall.atrium.s.high', 'wall', [-25.2, 6.6, -8], [-22.8, 10.5, -7.5]),
-    box('panel.F', 'trim', [-25.2, 3.8, -8.2], [-22.8, 6.6, -7.2]),
+    box('wall.atrium.s.low', 'wall', [-25.2, -3, -8], [-22.8, 1.8, -7.5]),
+    box('wall.atrium.s.high', 'wall', [-25.2, 4.6, -8], [-22.8, 10.5, -7.5]),
+    box('panel.F', 'trim', [-25.2, 1.8, -8.2], [-22.8, 4.6, -7.2]),
     // east wall: the gauntlet's west wall below, cut for the entry (z -22..-18) and round H
     box('wall.atrium.e.n', 'wall', [-9, -3, -38.5], [-8.5, 10.5, -33.2]),
     box('wall.atrium.e.hl', 'wall', [-9, -3, -33.2], [-8.5, 2, -30.8]),
     box('wall.atrium.e.hh', 'wall', [-9, 4.8, -33.2], [-8.5, 10.5, -30.8]),
     box('wall.atrium.e.m', 'wall', [-9, -3, -30.8], [-8.5, 10.5, -22]),
     box('wall.atrium.e.head', 'wall', [-9, 1.5, -22], [-8.5, 10.5, -18]),
-    box('wall.atrium.e.s', 'wall', [-9, -3, -18], [-8.5, 10.5, -7.5]),
+    box('wall.atrium.e.s', 'wall', [-9, -3, -18], [-8.5, 10.5, -8]),
     box('panel.H', 'trim', [-9.2, 2, -33.2], [-8.2, 4.8, -30.8]),
     // north wall with the exit door (x -15..-13)
     box('wall.atrium.n.w', 'wall', [-33.5, -2, -38.5], [-20.2, 10.5, -38]),
@@ -175,8 +183,8 @@ export const level = {
   hosts: [
     // the beam (hip height) runs west across the atrium's south end into E
     { id: 'E', solid: 'panel.E', center: [-32.8, -0.6, -11], right: [0, 0, -1], up: [0, 1, 0], normal: [1, 0, 0], width: 2.4, height: 2.8 },
-    // high on the south wall, square on to R3: a beam out of F runs the length of the atrium into it
-    { id: 'F', solid: 'panel.F', center: [-24, 5.2, -8.2], right: [-1, 0, 0], up: [0, 1, 0], normal: [0, 0, -1], width: 2.4, height: 2.8 },
+    // on the south wall, square on to R3: a beam out of F runs north over the floor into it
+    { id: 'F', solid: 'panel.F', center: [-24, 3.2, -8.2], right: [-1, 0, 0], up: [0, 1, 0], normal: [0, 0, -1], width: 2.4, height: 2.8 },
     // the climb: G low in the ledge face, H on the east wall up on the ledge
     { id: 'G', solid: 'panel.G', center: [-15, -0.6, -26], right: [1, 0, 0], up: [0, 1, 0], normal: [0, 0, 1], width: 2.4, height: 2.8 },
     { id: 'H', solid: 'panel.H', center: [-9.2, 3.4, -32], right: [0, 0, 1], up: [0, 1, 0], normal: [-1, 0, 0], width: 2.4, height: 2.8 },
@@ -187,16 +195,27 @@ export const level = {
   triggers: [
     { id: 'exit', kind: 'exit', min: [-15, 2, -42], max: [-13, 4, -40] },
   ],
-  // Ion fields (src/sim/index.js): a body crossing one closes both portals. Cells, shots, beams
-  // and paint pass. This one spans the ledge just west of H, so the climb's link is gone after it.
-  fields: [{ id: 'field.ledge', min: [-12.6, 2, -38], max: [-12.2, 6.2, -26] }],
+  // Ion fields (src/sim/index.js): the player crossing one closes both portals. Cells, robots,
+  // shots, beams and paint pass. One fills every doorway between spaces (no step needs a link to
+  // survive one); the ledge's spans it just west of H, so the climb's link is gone after it.
+  fields: [
+    { id: 'field.corridor', min: [-2, 0, 50.1], max: [2, 3.8, 50.4] },
+    { id: 'field.neck', min: [8, -2, 23.6], max: [11, 1.4, 23.9] },
+    { id: 'field.lab', min: [-4.4, -2, 8], max: [-4.1, 1, 10.5] },
+    { id: 'field.gauntlet', min: [-8.9, -2, -22], max: [-8.6, 1.5, -18] },
+    { id: 'field.ledge', min: [-12.6, 2, -38], max: [-12.2, 6.2, -26] },
+  ],
   emitters: [{ id: 'emitter', position: [-9.05, -1.15, -11], direction: [-1, 0, 0] }],
-  // Security units (src/sim/security.js). position = the sensor (pivot); yaw as the player's
-  // (0 faces -z); pitch < 0 looks down; arc = sweep half-range about yaw; fov = sight half-angle.
+  // Security robots (src/sim/security.js), bodies in the sim. position = the floor point it stands
+  // on; yaw as the player's (0 faces -z); pitch < 0 looks down; arc = the head's sweep half-range
+  // about the body's heading; fov = sight half-angle; down: starts knocked over (dead).
   robots: [
-    { id: 'R1', mount: 'wall', position: [11.1, 3.2, 31], yaw: T / 2, pitch: -0.22, arc: 0.75, period: 7, phase: 0, fov: 0.42, range: 30 },
-    { id: 'R2', mount: 'ceiling', position: [-6.5, 1.25, -10], yaw: T, pitch: -0.1, arc: 0.3, period: 5, phase: 1.3, fov: 0.42, range: 24 },
-    { id: 'R3', mount: 'wall', position: [-24, 4.65, -37.1], yaw: T, pitch: -0.3, arc: 0.85, period: 8, phase: 0.6, fov: 0.42, range: 36 },
+    { id: 'R0', position: [3.6, 0, 46.6], yaw: 2.2, pitch: 0, arc: 0, period: 6, phase: 0, fov: 0.42, range: 0, down: true },
+    { id: 'R1', position: [6.5, -2, 33.5], yaw: T / 2, pitch: -0.04, arc: 0.75, period: 9, phase: 0, fov: 0.42, range: 30 },
+    { id: 'R2', position: [-6.5, -2, -12], yaw: T, pitch: -0.02, arc: 0.3, period: 5, phase: 1.3, fov: 0.42, range: 24 },
+    // back from the lip, so the floor under it is dead ground; short-sighted: the laser's end of
+    // the floor is out of its range
+    { id: 'R3', position: [-24, 2, -28], yaw: T, pitch: -0.3, arc: 0.85, period: 8, phase: 0.6, fov: 0.42, range: 12.5 },
   ],
   // Reaching a box moves where a death puts you back (position = feet, yaw as the player's).
   checkpoints: [
@@ -207,7 +226,7 @@ export const level = {
   spaces: [
     { id: 'corridor', min: [-2, 0, 50], max: [2, 3.8, 60], guide: 0.5 },
     { id: 'obs', min: [-10, 0, 41.6], max: [6, 4.6, 50] },
-    { id: 'pocket', min: [-10, -2, 41.6], max: [-6, 0, 46.5] },
+    { id: 'pocket', min: [-10, -2, 41.2], max: [-6, 0, 46.5] },
     { id: 'hall', min: [-10, -2, 24], max: [12, 6, 41.2] },
     { id: 'neck', min: [8, -2, 17.5], max: [11, 1.4, 23.5], guide: 0.5 },
     { id: 'lab', min: [-4, -2, 6], max: [12, 2, 17.5] },
@@ -229,7 +248,8 @@ export const level = {
   // the lab to the button and the gauntlet, the atrium's dead ground to G.
   guide: [
     [[0, 0, 52], [0, 0, 47.5], [-5.4, 0, 47.5], [-5.4, 0, 46.8]],
-    [[-8, -2, 43], [-8, -2, 38], [-7, -2, 33], [0.5, -2, 29], [6, -2, 25.3], [9.5, -2, 24.3], [9.5, -2, 19]],
+    [[-8, -2, 43], [-8, -2, 38], [-7, -2, 33], [0.5, -2, 29], [5.5, -2, 26.2], [8.4, -2, 28], [8.4, -2, 32.2]],
+    [[9.5, -2, 25.5], [9.5, -2, 24.3], [9.5, -2, 19]],
     [[9.5, -2, 17], [6.6, -2, 13.2], [-2.5, -2, 9.2], [-6.5, -2, 9.2], [-6.5, -2, 6]],
     [[-6.5, -2, -16], [-6.5, -2, -20], [-11, -2, -20], [-15, -2, -21], [-15, -2, -24.6]],
   ],

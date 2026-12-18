@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { createScreenEffects, DIE, BURN, HOLD, FADE } from '../../src/fx/screen.js';
+import { createScreenEffects, DIE, BURN, SHOT, HOLD, FADE } from '../../src/fx/screen.js';
 
 const from = { position: [1, 2, 3], quaternion: [0, 0.38268, 0, 0.92388] };
 const fall = (cause = 'water') => ({ kind: 'fall', position: [0, 0.9, 0], from, cause });
@@ -96,20 +96,21 @@ test('reduced motion: no shake, no camera motion, fades kept', () => {
   assert.ok(moving.camera.position.y < from.position[1] - 0.3, 'falls with motion on');
 });
 
-test('contact crackles: more arcs and harder jitter toward the limit, flashes capped at 3 a second', () => {
+test('contact crackles: the rim charges harder and jitter grows toward the limit, no bolts, flashes capped at 3 a second', () => {
   const sample = (contact) => {
     const { fx, camera, run } = setup();
-    let arcs = 0, shake = 0;
+    let arcs = 0, shake = 0, charge = 0;
     for (let i = 0; i < 120; i++) {
       run(1 / 60, { contact });
-      arcs += fx.stats().arcs;
+      arcs += fx.stats().arcs; charge += fx.stats().charge;
       shake = Math.max(shake, camera.quaternion.angleTo(new THREE.Quaternion()));
     }
-    return { arcs: arcs / 120, shake, flashes: fx.stats().flashes };
+    return { arcs, charge: charge / 120, shake, flashes: fx.stats().flashes };
   };
   const brush = sample(0.3), deep = sample(1.8);
-  assert.ok(brush.arcs > 0 && brush.arcs < 3, `brushing the beam stays light (${brush.arcs} arcs)`);
-  assert.ok(deep.arcs > 2 * brush.arcs, `near the limit (${deep.arcs} arcs)`);
+  assert.equal(brush.arcs + deep.arcs, 0, 'no drawn bolts while alive');
+  assert.ok(brush.charge > 0 && brush.charge < 0.2, `brushing the beam stays light (${brush.charge})`);
+  assert.ok(deep.charge > 2 * brush.charge, `near the limit (${deep.charge})`);
   assert.ok(brush.shake < 0.01 && deep.shake > 2 * brush.shake, `jitter ${brush.shake} → ${deep.shake} rad`);
   assert.ok(deep.flashes >= 1 && deep.flashes <= 6, `${deep.flashes} flashes in 2 s`);
 });
@@ -131,11 +132,11 @@ test('burned: convulses under arcs, burns out to white, then collapses to black'
   assert.equal(fx.stats().layers.black, 1);
 });
 
-test('reduced motion: contact keeps its colours and arcs but no flashes or tearing', () => {
+test('reduced motion: contact keeps its colours and charge but no flashes or tearing', () => {
   const { fx, camera, run } = setup({ reducedMotion: true });
   run(2, { contact: 1.8 });
   const s = fx.stats();
-  assert.ok(s.layers.heat > 0 && s.layers.pulse > 0 && s.arcs > 0);
+  assert.ok(s.layers.heat > 0 && s.layers.pulse > 0 && s.layers.charge > 0);
   assert.equal(s.flashes, 0);
   assert.equal(s.torn, false);
   assert.ok(camera.quaternion.equals(new THREE.Quaternion()));
@@ -155,7 +156,7 @@ test('paint drenching the player tints the lens in its coat colour, eases in, li
   assert.equal(fx.stats().layers.coatS, 0, 'gone after ~10 s');
 });
 
-test('security shock drives the electric edge with the meter; shot down plays the burned death', () => {
+test('security shock drives the electric edge with the meter; shot down is its own death, not the burn', () => {
   const { fx, step, run } = setup();
   run(0.5, { shock: 0.3 });
   const low = fx.stats().heat;
@@ -165,7 +166,9 @@ test('security shock drives the electric edge with the meter; shot down plays th
   assert.ok(high > 0.85, `three hits → ${high}`);
   run(2, { shock: 0 });
   assert.equal(fx.stats().heat, 0, 'cools off when the meter drains');
-  assert.equal(step([{ kind: 'shocked', position: [0, 0.9, 0], from }]).holding, true);
-  assert.equal(fx.stats().cause, 'burned');
-  assert.ok(run(BURN + HOLD + 0.05).holding === false);
+  assert.equal(step([{ kind: 'shocked', position: [0, 0.9, 0], from, by: 'R1' }]).holding, true);
+  assert.equal(fx.stats().cause, 'shot');
+  run(SHOT * 0.5);
+  assert.ok(fx.stats().layers.shot > 0.9 && !fx.stats().layers.burn && !fx.stats().layers.crt, 'cold grey-out, no burn-out');
+  assert.ok(run(SHOT + HOLD + 0.05).holding === false);
 });

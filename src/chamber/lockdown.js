@@ -208,23 +208,30 @@ function createSoot(level) {
   return { mesh, dispose() { tex.dispose(); mat.dispose(); geo.dispose(); } };
 }
 
-// ---------- the ion field: ribbed posts, rails, a striped threshold, arcs and haze ----------
+// ---------- ion fields: ribbed emitter posts, rails, a striped threshold, a shader curtain ----------
+// A field is a thin box; its long horizontal axis runs post to post. along(f) → that axis (0 x, 2 z).
+const along = (f) => (f.max[0] - f.min[0] > f.max[2] - f.min[2] ? 0 : 2);
+// Parts are built as if the field ran along z (posts at its z ends), then turned onto x if it runs that way.
 export function fieldParts(f) {
   const out = [];
-  const put = (role, g) => out.push([role, g]);
-  const x = (f.min[0] + f.max[0]) / 2, y0 = f.min[1], y1 = f.max[1];
-  const z0 = f.min[2] + 0.25, z1 = f.max[2] - 0.25;
+  const k = along(f), c = centre(f), len = f.max[k] - f.min[k];
+  const turn = k === 0 ? (g) => g.rotateY(Math.PI / 2).translate(c[0], 0, c[2]) : (g) => g.translate(c[0], 0, c[2]);
+  const put = (role, g) => out.push([role, turn(g)]);
+  const x = 0, y0 = f.min[1], y1 = f.max[1] - 0.1;
+  const z0 = -len / 2 + 0.25, z1 = len / 2 - 0.25;
   for (const z of [z0, z1]) {
     put('machine', new RoundedBoxGeometry(0.42, 0.18, 0.42, 2, 0.03).translate(x, y0 + 0.09, z));
     put('machine', new THREE.CylinderGeometry(0.11, 0.13, y1 - y0, 20).translate(x, (y0 + y1) / 2, z));
     for (let y = y0 + 0.35; y < y1 - 0.2; y += 0.16) put('coil', new THREE.TorusGeometry(0.135, 0.022, 6, 20).rotateX(Math.PI / 2).translate(x, y, z));
-    put('machine', new RoundedBoxGeometry(0.34, 0.22, 0.34, 2, 0.03).translate(x, y1 + 0.05, z));
+    // the emitter face: a dark slot down the post's inner side, where the curtain leaves it
+    put('seam', new THREE.BoxGeometry(0.06, y1 - y0 - 0.5, 0.03).translate(x, (y0 + y1) / 2, z + Math.sign(-z) * 0.14));
+    put('machine', new RoundedBoxGeometry(0.34, 0.22, 0.34, 2, 0.03).translate(x, y1 + 0.02, z));
     put('paint', new THREE.CylinderGeometry(0.14, 0.14, 0.08, 20).translate(x, y0 + 0.24, z));
   }
-  put('machine', new RoundedBoxGeometry(0.18, 0.16, z1 - z0, 2, 0.03).translate(x, y1 + 0.05, (z0 + z1) / 2));
-  put('coil', new THREE.BoxGeometry(0.05, 0.02, z1 - z0 - 0.2).translate(x, y1 - 0.04, (z0 + z1) / 2));
-  put('machine', new RoundedBoxGeometry(0.22, 0.06, z1 - z0, 2, 0.02).translate(x, y0 + 0.03, (z0 + z1) / 2));
-  put('coil', new THREE.BoxGeometry(0.05, 0.02, z1 - z0 - 0.2).translate(x, y0 + 0.065, (z0 + z1) / 2));
+  put('machine', new RoundedBoxGeometry(0.18, 0.12, z1 - z0, 2, 0.03).translate(x, y1 + 0.03, 0));
+  put('coil', new THREE.BoxGeometry(0.05, 0.02, z1 - z0 - 0.2).translate(x, y1 - 0.04, 0));
+  put('machine', new RoundedBoxGeometry(0.22, 0.06, z1 - z0, 2, 0.02).translate(x, y0 + 0.03, 0));
+  put('coil', new THREE.BoxGeometry(0.05, 0.02, z1 - z0 - 0.2).translate(x, y0 + 0.065, 0));
   for (let z = z0 - 0.2; z < z1 + 0.2; z += 0.4) for (const s of [-1, 1]) {
     put('paint', new THREE.BoxGeometry(0.34, 0.006, 0.2).rotateY(0.6 * s).translate(x + s * 0.32, y0 + 0.004, z));
     put('seam', new THREE.BoxGeometry(0.34, 0.005, 0.2).rotateY(0.6 * s).translate(x + s * 0.32, y0 + 0.003, z + 0.2));
@@ -232,86 +239,127 @@ export function fieldParts(f) {
   return out;
 }
 
-const HAZE_VERT = /* glsl */ `
-varying vec2 vUv;
-void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
-const HAZE_FRAG = /* glsl */ `
-uniform float uTime, uSurge, uCalm;
+// The curtain: dense fine filaments of current strung post to post, wavering, with a finer second
+// layer drifting through them (interference beats), broad bands sliding along, brightest at the
+// emitter posts and the rails, a soft edge-on glow, a few short arcs leaping out from the posts
+// (each fades in and out, never a hard flash), and a ripple and flare where something crosses it.
+// Every field shares the one material: per-field values live in uniform arrays, indexed by aField.
+const FIELD_VERT = /* glsl */ `
+attribute float aField;
+attribute vec2 aSize;
+varying vec2 vM, vSize;
+varying float vField;
+varying vec3 vN, vV;
+void main() {
+  vM = uv * aSize; vSize = aSize; vField = aField;
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz);
+  gl_Position = projectionMatrix * mv;
+}`;
+const FIELD_FRAG = /* glsl */ `
+uniform float uTime, uCalm;
 uniform vec3 uColor;
-varying vec2 vUv;
+uniform float uSurge[NF];
+uniform vec4 uHit[NF]; // xy: where something crosses (metres on the curtain), z: strength, w: age (s)
+varying vec2 vM, vSize;
+varying float vField;
+varying vec3 vN, vV;
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float noise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y); }
+float thread(float y, float sharp) {
+  float d = abs(fract(y) - 0.5) * 2.0; // 0 on the thread, 1 between
+  float w = fwidth(y) * 2.0;           // thinner than a pixel: fade to its average, no shimmer
+  return mix(pow(1.0 - d, sharp), 1.0 / (sharp + 1.0), smoothstep(0.25, 0.9, w));
+}
 void main() {
-  float t = uTime * mix(1.0, 0.25, uCalm);
-  // vertical ionised streaks drifting along, densest at the two rails
-  float n = noise(vec2(vUv.x * 18.0 + t * 0.6, vUv.y * 2.5 - t * 0.9)) * 0.6 + noise(vec2(vUv.x * 45.0 - t, vUv.y * 6.0)) * 0.4;
-  float rails = exp(-vUv.y * 9.0) + exp(-(1.0 - vUv.y) * 9.0);
-  float edge = smoothstep(0.0, 0.04, vUv.x) * smoothstep(0.0, 0.04, 1.0 - vUv.x);
-  float a = (0.035 + 0.05 * n * n + 0.07 * rails) * edge * (1.0 + 1.6 * uSurge);
-  gl_FragColor = vec4(uColor * a, 1.0);
+  int i = int(vField + 0.5);
+  float t = uTime * mix(1.0, 0.3, uCalm);
+  vec2 m = vM;
+  float post = min(m.x, vSize.x - m.x);         // metres to the nearer emitter post
+  float near = exp(-post * 1.8);
+  float warp = noise(vec2(m.x * 0.9 - t * 0.7, m.y * 1.3 + t * 0.2)) * 2.0 - 1.0;
+  float threads = thread(m.y * 7.0 + warp * 0.8 + 0.18 * sin(m.x * 2.1 + t * 1.6), 14.0)
+    + 0.55 * thread(m.y * 19.0 - warp * 1.3 + t * 0.8, 9.0);
+  float bands = 0.5 + 0.5 * sin(m.x * 2.7 - t * 1.9 + 1.3 * sin(m.y * 1.4 + t * 0.4)) * sin(m.x * 1.9 + t * 1.1);
+  float flow = smoothstep(0.75, 1.0, sin(m.x * 1.6 - t * 3.2 + m.y * 0.6)); // pulses running along
+  float rails = exp(-m.y * 7.0) + exp(-(vSize.y - m.y) * 7.0);
+  float edge = pow(1.0 - abs(dot(normalize(vN), normalize(vV))), 3.0);
+  // arcs: short jagged sparks out from one post or the other, at a new height each life
+  float arcs = 0.0;
+  for (int k = 0; k < 3; k++) {
+    float cyc = t * mix(1.1, 0.35, uCalm) + float(k) * 0.41 + float(i) * 0.67;
+    float id = floor(cyc), life = sin(3.14159 * fract(cyc));
+    float h = (0.12 + 0.76 * hash(vec2(id, float(k) + float(i) * 7.0))) * vSize.y;
+    float x = hash(vec2(id * 1.3, float(k))) > 0.5 ? m.x : vSize.x - m.x;
+    float reach = (0.2 + 0.3 * hash(vec2(id, 9.0 + float(k)))) * vSize.x;
+    float jag = (noise(vec2(x * 5.0, id * 3.1 + float(k))) - 0.5) * 0.4 + (noise(vec2(x * 16.0, id + float(k) * 5.0)) - 0.5) * 0.12;
+    float d = abs(m.y - h - jag * smoothstep(0.0, 0.3, x));
+    arcs += (exp(-d * 70.0) + 0.25 * exp(-d * 14.0)) * (1.0 - smoothstep(reach * 0.5, reach, x)) * life * life;
+  }
+  vec4 hit = uHit[i];
+  float dh = length(m - hit.xy);
+  float ripple = hit.z * exp(-dh * 2.2) * (0.35 + 0.65 * (0.5 + 0.5 * sin(dh * 20.0 - hit.w * 14.0)));
+  float surge = uSurge[i];
+  float a = 0.025 + 0.04 * bands
+    + threads * (0.05 + 0.16 * near) * (0.55 + 0.45 * bands + 0.6 * flow)
+    + 0.09 * rails + 0.12 * near + 0.08 * edge + 0.5 * ripple;
+  a *= smoothstep(0.0, 0.1, post) * (1.0 + 0.9 * surge);
+  vec3 c = uColor * a + mix(uColor, vec3(1.3, 1.2, 1.7), 0.6) * arcs * 0.9;
+  gl_FragColor = vec4(c, 1.0);
 }`;
 
-function createField(f, { calm }) {
-  const group = new THREE.Group();
-  group.name = `field.${f.id}`;
-  const x = (f.min[0] + f.max[0]) / 2, y0 = f.min[1] + 0.07, y1 = f.max[1] - 0.04, z0 = f.min[2] + 0.4, z1 = f.max[2] - 0.4;
-  const uniforms = { uTime: { value: 0 }, uSurge: { value: 0 }, uCalm: { value: calm ? 1 : 0 }, uColor: { value: FIELD.clone() } };
-  const hazeMat = new THREE.ShaderMaterial({ name: 'field.haze', uniforms, vertexShader: HAZE_VERT, fragmentShader: HAZE_FRAG, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
-  const haze = new THREE.Mesh(new THREE.PlaneGeometry(z1 - z0, y1 - y0).rotateY(Math.PI / 2).translate(x, (y0 + y1) / 2, (z0 + z1) / 2), hazeMat);
-  haze.name = 'field.haze';
-  haze.renderOrder = 5;
-  group.add(haze);
-  // arcs: vertical jagged ribbons that fade in and out (never a hard flash), a new path each life
-  const N = calm ? 2 : 5, SEG = 14;
-  const arcMat = new THREE.MeshBasicMaterial({ name: 'field.arc', color: FIELD.clone().multiplyScalar(0.9), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false, vertexColors: true });
-  const geo = new THREE.BufferGeometry();
-  const pos = new Float32Array(N * (SEG + 1) * 2 * 3), col = new Float32Array(N * (SEG + 1) * 2 * 3), idx = [];
-  for (let a = 0; a < N; a++) for (let i = 0; i < SEG; i++) { const b = a * (SEG + 1) * 2 + i * 2; idx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2); }
-  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  geo.setIndex(idx);
-  const arcs = new THREE.Mesh(geo, arcMat);
-  arcs.name = 'field.arcs';
-  arcs.frustumCulled = false;
-  group.add(arcs);
-  const rnd = rng(424242);
-  const life = Array.from({ length: N }, (_, i) => ({ t: -i * 0.13, len: 0.5, z: z0, seed: rnd() }));
-  const spawn = (l) => { l.t = 0; l.len = (calm ? 1.2 : 0.35) + rnd() * 0.4; l.z = z0 + rnd() * (z1 - z0); l.seed = rnd(); };
-  let surge = 0, t = 0;
-  function update(dt) {
+// One mesh per field (each filed under its zone), one material for all of them.
+function createFields(level, { calm }) {
+  const defs = level.fields ?? [];
+  const NF = Math.max(1, defs.length);
+  const uniforms = { uTime: { value: 0 }, uCalm: { value: calm ? 1 : 0 }, uColor: { value: FIELD.clone() },
+    uSurge: { value: new Array(NF).fill(0) }, uHit: { value: Array.from({ length: NF }, () => new THREE.Vector4(0, 0, 0, 99)) } };
+  const material = new THREE.ShaderMaterial({ name: 'field.curtain', uniforms, defines: { NF }, vertexShader: FIELD_VERT, fragmentShader: FIELD_FRAG,
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
+  const items = defs.map((f, i) => {
+    const k = along(f), c = centre(f), y0 = f.min[1] + 0.07, y1 = f.max[1] - 0.16;
+    const w = f.max[k] - f.min[k] - 0.5 - 0.28; // between the posts' inner faces
+    const g = new THREE.PlaneGeometry(w, y1 - y0);
+    if (k === 2) g.rotateY(Math.PI / 2);
+    g.translate(c[0], (y0 + y1) / 2, c[2]);
+    const n = g.attributes.position.count;
+    g.setAttribute('aField', new THREE.BufferAttribute(new Float32Array(n).fill(i), 1));
+    g.setAttribute('aSize', new THREE.BufferAttribute(new Float32Array(n * 2).map((_, j) => (j % 2 ? y1 - y0 : w)), 2));
+    const mesh = new THREE.Mesh(g, material);
+    mesh.name = `field.${f.id}`;
+    mesh.renderOrder = 5;
+    // where along the curtain (metres from its start) a world point is, and how high
+    const start = c[k] - w / 2 * (k === 2 ? -1 : 1);
+    const local = (p) => [k === 2 ? start - p[2] : p[0] - start, p[1] - y0];
+    return { def: f, mesh, local, surge: 0, hitAge: 99, strength: 0, hit: [0, 0] };
+  });
+  let t = 0;
+  // bodies: [{ position, half }] this frame; a body inside a field lights a ripple where it crosses
+  function update(dt, bodies) {
     t += dt;
     uniforms.uTime.value = t;
-    surge = Math.max(0, surge - dt / 0.8);
-    uniforms.uSurge.value = surge * surge;
-    life.forEach((l, a) => {
-      l.t += dt;
-      if (l.t >= l.len) spawn(l);
-      const k = Math.max(0, l.t) / l.len, fade = Math.sin(Math.PI * Math.min(1, k)) * (0.4 + 0.6 * surge);
-      let s = Math.floor(l.seed * 1e6) + 1;
-      const r = () => ((s = (s * 16807) % 2147483647) / 2147483647) - 0.5;
-      let dz = 0;
-      for (let i = 0; i <= SEG; i++) {
-        const f = i / SEG, y = y0 + (y1 - y0) * f;
-        dz = i === 0 || i === SEG ? 0 : dz * 0.5 + r() * 0.28;
-        const w = 0.004 + 0.005 * Math.sin(Math.PI * f), o = (a * (SEG + 1) + i) * 2;
-        pos.set([x, y, l.z + dz - w], o * 3); pos.set([x, y, l.z + dz + w], o * 3 + 3);
-        const c = fade * (0.6 + 0.4 * Math.sin(Math.PI * f));
-        col.set([c, c, c], o * 3); col.set([c, c, c], o * 3 + 3);
-      }
+    items.forEach((it, i) => {
+      it.surge = Math.max(0, it.surge - dt / 0.8);
+      uniforms.uSurge.value[i] = it.surge * it.surge;
+      const inside = bodies.find((b) => b.position && [0, 1, 2].every((j) => b.position[j] + b.half[j] > it.def.min[j] && b.position[j] - b.half[j] < it.def.max[j]));
+      if (inside) { if (it.strength < 0.5) it.hitAge = 0; it.strength = Math.min(1, it.strength + dt * 6); it.hit = it.local(inside.position); }
+      else it.strength = Math.max(0, it.strength - dt * 1.2);
+      it.hitAge += dt;
+      uniforms.uHit.value[i].set(it.hit[0], it.hit[1], it.strength, it.hitAge);
     });
-    geo.attributes.position.needsUpdate = true;
-    geo.attributes.color.needsUpdate = true;
   }
-  return { group, update, surge() { surge = 1; }, dispose() { hazeMat.dispose(); haze.geometry.dispose(); arcMat.dispose(); geo.dispose(); } };
+  return { items, update, surge(id) { const it = items.find((x) => x.def.id === id); if (it) it.surge = 1; },
+    dispose() { material.dispose(); for (const it of items) it.mesh.geometry.dispose(); } };
 }
 
 // ---------- instruction plaques: printed film on a framed plate, one canvas atlas ----------
 export const PLAQUES = [
   { icon: 'robot', dye: '#ef8a12', title: 'SECURITY UNIT', lines: ['AMBER: SCANNING', 'RED: FIRING. BREAK ITS SIGHT'], at: [-7.6, 2.35, 41.62], rotY: 0 },
+  { icon: 'robot', dye: '#08a5b3', title: 'UNIT OFFLINE', lines: ['PICK IT UP (E) AND CARRY IT', 'ON ITS SIDE IT STAYS DOWN'], at: [5.98, 1.6, 46.4], rotY: -Math.PI / 2 },
   { icon: 'drop', dye: '#ef8a12', title: 'FLOOR COLLAPSED', lines: ['DROP TO THE SENTRY HALL', 'MOVE WHILE IT LOOKS AWAY'], at: [-9.98, 1.7, 48.2], rotY: Math.PI / 2 },
-  { icon: 'robot', dye: '#ef8a12', title: 'STAY IN COVER', lines: ['IT LOCKS ON BEFORE IT FIRES', 'DUCK OUT OF SIGHT IN TIME'], at: [-8.2, 0.6, 41.18], rotY: Math.PI },
-  { icon: 'cell', dye: '#08a5b3', title: 'THE CELL STOPS A BOLT', lines: ['HOLD IT BETWEEN YOU', 'AND THE UNIT'], at: [-3.98, 0.1, 12.4], rotY: Math.PI / 2 },
+  { icon: 'robot', dye: '#ef8a12', title: 'BLIND FROM BEHIND', lines: ['COVER TO COVER, THEN GRAB IT (E)', 'THROW IT DOWN: IT CANNOT RISE'], at: [-8.2, 0.6, 41.18], rotY: Math.PI },
+  { icon: 'cell', dye: '#08a5b3', title: 'THE CELL STOPS A BOLT', lines: ['HOLD IT UP AS A SHIELD', 'THROW IT TO KNOCK A UNIT DOWN'], at: [-3.98, 0.1, 12.4], rotY: Math.PI / 2 },
   { icon: 'beam', dye: '#ef8a12', title: 'BEAMS OVERLOAD UNITS', lines: ['STAY UNDER THE LEDGE', 'SEND THE BEAM INTO IT'], at: [-9.02, 0.6, -14.6], rotY: -Math.PI / 2 },
   { icon: 'field', dye: '#ef8a12', title: 'ION FIELD', lines: ['CLEARS PORTAL LINKS', 'RE-LINK ON THE FAR SIDE'], at: [-10.6, 5.25, -37.98], rotY: 0 },
 ];
@@ -524,9 +572,11 @@ export function createLockdown(scene, level, { renderer, low = false, loadTextur
   root.add(plaques.group);
   const soot = createSoot(level);
   root.add(soot.mesh);
-  const fields = (level.fields ?? []).map((f) => { const fx = createField(f, { calm }); zoneGroup(centre(f)).add(fx.group); return { def: f, fx }; });
-  const sentries = createSentries(level, { materials: mats, low, calm, loadModel });
+  const fields = createFields(level, { calm });
+  for (const it of fields.items) zoneGroup(centre(it.def)).add(it.mesh);
+  const sentries = createSentries(level, { materials: mats, low, calm });
   for (const n of sentries.nodes) zoneGroup(n.def.position).add(n.group);
+  const HALF = { player: [0.3, 0.9, 0.3], cell: [0.31, 0.31, 0.31], robot: [0.34, 0.62, 0.34] };
   root.add(sentries.root);
 
   const lights = buildLights(low);
@@ -557,10 +607,16 @@ export function createLockdown(scene, level, { renderer, low = false, loadTextur
       t += dt;
       for (const l of flickering) l.intensity = l.userData.base * (0.35 + 0.65 * flickerLevel(t, l.userData.seed, calm));
       for (const k of kits) k.update(dt);
-      for (const f of fields) f.fx.update(dt);
+      fields.update(dt, snapshot ? [{ position: snapshot.player?.position, half: HALF.player }, { position: snapshot.cell?.position, half: HALF.cell },
+        ...(snapshot.robots ?? []).map((r) => ({ position: r.position, half: HALF.robot }))] : []);
       if (!snapshot) return;
       props.update(snapshot, dt);
       sentries.update(snapshot.robots, dt, camera);
+      // a robot carried or thrown into another space is drawn (and culled) with that space
+      for (const n of sentries.nodes) {
+        const g = zoneGroup(n.group.position.toArray());
+        if (g && n.group.parent !== g) g.add(n.group);
+      }
       if (snapshot.powered != null && snapshot.powered !== powered) {
         powered = snapshot.powered;
         lampMat.color.copy(powered ? POWERED : IDLE).multiplyScalar(2);
@@ -570,7 +626,7 @@ export function createLockdown(scene, level, { renderer, low = false, loadTextur
       camera = cam;
       for (const e of frame?.events ?? []) {
         if (e.kind === 'zap') sentries.zap(e);
-        else if (e.kind === 'fieldCleared') fields.find((f) => f.def.id === e.sourceId)?.fx.surge();
+        else if (e.kind === 'fieldCleared') fields.surge(e.sourceId);
       }
       const p = cam?.position.toArray();
       const z = p ? zoneAt(level, p) : null;
@@ -586,7 +642,7 @@ export function createLockdown(scene, level, { renderer, low = false, loadTextur
       sentries.dispose();
       plaques.dispose();
       soot.dispose();
-      for (const f of fields) f.fx.dispose();
+      fields.dispose();
       props.dispose?.();
       if (scene.fog?.isFogExp2) scene.fog = prevFog;
       const seen = new Set(disposables);

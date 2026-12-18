@@ -54,7 +54,7 @@ test('the tutorial runs start to finish, one beat at a time', () => {
   const powered = c.tick({}, 180);
   assert.equal(powered.powered, true);
   assert.equal(powered.doorFraction, 1);
-  c.walk(-5, -6.5);
+  c.walk(-0.6, -8); c.walk(-5, -8); // round the cell on the pad: it is solid
   assert.ok(c.walk(-5, -12).won);
   assert.ok(!c.events.some(e => e.kind === 'fall'));
 });

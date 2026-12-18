@@ -109,9 +109,9 @@ export const SIGNS = {
   },
   'relay-lockdown': {
     number: 3, name: 'LOCKDOWN', code: 'LKD',
-    objectives: [['STAY OUT', 'OF SIGHT'], ['RETRIEVE THE', 'ENERGY CELL'], ['SHIELD WITH', 'THE CELL'], ['OVERLOAD', 'THE UNIT'], ['DELIVER CELL', 'TO THE PLATE'], ['PROCEED TO', 'THE EXIT']],
-    distant: ['HIDE', 'CELL', 'SHLD', 'BEAM', 'PLACE', 'EXIT'],
-    ticker: 'TEST CELL 03 \u00b7 SECURITY LOCKDOWN IN EFFECT \u00b7 UNITS FIRE ON SIGHT \u00b7 THE CELL STOPS A BOLT \u00b7 BEAMS OVERLOAD UNITS \u00b7 ION FIELDS CLEAR PORTAL LINKS \u00b7 ',
+    objectives: [['TOPPLE THE', 'HALL UNIT'], ['RETRIEVE THE', 'ENERGY CELL'], ['SHIELD THEN', 'THROW CELL'], ['OVERLOAD', 'THE UNIT'], ['DELIVER CELL', 'TO THE PLATE'], ['PROCEED TO', 'THE EXIT']],
+    distant: ['GRAB', 'CELL', 'THROW', 'BEAM', 'PLACE', 'EXIT'],
+    ticker: 'TEST CELL 03 \u00b7 SECURITY LOCKDOWN IN EFFECT \u00b7 UNITS FIRE ON SIGHT \u00b7 UNITS ARE BLIND BEHIND \u00b7 DOWNED UNITS STAY DOWN \u00b7 THE CELL STOPS A BOLT \u00b7 ION FIELDS CLEAR LINKS \u00b7 ',
     picto: [3, 1, 1, 6, 2, 3], steps: [1, 2, 3, 4, 5, 6],
     // by where the player is: the hall, the lab, the gauntlet, the atrium until its unit is out, then the plate
     objectiveFor: (s) => {
@@ -123,7 +123,7 @@ export const SIGNS = {
       return z === 'lab' ? 1 : 0;
     },
     cautions: [
-      ['SECURITY UNIT', 'HZ-01  FIRES ON SIGHT', 'amber', 'robot'],
+      ['SECURITY UNIT', 'HZ-01  BLIND FROM BEHIND', 'amber', 'robot'],
       ['ENERGY CELL', 'EQ-02  STOPS A BOLT', 'teal', 'cell'],
       ['LASER BEAM', 'HZ-03  OVERLOADS UNITS', 'amber', 'beam'],
       ['ION FIELD', 'HZ-04  CLEARS LINKS', 'amber', 'field'],
@@ -394,11 +394,12 @@ export function drawIcon(c, kind, cx, cy, s) {
     line([-20, -38], [-20, 30]); line([20, -38], [20, 30]); line([-28, -38], [28, -38]);
     c.fillRect(-11, -10, 22, 22);
     line([0, 20], [0, 34]); line([-7, 28], [0, 35], [7, 28]);
-  } else if (kind === 'robot') { // a wall-hung unit with its sight cone and a bolt
-    line([-40, -36], [-40, -14]); line([-40, -26], [-26, -26]);
-    c.fillRect(-28, -36, 30, 20);
-    c.lineWidth = 4; line([2, -30], [40, -8]); line([2, -22], [34, 10]);
-    c.lineWidth = 7; line([-6, -12], [2, 2], [-8, 10], [4, 30]);
+  } else if (kind === 'robot') { // a two-wheeled unit: head with its slit, hull, wheel; its sight cone and a bolt
+    c.fillRect(-36, -30, 34, 14); // head
+    c.fillRect(-32, -12, 26, 30); // hull
+    c.beginPath(); c.arc(-19, 28, 9, 0, Math.PI * 2); c.fill(); // wheel
+    c.lineWidth = 4; line([0, -26], [40, -38]); line([0, -20], [40, -4]);
+    c.lineWidth = 6; line([10, -26], [18, -16], [12, -10], [22, 0]);
   } else if (kind === 'field') { // two posts, an arc between them, a portal ring struck out
     c.fillRect(-40, -38, 9, 76); c.fillRect(31, -38, 9, 76);
     c.lineWidth = 5; line([-31, -24], [-16, -14], [-24, -2], [-8, 8], [-14, 20], [0, 30]);

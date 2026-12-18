@@ -49,16 +49,17 @@ const CHAMBERS = [
     done: 'The beam is home and the breach is crossed.', preview: { position: [-1, 2.3, 13.2], target: [4, 4.6, -15] }, // from the corridor mouth: hall, TEST CONTROL
     objective: ({ powered }) => powered ? 'Exit powered. Cross the breach and climb to the door.'
       : 'Send the beam into the receiver above the ledge. Paint helps you cross.' },
-  { level: lockdown, title: 'Lockdown', brief: 'Ship security is armed and fires on sight. Get the cell past three units to the plate.',
-    done: 'Every unit passed. The cell is in place and the exit is powered.', preview: { position: [1.5, 2.2, 50.5], target: [-2, 0, 30] }, // from the balcony door: the glass, the hall below
-    objective: ({ powered, held, robots, player }) => {
-      const zone = zoneAt(lockdown, player.position), r3 = robots?.find((r) => r.id === 'R3');
+  { level: lockdown, title: 'Lockdown', brief: 'Ship security is armed and fires on sight. Its units are blind behind and cannot get up once knocked down. Get the cell to the plate.',
+    done: 'Every unit is down. The cell is in place and the exit is powered.', preview: { position: [1.5, 2.2, 50.5], target: [-2, 0, 30] }, // from the balcony door: the glass, the hall below
+    objective: ({ powered, held, holding, robots, player }) => {
+      const zone = zoneAt(lockdown, player.position), unit = (id) => robots?.find((r) => r.id === id);
       if (powered) return 'Exit powered. Go through the door.';
-      if (zone === 'corridor' || zone === 'obs') return 'Watch the unit through the glass, then drop to the hall.';
-      if (zone === 'hall') return 'Cross the hall cover to cover while the unit looks away.';
-      if (zone === 'lab') return held ? 'Hold the cell between you and the next unit.' : 'Press the button (E) and take the cell.';
-      if (zone === 'gauntlet') return 'Look at the unit with the cell held up and walk under it.';
-      if (r3?.alive) return 'From under the ledge, send the beam into the unit with portals.';
+      if (holding && holding !== 'cell') return 'Throw it down (E while moving), or set it down gently looking at the floor.';
+      if (zone === 'corridor' || zone === 'obs') return unit('R0')?.knocked ? 'Watch the unit through the glass, then drop to the hall.' : 'Pick up the dead unit (E) and throw it. Then drop to the hall.';
+      if (zone === 'hall') return unit('R1')?.alive ? 'Cover to cover while it looks away, round behind it, then grab it (E).' : 'Through the doorway to the north-east.';
+      if (zone === 'lab') return held ? 'Hold the cell up between you and the next unit.' : 'Press the button (E) and take the cell.';
+      if (zone === 'gauntlet') return unit('R2')?.alive ? 'Cell held up at the unit; walk at it and let go (E) to knock it down.' : held ? 'Carry the cell on to the atrium.' : 'Pick the cell back up (E).';
+      if (unit('R3')?.alive) return 'From under the ledge, send the beam into the unit with portals.';
       return held ? 'Carry the cell up and set it on the plate on the dais.' : 'Link the panels, take the cell up to the ledge.';
     } },
 ];
@@ -255,6 +256,7 @@ const feedback = {
   lost: 'Cell lost · delivering a replacement',
   powered: 'Exit powered',
   fieldCleared: 'Ion field · portals closed',
+  refused: 'It sees you · come at it from behind',
 };
 function advance() {
   const edge = presses.shift();
@@ -276,7 +278,7 @@ function advance() {
     // Deaths stop the sim this tick; the notice waits for the fade-in at the respawn.
     if (event.kind === 'fall' || event.kind === 'burned' || event.kind === 'shocked') {
       dying = true;
-      recovered = event.kind === 'burned' ? 'Burned by the beam · recovered' : event.kind === 'shocked' ? 'Shot down by security · recovered' : 'Recovered at entrance';
+      recovered = event.kind === 'burned' ? 'Burned by the beam · recovered' : event.kind === 'shocked' ? `Shot down by security unit ${event.by ?? ''} · recovered`.replace('  ', ' ') : 'Recovered at entrance';
     }
   }
 }

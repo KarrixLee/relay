@@ -2,7 +2,7 @@ import { Euler, Matrix4, Quaternion, Vector3 } from 'three';
 import { hostFrame, mapPose, mapVector } from './frames.js';
 import { raycast, tryPlace } from './placement.js';
 import { LIFT, cabBoxes, doorway, liftPose } from './lift.js';
-import { createSecurity } from './security.js';
+import { createSecurity, ROBOT } from './security.js';
 
 // Tuning lives in docs/physics.md. Keep the two in step.
 const DT = 1/120, EPS = 1e-7;
@@ -24,6 +24,11 @@ const PAINT = { cell: 0.25, bounce: 1.7, speed: 2.2, speedAccel: 40, slide: 12, 
 // (area ~ volume), from `radius` up to `pool`, `poolRate` blobs per radius² step.
 // Beams: hops through linked openings, slow while touching, lethal after `lethal` s of contact.
 const BEAM = { hops: 5, range: 60, slow: 0.5, lethal: 2, recover: 0.5 };
+// Security robots (src/sim/security.js) are carryable bodies like the cell. One topples for good when
+// a body hits it faster than `speed` m/s, when it lands faster than `land` (or still sliding faster
+// than `slide`), or hits a wall faster than `speed`; `rate` rad/s starts the fall. A held robot hangs
+// `drop` m under the line of sight, so it doesn't fill the view.
+const KNOCK = { speed: 3, land: 6.5, slide: 3, rate: 2, drop: 0.45 };
 
 const v = a => new Vector3(...a);
 const clamp = (x,lo,hi) => Math.max(lo, Math.min(x,hi));
@@ -45,10 +50,10 @@ function halfExtents(q,e) {
   return [0,1,2].map(i=>Math.abs(m[i])*e[0]+Math.abs(m[4+i])*e[1]+Math.abs(m[8+i])*e[2]);
 }
 // Nearest orientation with a face (of the cube) pointing straight down.
-function faceDown(q) {
+function faceDown(q,side=false) {
   const m=new Matrix4().makeRotationFromQuaternion(q).elements;
   let j=0;
-  for(let k=1;k<3;k++) if(Math.abs(m[4*k+1])>Math.abs(m[4*j+1])) j=k;
+  for(let k=side?2:1;k<3;k++) if(Math.abs(m[4*k+1])>Math.abs(m[4*j+1])) j=k;
   const axis=new Vector3(m[4*j],m[4*j+1],m[4*j+2]);
   if(axis.y<0) axis.negate();
   return new Quaternion().setFromUnitVectors(axis,new Vector3(0,1,0)).multiply(q);
@@ -110,6 +115,12 @@ export function createSimulation(level, options={}) {
   // The cell's side windows stand 6.6 mm proud of its 0.6 m shell (src/chamber/props.js).
   const local=[seed.size*.511,seed.size/2,seed.size*.511];
   const cellHalf=q=>halfExtents(q,local);
+  // Carryable bodies: the cell and the robots (b.local: half extents in body space; the cell's is `local`).
+  const halfOf=b=>halfExtents(b.q,b.local??local);
+  const boxOf=b=>{const h=halfOf(b);return {id:b.id??seed.id,body:b,movable:true,min:xyz.map((k,i)=>b.p[k]-h[i]),max:xyz.map((k,i)=>b.p[k]+h[i])};};
+  const robotDefs=level.robots??[];
+  const upOf=b=>new Vector3(0,1,0).applyQuaternion(b.q).y;
+  const headingOf=b=>{const f=new Vector3(0,0,-1).applyQuaternion(b.q);return Math.atan2(-f.x,-f.z);};
   const hatch=level.dispenser, tube=level.solids.find(s=>s.id==='dispenser.tube');
   const leafDepth=door.leafDepth ?? door.depth;
   const water=level.triggers.find(t=>t.kind==='hazard');
@@ -119,7 +130,7 @@ export function createSimulation(level, options={}) {
   const bounds={min:[0,1,2].map(i=>Math.min(...level.solids.map(s=>s.min[i]))),
     max:[0,1,2].map(i=>Math.max(...level.solids.map(s=>s.max[i])))};
   bounds.min[1]=Math.max(bounds.min[1],-3);
-  let player,cell,yaw,pitch,held,heldThrough,yawOffset,trapped,tick,slots,events,sequence=0,revision=0;
+  let player,cell,bots=[],yaw,pitch,held,heldThrough,yawOffset,trapped,tick,slots,events,sequence=0,revision=0;
   let powered,padDepth,doorFraction,won,support,solids,dispenser,entered,releasedAt,cabs,replay=false;
   const emitters=level.emitters??[], receivers=level.receivers??[], pourers=level.pourers??[];
   let beams,contact,clearFor,touching,taps,paint,paintEpoch=0,seedRand;
@@ -141,6 +152,13 @@ export function createSimulation(level, options={}) {
   function reset(){
     checkpoint=null; security.reset();
     respawn(); held=false; heldThrough=null;
+    bots=robotDefs.map(def=>Object.assign(body([def.position[0],def.position[1]+ROBOT.half[1],def.position[2]]),
+      {id:def.id,def,local:ROBOT.half,tipK:3/(4*ROBOT.half[0]**2+4*ROBOT.half[1]**2),knocked:!!def.down,lost:false}));
+    for(const r of bots){
+      r.q.copy(orientation(r.def.yaw,0));
+      // one that starts down lies on its side
+      if(r.knocked){ r.q.multiply(new Quaternion().setFromAxisAngle(new Vector3(0,0,1),Math.PI/2)); r.p.y=r.def.position[1]+ROBOT.half[0]; }
+    }
     cell={...body(seed.position),phase:'free'}; slots=[null,null]; events=[];
     beams=[]; contact=clearFor=0; touching=false; paint=new Map(); paintEpoch++; seedRand=1;
     taps=pourers.map(def=>({def,acc:0,next:0,blobs:[],poured:0,wx:0,wz:0}));
@@ -162,10 +180,10 @@ export function createSimulation(level, options={}) {
   }
   function snapshot(){
     return {tick,player:{...describe(player),yaw,pitch},eye:{position:eye().toArray(),quaternion:player.q.toArray()},
-      cell:cell&&{...describe(cell),phase:cell.phase},held,slots:slots.slice(),padDepth,powered,doorFraction,won,
+      cell:cell&&{...describe(cell),phase:cell.phase},held:!!held&&held===cell,holding:held?held.id??seed.id:null,slots:slots.slice(),padDepth,powered,doorFraction,won,
       beams,contact:touching?contact:0,lit:receivers.filter(r=>r.lit).map(r=>r.id),paintEpoch,blobs:blobList(),
       dispenser:{...dispenser},lifts:{arrival:liftState('arrival'),exit:liftState('exit')},events:events.slice(),
-      shock:security.shock,robots:security.view(),checkpoint:checkpoint?.id??null};
+      shock:security.shock,robots:security.view().map((u,i)=>({...u,...describe(bots[i]),held:bots[i]===held,knocked:bots[i].knocked})),checkpoint:checkpoint?.id??null};
   }
   function liftState(id){
     const {phase,t}=cabs[id], {offset,doors}=liftPose(phase,t);
@@ -217,17 +235,18 @@ export function createSimulation(level, options={}) {
       {id:door.id+'.right',min:[x+gap,y,z-b], max:[x+gap+a,y+door.height,z+b]},
     ];
   }
-  // Shot-only blockers: door leaves and the free cell.
+  // Shot and sight blockers: door leaves, the free cell and the robots.
   function blockers(){
-    if(cell?.phase!=='free') return doorBoxes();
-    const h=cellHalf(cell.q), p=cell.p.toArray();
-    return [...doorBoxes(),{id:seed.id,movable:true,min:p.map((x,i)=>x-h[i]),max:p.map((x,i)=>x+h[i])}];
+    const out=doorBoxes();
+    if(cell?.phase==='free') out.push(boxOf(cell));
+    for(const r of bots) out.push(boxOf(r));
+    return out;
   }
   // A body straddling a linked opening keeps both openings in place.
   function inTransit(){
-    const bodies=cell?.phase==='free'?[player,cell]:[player];
+    const bodies=[player,...(cell?.phase==='free'?[cell]:[]),...bots];
     return slots.every(Boolean)&&slots.some(({host:h})=>bodies.some(b=>{
-      const half=b===player?dims:cellHalf(b.q);
+      const half=b===player?dims:halfOf(b);
       return Math.abs(distance(b.p,h))<normalExtent(half,h)-EPS && fits(b.p,h,b===player);
     }));
   }
@@ -267,19 +286,27 @@ export function createSimulation(level, options={}) {
       const span=1.4-extent[1];
       p.y=clamp(p.y,c.host.center[1]-span,c.host.center[1]+span);
     }
-    const e=isPlayer?extent:cellHalf(new Quaternion().fromArray(mapped.quaternion)), E=.02;
+    const e=isPlayer?extent:halfExtents(new Quaternion().fromArray(mapped.quaternion),b.local??local), E=.02;
     const blocked=solids.some(box=>box.id!==c.host.solid&&box.id!==skip&&xyz.every((k,n)=>p[k]+e[n]>box.min[n]+E&&p[k]-e[n]<box.max[n]-E));
     return blocked?null:{mapped,p};
   }
   function move(b) {
-    const isPlayer=b===player, free=!isPlayer&&!held;
+    const isPlayer=b===player, free=!isPlayer&&b!==held;
     if(b.tipping){ if(free) return pivot(b); b.tipping=null; }
-    let extent=isPlayer?dims:cellHalf(b.q);
+    let extent=isPlayer?dims:halfOf(b);
     let step=b.velocity.clone().multiplyScalar(DT);
     if(isPlayer||free){step.y-=G*DT*DT/2; b.velocity.y-=G*DT;}
     b.grounded=false;
     // A cell inside the tube column ignores the tube until its top is below the base.
     const skip=!isPlayer&&tube&&inColumn(b,extent)?tube.id:null;
+    // The free cell and the robots are solid to the player (they block, and can be stood on) and to
+    // each other, unless the two already overlap (one dropped onto the other): then it can move out.
+    // The held body is solid only to what it is pushed into.
+    const others=[];
+    for(const o of bots.length?[cell,...bots]:[cell]) if(o&&o!==b&&o!==held&&!o.lost&&(o!==cell||o.phase==='free')){
+      const x=boxOf(o);
+      if(!overlaps(b.p,extent,x)) others.push(x);
+    }
     for(let pass=0;pass<6&&step.lengthSq()>1e-17;pass++){
       let hit={t:1}, opening=null;
       if(slots.every(Boolean)) {
@@ -322,8 +349,9 @@ export function createSimulation(level, options={}) {
       for(const box of solids){
         if(opening?.host.solid===box.id||box.id===skip) continue;
         const h=sweep(b.p,step,extent,box);
-        if(h&&h.t<=hit.t) hit=h;
+        if(h&&h.t<=hit.t) hit={...h,box};
       }
+      for(const box of others){ const h=sweep(b.p,step,extent,box); if(h&&h.t<=hit.t) hit={...h,box}; }
       b.p.addScaledVector(step,hit.t); step.multiplyScalar(1-hit.t);
       let exit=null;
       if(hit.portal){
@@ -349,10 +377,10 @@ export function createSimulation(level, options={}) {
           const upright=orientation(yaw,pitch);
           roll=upright.clone().invert().multiply(b.q).toArray();
           b.q.copy(upright);
-        } else extent=cellHalf(b.q);
-        event('transfer',isPlayer?'player':seed.id,b.p,{slot:o,...(roll&&{roll})});
+        } else extent=halfOf(b);
+        event('transfer',isPlayer?'player':b.id??seed.id,b.p,{slot:o,...(roll&&{roll})});
         // Track which opening the player sees a held cube through.
-        if(held){
+        if(held&&(isPlayer||b===held)){
           const [from,to]=isPlayer?[i,o]:[o,i];
           if(heldThrough===null) heldThrough=to;
           else if(heldThrough===from) heldThrough=null;
@@ -364,17 +392,20 @@ export function createSimulation(level, options={}) {
         if(isPlayer){
           if(hit.axis==='y'&&vn< -LAND_SPEED)
             event('land','player',b.p.clone().setY(b.p.y-dims[1]),{speed:-vn});
-        }else if(free&&Math.abs(vn)>IMPACT_SPEED) event('cellImpact',seed.id,b.p,{speed:Math.abs(vn)});
+        }else if(free&&Math.abs(vn)>IMPACT_SPEED) event(b===cell?'cellImpact':'robotImpact',b.id??seed.id,b.p,{speed:Math.abs(vn)});
+        // A body that hits a robot hard enough knocks it over; so does a robot landing or hitting hard.
+        if(!isPlayer&&hit.box?.body?.def&&Math.abs(vn)>KNOCK.speed) knock(hit.box.body,b.velocity);
+        if(free&&b.def&&(hit.axis==='y'?vn< -KNOCK.land||(vn<0&&Math.hypot(b.velocity.x,b.velocity.z)>KNOCK.slide):Math.abs(vn)>KNOCK.speed)) knock(b,b.velocity);
         b.velocity[hit.axis]=free&&Math.abs(vn)>BOUNCE_SPEED?-RESTITUTION*vn:0;
         step[hit.axis]=0;
       }else break;
     }
-    if(!free) return;
+    if(!free||b.tipping) return;
     if(b.grounded){
       if(!tip(b)){
         const speed=Math.hypot(b.velocity.x,b.velocity.z), k=speed>0?Math.max(0,speed-FRICTION*G*DT)/speed:0;
         b.velocity.x*=k; b.velocity.z*=k;
-        b.spin=null; orient(b,faceDown(b.q),SETTLE_RATE*DT,true);
+        b.spin=null; orient(b,faceDown(b.q,b.knocked),SETTLE_RATE*DT,true);
       }
     } else {
       b.velocity.multiplyScalar(1-AIR_DRAG*DT);
@@ -385,7 +416,7 @@ export function createSimulation(level, options={}) {
   // Centre of mass past the edge of whatever the cell stands on: it starts to tip over that edge.
   // Support = the union of solid tops under it; the pivot is the edge point nearest the centre.
   function tip(b){
-    const h=cellHalf(b.q), y=b.p.y-h[1], support=new Set();
+    const h=halfOf(b), y=b.p.y-h[1], support=new Set();
     let x0=Infinity,x1=-Infinity,z0=Infinity,z1=-Infinity;
     for(const s of solids){
       if(Math.abs(s.max[1]-y)>.03) continue;
@@ -405,11 +436,13 @@ export function createSimulation(level, options={}) {
   // A rigid cube rolling over an edge: angular acceleration 1.5·g·d/s² (d = the centre's horizontal
   // reach past the pivot, s = side). It lets go of the edge at ~50° and falls with that spin.
   function pivot(b){
-    const t=b.tipping, r=b.p.clone().sub(t.pivot), side=2*local[1];
-    t.rate+=1.5*G*Math.max(Math.hypot(r.x,r.z),.02)/(side*side)*DT;
+    const t=b.tipping, r=b.p.clone().sub(t.pivot), side=2*local[1], reach=Math.max(Math.hypot(r.x,r.z),.02);
+    t.rate+=(b.tipK?b.tipK*G*reach:1.5*G*reach/(side*side))*DT; // a box about its edge: 3g·d/(w²+h²)
     const dq=new Quaternion().setFromAxisAngle(t.axis,t.rate*DT), q=dq.clone().multiply(b.q), p=r.applyQuaternion(dq).add(t.pivot);
     t.angle+=t.rate*DT;
-    const blocked=solids.some(s=>!t.support.has(s.id)&&overlaps(p,cellHalf(q),s));
+    // a knocked robot falls over on its floor: never let it sink into it (the sweep ignores a solid it is in)
+    if(t.floor!=null) p.y=Math.max(p.y,t.floor+halfExtents(q,b.local)[1]+1e-6);
+    const blocked=solids.some(s=>!t.support.has(s.id)&&overlaps(p,halfExtents(q,b.local??local),s));
     if(!blocked){ b.q.copy(q); b.p.copy(p); }
     b.grounded=false;
     if(blocked||t.angle>.87){
@@ -420,7 +453,7 @@ export function createSimulation(level, options={}) {
   }
   // Take pose q if it fits; a resting body (keepBottom) is nudged sideways (≤ 8 cm) out of solids its new extents touch.
   function turn(b,q,keepBottom){
-    const before=cellHalf(b.q), h=cellHalf(q), p=b.p.clone(), inside=solids.filter(box=>overlaps(b.p,before,box));
+    const before=halfOf(b), h=halfExtents(q,b.local??local), p=b.p.clone(), inside=solids.filter(box=>overlaps(b.p,before,box));
     if(keepBottom) p.y+=h[1]-before[1];
     for(let i=0;keepBottom&&i<3;i++){ // only a resting body is nudged: a held or flying one may straddle a portal's host
       const box=solids.find(s=>overlaps(p,h,s));
@@ -441,9 +474,26 @@ export function createSimulation(level, options={}) {
     turn(b,b.q.clone().rotateTowards(target,angle),keepBottom);
   }
   function release(){
+    const b=held;
     held=false; heldThrough=null;
-    cell.velocity.clampLength(0,HOLD.release);
-    event('drop',seed.id,cell.p);
+    b.velocity.clampLength(0,HOLD.release);
+    event('drop',b.id??seed.id,b.p);
+  }
+  // A robot falls over for good: toppling about its bottom edge along `push` when it stands on
+  // something, tumbling when in the air. Never a held one.
+  function knock(r,push,cause='knocked'){
+    if(r===held||r.knocked) return;
+    r.knocked=true; security.down(bots.indexOf(r),cause);
+    const dir=new Vector3(push.x,0,push.z);
+    if(dir.lengthSq()<1e-8) dir.set(0,0,1).applyQuaternion(r.q).setY(0); // straight down on it: onto its back
+    if(dir.lengthSq()<1e-8) dir.set(1,0,0);
+    dir.normalize();
+    const axis=new Vector3(0,1,0).cross(dir).normalize(), h=halfOf(r), y=r.p.y-h[1];
+    if(!r.grounded){ r.spin={axis,rate:5}; return; }
+    const reach=Math.min(Math.abs(dir.x)>1e-6?h[0]/Math.abs(dir.x):Infinity,Math.abs(dir.z)>1e-6?h[2]/Math.abs(dir.z):Infinity);
+    r.tipping={pivot:new Vector3(r.p.x+dir.x*reach,y,r.p.z+dir.z*reach),axis,rate:KNOCK.rate,angle:0,floor:y,
+      support:new Set(solids.filter(s=>Math.abs(s.max[1]-y)<.03).map(s=>s.id))};
+    r.velocity.set(0,0,0);
   }
   function sightBlocked(from,to){
     const d=to.clone().sub(from);
@@ -463,22 +513,35 @@ export function createSimulation(level, options={}) {
   function use(){
     if(pressButton()) return;
     if(held){release();return;}
-    if(cell?.phase!=='free') return;
-    const delta=cell.p.clone().sub(eye()), ray=look();
-    if(delta.length()>2.5 || ray.dot(delta)<=0 || delta.clone().cross(ray).length()>.52 ||
-       sightBlocked(eye(),cell.p)) return;
+    // the nearest carryable in reach along the line of sight: the cell or a robot
+    const e=eye(), ray=look();
+    let pick=null, best=Infinity;
+    for(const b of [...(cell?.phase==='free'?[cell]:[]),...bots]){
+      if(b.lost) continue;
+      const delta=b.p.clone().sub(e), d=delta.length();
+      if(d>2.5 || ray.dot(delta)<=0 || delta.clone().cross(ray).length()>(b===cell?.52:.62) || sightBlocked(e,b.p) || d>=best) continue;
+      pick=b; best=d;
+    }
+    if(!pick) return;
+    // a live robot that has the player in sight won't be caught: come at it from behind
+    if(pick.def&&security.sees(bots.indexOf(pick),target())){event('refused',pick.id,pick.p);return;}
     // Leave the recessed plate: the sweep ignores solids a body already overlaps.
-    if(support) cell.p.y+=padDepth;
-    held=true; heldThrough=null; trapped=-HOLD.grace; support=0; cell.grounded=false;
+    if(pick===cell){ if(support) cell.p.y+=padDepth; support=0; }
+    held=pick; heldThrough=null; trapped=-HOLD.grace; pick.grounded=false; pick.tipping=null; pick.spin=null;
     // Keep whichever face is nearest the player: the cell looks the same every quarter turn.
-    const f=new Vector3(0,0,-1).applyQuaternion(cell.q), r=new Vector3(1,0,0).applyQuaternion(cell.q);
+    const f=new Vector3(0,0,-1).applyQuaternion(pick.q), r=new Vector3(1,0,0).applyQuaternion(pick.q);
     const heading=Math.abs(f.y)<.7?Math.atan2(-f.x,-f.z):Math.atan2(-r.z,r.x);
-    yawOffset=Math.round(wrap(heading-yaw)/(Math.PI/2))*Math.PI/2;
-    event('pickup',seed.id,cell.p);
+    // a robot keeps its heading (and a fallen one its tilt) as it is carried
+    if(pick===cell) yawOffset=Math.round(wrap(heading-yaw)/(Math.PI/2))*Math.PI/2;
+    else { yawOffset=wrap(heading-yaw); pick.tilt=orientation(heading,0).invert().multiply(pick.q); }
+    event('pickup',pick.id??seed.id,pick.p);
   }
+  // where bolts land: the eye's level, a hand under it (the held cell sits there)
+  const target=()=>[player.p.x,player.p.y+.57,player.p.z];
   // Hold point in the space the cube occupies, pulled in ahead of obstacles. null = sight lost.
   function holdTarget(){
-    const e=eye(), dir=look(), r=Math.max(...cellHalf(cell.q)), ext=[r,r,r];
+    const e=eye(), dir=look(), r=Math.max(...halfOf(held)), ext=[r,r,r];
+    if(held!==cell) e.y-=KNOCK.drop;
     let link=null;
     if(slots.every(Boolean)) slots.forEach((a,i)=>{
       const h=a.host, d=distance(e,h), s=dir.dot(v(h.normal));
@@ -504,19 +567,21 @@ export function createSimulation(level, options={}) {
   }
   function carry(){
     const target=holdTarget();
-    if(!target||(heldThrough===null&&sightBlocked(eye(),cell.p))){release();return;}
+    const b=held;
+    if(!target||(heldThrough===null&&sightBlocked(eye(),b.p))){release();return;}
     let qd=orientation(yaw+yawOffset,0);
+    if(b.tilt) qd.multiply(b.tilt);
     if(heldThrough!==null) qd=new Quaternion().fromArray(mapPose(slots[heldThrough].pose,slots[1-heldThrough].pose,
       {position:[0,0,0],quaternion:qd.toArray()}).quaternion);
-    orient(cell,qd,cell.q.angleTo(qd)*(1-Math.exp(-HOLD.turn*DT)),false);
+    orient(b,qd,b.q.angleTo(qd)*(1-Math.exp(-HOLD.turn*DT)),false);
     const w=HOLD.omega;
-    const accel=target.clone().sub(cell.p).multiplyScalar(w*w).addScaledVector(cell.velocity,-2*HOLD.zeta*w)
+    const accel=target.clone().sub(b.p).multiplyScalar(w*w).addScaledVector(b.velocity,-2*HOLD.zeta*w)
       .clampLength(0,HOLD.accel);
-    cell.velocity.addScaledVector(accel,DT);
-    move(cell);
-    if(!held) return;
+    b.velocity.addScaledVector(accel,DT);
+    move(b);
+    if(held!==b) return;
     const now=holdTarget();
-    trapped=now&&cell.p.distanceTo(now)<=HOLD.trapDistance?0:trapped+DT;
+    trapped=now&&b.p.distanceTo(now)<=HOLD.trapDistance?0:trapped+DT;
     if(trapped>HOLD.trapTime) release();
   }
   function setState(state){
@@ -527,7 +592,7 @@ export function createSimulation(level, options={}) {
   function trigger(reason){
     const had=!!cell;
     if(cell){
-      if(held){held=false;heldThrough=null;}
+      if(held===cell){held=false;heldThrough=null;}
       event('dissolve',seed.id,cell.p,{quaternion:cell.q.toArray(),reason});
       if(reason!=='replace') event('lost',seed.id,cell.p);
       cell=null; support=0;
@@ -669,7 +734,7 @@ export function createSimulation(level, options={}) {
       for(let hop=0;hop<BEAM.hops;hop++){
         const ray=d.clone().multiplyScalar(BEAM.range);
         let t=1, end='open', box=null;
-        for(const s of cellBox?[...solids,cellBox]:solids){
+        for(const s of [...solids,...(cellBox?[cellBox]:[]),...bots.map(boxOf)]){
           if(isGrate(s)||s.surface==='glass') continue;
           const h=segmentBox(o,ray,s);
           if(h&&h[0]>1e-6&&h[0]<t){t=h[0];end='solid';box=s;}
@@ -681,9 +746,8 @@ export function createSimulation(level, options={}) {
           const tp=dist/-dn;
           if(tp<=t+1e-6&&inOpening(o.clone().addScaledVector(ray,tp),h)){t=tp;portal=a;}
         }
-        // a live security unit in the beam burns out and stops it
-        const unit=security.beamHit(o.toArray(),ray.toArray());
-        if(unit&&unit.t<t){t=unit.t;end='robot';box=null;portal=null;security.burn(unit.unit);}
+        // a robot stops the beam; a live one burns out and falls
+        if(!portal&&box?.body?.def){end='robot';knock(box.body,d,'beam');}
         const q=o.clone().addScaledVector(ray,t);
         if(segmentBox(o,ray.clone().multiplyScalar(t),body)) touching=true;
         const lit=!portal&&receivers.find(r=>q.distanceTo(v(r.position))<=r.radius);
@@ -743,10 +807,17 @@ export function createSimulation(level, options={}) {
       if(add>0) player.velocity.addScaledVector(dir,Math.min(add,AIR_ACCEL*DT));
     }
     if(!ride()) move(player);
-    if(cell?.phase==='free'){
-      if(held) carry();
-      else if(support===0) move(cell);
-    }
+    if(held) carry();
+    if(cell?.phase==='free'&&held!==cell&&support===0) move(cell);
+    for(const r of bots) if(r!==held&&!r.lost) move(r);
+    bots.forEach((r,i)=>{
+      if(!r.lost&&!inside(r.p,bounds)){r.lost=true;r.velocity.set(0,0,0);security.down(i,'lost');}
+      const up=upOf(r);
+      if(up<ROBOT.upright&&!r.knocked){r.knocked=true;security.down(i,'tipped');}
+      // the head sees from its sensor slit; it is armed only standing still on its wheels
+      const s=v(ROBOT.sensor).applyQuaternion(r.q).add(r.p);
+      security.place(i,s.toArray(),headingOf(r),r!==held&&r.grounded&&!r.tipping&&up>.95);
+    });
     if(!riding&&((water&&inside(player.p,water))||player.p.y< -3)){
       if(held)release();
       const from=lastSight(), cause=water&&inside(player.p,water)?'water':'pit';
@@ -771,10 +842,11 @@ export function createSimulation(level, options={}) {
       event('fieldCleared',f.id,player.p);
     }
     // security units: bolts land on the eye's level, a hand under it (the held cell sits there)
-    if(security.step(DT,[player.p.x,player.p.y+.57,player.p.z])){
+    if(security.step(DT,target())){
       if(held) release();
       const from=lastSight();
-      respawn(); security.calm(); event('shocked','player',player.p,{from});
+      const by=security.by;
+      respawn(); security.calm(); event('shocked','player',player.p,{from,by});
     }
     // Power needs every source the room has: the pad (if any) and every beam receiver.
     const want=(!pad||support>=12)&&receivers.every(r=>r.lit);
@@ -783,7 +855,7 @@ export function createSimulation(level, options={}) {
     }
     if(pad) padDepth=clamp(padDepth+(powered?1:-1)*DT*.3,0,.04);
     if(onPad){cell.p.y=pad.position[1]+lift-padDepth;cell.velocity.set(0,0,0);}
-    const blocked=[player,cell].some(b=>b&&Math.abs(b.p.x-door.position[0])<door.width/2+.31&&
+    const blocked=[player,cell,...bots].some(b=>b&&Math.abs(b.p.x-door.position[0])<door.width/2+.31&&
       Math.abs(b.p.z-door.position[2])<leafDepth/2+.31);
     if(powered||!blocked)doorFraction=clamp(doorFraction+(powered?1:-1)*DT*1.5,0,1);
     dispense();

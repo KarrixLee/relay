@@ -147,7 +147,7 @@ export function createToolMotion(opts = {}) {
     yaw = nyaw; pitch = npitch; vr = nvr; vf = nvf; grounded = ngrounded;
     vy = v[1];
     speed = Math.hypot(v[0], v[2]);
-    held = snapshot.held || snapshot.won ? 1 : 0;
+    held = snapshot.held || snapshot.holding || snapshot.won ? 1 : 0;
 
     const a = clamp(walk.x, 0, 1) * sway, s = Math.sin(phase);
     const breath = Math.sin(time * Math.PI * 2 / 4.5) * sway * (1 - a);

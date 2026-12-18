@@ -311,3 +311,19 @@ test('a cell left hanging past a ledge edge tips over it, falls and settles flat
   assert.ok(Math.max(Math.abs(up.x), Math.abs(up.y), Math.abs(up.z)) > 0.999, 'a face down');
   assert.ok(solidPenetration(s.cell) < MM);
 });
+
+test('the free cell is solid to the player: it blocks walking and can be stood on', async () => {
+  const { level } = await import('../fixtures/spillway-box.js');
+  const c = controls({ ...level, cell: { ...level.cell, position: [0, 0.3, 6.5], stocked: false } });
+  c.tick({}, 60);
+  const start = c.sim.snapshot().player.position;
+  c.aim([0, start[1], 0]);
+  for (let i = 0; i < 240; i++) c.tick({ moveZ: 1 });
+  const s = c.sim.snapshot(), cell = s.cell.position;
+  const gap = Math.hypot(s.player.position[0] - cell[0], s.player.position[2] - cell[2]);
+  assert.ok(gap > 0.55, `stopped against the cell (centres ${gap.toFixed(2)} m apart)`);
+  // a jump onto it lands on its top
+  for (let i = 0; i < 80; i++) c.tick({ moveZ: 1, jumpPressed: i === 0 });
+  const up = c.tick({}, 60).player;
+  assert.ok(up.grounded && up.position[1] > 0.6 + 0.85, `standing on the cell (y ${up.position[1].toFixed(2)})`);
+});

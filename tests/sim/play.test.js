@@ -21,7 +21,7 @@ for(const slot of [0,1])test('solve with near slot '+slot,()=>{
   const powered=tick({},180);
   assert.equal(powered.powered,true);
   assert.equal(powered.doorFraction,1);
-  walk(-5,-6.5);
+  walk(-.6,-8); walk(-5,-8); // round the cell on the pad: it is solid
   assert.ok(walk(-5,-12).won);
   // The held cell crosses on its own event: exactly one crossing per body.
   assert.equal(events.filter(e=>e.kind==='transfer'&&e.sourceId==='player').length,1);

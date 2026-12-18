@@ -45,7 +45,7 @@ test('a full Spillway run reads every tutorial line, in order', () => {
   c.tick({}, 120 * 8);
   c.walk(-0.6, -6.5); c.aim([-2, 3.62, -6.5]); c.tick({}, 60); c.tick({usePressed: true});
   c.tick({}, 120 * 8);
-  c.walk(-5, -6.5);
+  c.walk(-0.6, -8); c.walk(-5, -8); // round the cell on the pad: it is solid
   assert.ok(c.walk(-5, -12).won);
   c.tick({}, 120 * 4);
   // in order; a line overtaken by the run may be skipped (a fast player never hears a backlog)

@@ -84,4 +84,4 @@ Chamber 02 · Breach
 
 Chamber 03 · Lockdown
 
-"Security Camera 01" by Alexander Otterbeck and Yann Kervran (Poly Haven, https://polyhaven.com/a/security_camera_01), licensed CC0 1.0 Universal (https://creativecommons.org/publicdomain/zero/1.0/). Changed by Patch: packed the 1K glTF into one GLB, pivot moved to the bottom centre, credit added to the file, alpha maps restored, simplified LODs added. Changed for Relay: its wall bracket cut away at load and the housing hung in an original gimbal (src/chamber/sentry.js).
+No sourced assets of its own: the security robots, the ion field shader and the wreckage are original geometry and shaders on the materials above (src/chamber/sentry.js, src/chamber/lockdown.js).

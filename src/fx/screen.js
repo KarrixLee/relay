@@ -16,8 +16,8 @@ import { muzzleWorld } from '../tool.js';
 //
 // Beam contact (state.contact, 0..2 s, lethal at 2) is electric, and scales with it:
 // - crackle ticks every 25-55 ms re-roll everything below, so it buzzes instead of wobbling
-// - arcs branch in from the screen edges, reaching further in and multiplying as contact rises,
-//   and crawl over the gun from its muzzle (drawn here, over the viewmodel, which tool.js owns)
+// - the screen rim charges blue and shimmers with each tick (no drawn bolts while alive: they read
+//   as stickers); bolts only storm in during the burned death
 // - sharp camera jitter on each tick, with spasm kicks on the bigger hits
 // - white-hot flashes on random ticks, at most 3 a second (photosensitivity: WCAG 2.3.1)
 // - arcs are blue-white discharge crawling along the screen rim; a warm burn glow rises from below
@@ -27,10 +27,12 @@ import { muzzleWorld } from '../tool.js';
 // Burned: convulsions under a storm of arcs and three flashes, burn-out to white, then the picture
 // collapses like a tube switching off: to a line, to a dot, to black.
 // Reduced motion: no shake, flashes, tearing or collapse; arcs re-form slowly; colours and pulse stay.
-// Security bolts (chamber 3): state.shock (0..1, lethal at 1) drives the same electric layers, and
-// `shocked` (shot down) plays the burned death.
+// Security bolts (chamber 3): state.shock (0..1, lethal at 1) drives the same electric layers.
+// `shocked` (shot down by a robot) is its own death, not the beam's burn-out: the last bolt knocks
+// you back and you go down sideways, the rim charged cold blue, the view greying into black
+// (no white flash, no picture collapse); reduced motion keeps the colours and the fade.
 
-export const DIE = 0.7, BURN = 1, HOLD = 0.15, FADE = 0.5;
+export const DIE = 0.7, BURN = 1, SHOT = 0.9, HOLD = 0.15, FADE = 0.5;
 const FLASH_GAP = 0.34; // seconds between full-screen flashes: under 3 a second
 
 // paint on the lens: a soft tinted vignette with a few runs at the rim, no hard edges
@@ -43,6 +45,7 @@ const CSS = (low) => `
 .sfx>canvas{width:100%;height:100%;-webkit-mask-image:radial-gradient(ellipse at 50% 50%,transparent 30%,rgba(0,0,0,.6) 60%,#000 88%);mask-image:radial-gradient(ellipse at 50% 50%,transparent 30%,rgba(0,0,0,.6) 60%,#000 88%)${low ? '' : ';filter:blur(.5px) drop-shadow(0 0 6px rgba(90,130,255,.7)) drop-shadow(0 0 18px rgba(60,90,255,.45))'}}
 .sfx .heat{background:radial-gradient(ellipse 130% 75% at 50% 112%,rgba(255,170,80,.6) 0,rgba(235,60,25,.38) 40%,transparent 72%),radial-gradient(ellipse at 50% 45%,transparent 42%,rgba(50,0,6,.5) 78%,rgba(18,0,4,.92) 100%)}
 .sfx .pulse{background:radial-gradient(ellipse at 50% 50%,transparent 48%,rgba(255,40,24,.22) 76%,rgba(255,70,40,.6) 100%)}
+.sfx .charge{background:radial-gradient(ellipse at 50% 50%,transparent 48%,rgba(60,105,255,.32) 76%,rgba(125,170,255,.72) 100%);mix-blend-mode:screen}
 .sfx .grain{inset:-200px;mix-blend-mode:screen;background-size:192px 192px;image-rendering:pixelated;-webkit-mask-image:radial-gradient(ellipse at 50% 50%,transparent 38%,#000 80%);mask-image:radial-gradient(ellipse at 50% 50%,transparent 38%,#000 80%)}
 .sfx .coatB{inset:-3%;background:${lensPaint('43,98,255')}}
 .sfx .coatS{inset:-3%;background:${lensPaint('255,106,26')}}
@@ -58,12 +61,13 @@ const CSS = (low) => `
 .sfx .burn{background:radial-gradient(circle at 50% 55%,#fff 0,#fff6f2 38%,rgba(255,170,150,.97) 76%,rgba(200,20,40,.97) 100%)}
 .sfx .vignette{background:radial-gradient(ellipse at 50% 50%,transparent 22%,rgba(0,0,0,.72) 62%,#000 100%)}
 .sfx .black{background:#000}
+.sfx .shot{background:radial-gradient(ellipse at 50% 50%,rgba(20,30,50,.25) 20%,rgba(30,60,140,.6) 62%,rgba(150,190,255,.85) 100%);${low ? '' : '-webkit-backdrop-filter:grayscale(1) brightness(.7);backdrop-filter:grayscale(1) brightness(.7);'}}
 .sfx .crt{background:#fff;box-shadow:0 0 30px 10px rgba(255,140,150,.9),0 0 90px 30px rgba(255,40,60,.6)}
 .sfx .scan{background:repeating-linear-gradient(0deg,rgba(113,245,224,.13) 0 1px,transparent 1px 3px),linear-gradient(rgba(113,245,224,.07),rgba(113,245,224,.07))}
 .sfx .wipe{background:#000;box-shadow:0 -2px 0 #71f5e0,0 -10px 28px rgba(113,245,224,.55)}
 `;
 // Stacking order: the arc canvas goes in after `flash`, under the death layers.
-const LAYERS = ['coatB', 'coatS', 'heat', 'pulse', 'grain', 'flash', 'zap', 'murk', 'bubbles', 'ripple', 'burn', 'vignette', 'black', 'crt', 'scan', 'wipe'];
+const LAYERS = ['coatB', 'coatS', 'heat', 'pulse', 'grain', 'charge', 'flash', 'zap', 'murk', 'bubbles', 'ripple', 'burn', 'shot', 'vignette', 'black', 'crt', 'scan', 'wipe'];
 
 // Colour split for the game canvas on glitch ticks: red one way, green/blue the other.
 const TEAR_SVG = `<filter id="sfx-tear" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB">
@@ -144,13 +148,13 @@ export function createScreenEffects({ low = false, reducedMotion } = {}) {
   const fromP = [0, 0, 0], fromQ = [0, 0, 0, 1];
   const out = { holding: false };
   // electric state, re-rolled on each crackle tick
-  const z = { gun: false, tick: 0, beat: 0, flash: 0, lastFlash: -9, kick: 0, tear: 0, torn: false, arcs: 0, flashes: 0,
+  const z = { gun: false, flick: 0.5, charge: 0, tick: 0, beat: 0, flash: 0, lastFlash: -9, kick: 0, tear: 0, torn: false, arcs: 0, flashes: 0,
     jx: 0, jy: 0, jp: 0, jr: 0, kx: 0, ky: 0 };
-  const dieTime = () => cause === 'burned' ? BURN : DIE;
+  const dieTime = () => cause === 'burned' ? BURN : cause === 'shot' ? SHOT : DIE;
 
   function start(event) {
     phase = 1; t = 0;
-    cause = event.kind === 'burned' || event.kind === 'shocked' ? 'burned' : event.cause === 'water' ? 'water' : 'pit';
+    cause = event.kind === 'burned' ? 'burned' : event.kind === 'shocked' ? 'shot' : event.cause === 'water' ? 'water' : 'pit';
     z.tick = 0; // first convulsion frame at once
     const f = event.from;
     if (f) {
@@ -258,21 +262,22 @@ export function createScreenEffects({ low = false, reducedMotion } = {}) {
       const hit = rand() < (dying ? 0.5 : 0.04 + 0.3 * power * power);
       if (hit) { z.kick = 1; z.kx = sgn(); z.ky = sgn(); }
       if ((hit || dying) && clock - z.lastFlash >= FLASH_GAP && rand() < (dying ? 1 : 0.25 + 0.6 * power)) {
-        z.flash = dying ? 0.85 : 0.18 + 0.4 * power; z.lastFlash = clock; z.flashes++;
+        z.flash = dying ? 0.85 : 0.06 + 0.14 * power; z.lastFlash = clock; z.flashes++;
       }
       z.tear = rand() < (dying ? 0.8 : power * power * 0.4) ? 1 : 0;
     }
     if (shown(L.grain)) L.grain.el.style.backgroundPosition = `${rand() * 192 | 0}px ${rand() * 192 | 0}px`;
     if (tearing) tear(z.tear > 0, power);
-    if (blank) { z.arcs = 0; z.gun = false; return; } // a drop-out: nothing new, the old arcs fade
+    z.flick = motion ? rand() : 0.5;
+    if (blank || !dying) { z.arcs = 0; z.gun = false; return; } // live contact: the rim charges, no bolts
     drawZap(power, dying ? 0.95 : 0.2 + 0.6 * power, dying ? 1.5 : 0.7 + 0.5 * power, dying ? null : camera);
   }
 
   function electric(dt, power, dying, camera) {
     if (power <= 0) {
       if (z.live) { z.live = false; tear(false, 0); drawZap(0, 0, 0, null); }
-      put(L.zap, 0); put(L.flash, 0); put(L.pulse, 0); put(L.grain, 0);
-      z.beat = z.flash = z.kick = 0;
+      put(L.zap, 0); put(L.flash, 0); put(L.pulse, 0); put(L.grain, 0); put(L.charge, 0);
+      z.beat = z.flash = z.kick = z.charge = 0;
       return;
     }
     z.live = true;
@@ -289,6 +294,10 @@ export function createScreenEffects({ low = false, reducedMotion } = {}) {
       ctx.fillStyle = `rgba(0,0,0,${(1 - Math.exp(-dt / (motion ? 0.06 : 0.25))).toFixed(3)})`;
       ctx.fillRect(0, 0, W, H);
     }
+    // the screen rim charges blue, flickering with each crackle tick (eased: a shimmer, not a strobe)
+    const target = dying ? 0 : power * (0.4 + 0.3 * z.flick);
+    z.charge += (target - z.charge) * (1 - Math.exp(-dt / 0.05));
+    put(L.charge, z.charge);
     z.flash *= Math.exp(-dt / 0.05);
     z.kick *= Math.exp(-dt / 0.07);
     put(L.flash, z.flash);
@@ -308,6 +317,11 @@ export function createScreenEffects({ low = false, reducedMotion } = {}) {
       } else if (cause === 'pit') { // free fall into space, tumbling forward and over
         drop = 4.9 * t * t; pitch = -1.15 * k * k; roll = 1.4 * k * k;
         amp = 0.004;
+      } else if (cause === 'shot') { // the bolt knocks you back, a stagger, then down onto your side
+        const hit = Math.exp(-t / 0.08), c = smooth(0.15, 0.85, k);
+        drop = 1.25 * c * c; pitch = 0.35 * smooth(0, 0.25, k) - 0.15 * c; roll = -1.25 * c * c;
+        camera.translateZ(0.25 * smooth(0, 0.2, k));
+        amp = 0.03 * hit;
       } else { // burned: convulsing on the beam, knees giving, then the picture dies
         const c = smooth(0.1, 0.6, k), fit = 1 - smooth(0.45, 0.62, k);
         drop = 0.9 * c * c; pitch = -0.25 * c; roll = 0.7 * c * c;
@@ -351,7 +365,8 @@ export function createScreenEffects({ low = false, reducedMotion } = {}) {
   }
 
   function overlays(k) {
-    const die = phase === 1, water = die && cause === 'water', burned = die && cause === 'burned';
+    const die = phase === 1, water = die && cause === 'water', burned = die && cause === 'burned', shot = die && cause === 'shot';
+    put(L.shot, shot ? smooth(0, 0.25, k) : 0);
     // contact: a hot edge that tunnels the view in as death nears
     put(L.heat, heat * (0.45 + 0.55 * heat));
     // water plunge: blue murk with a wobble, rising bubbles, an impact ripple
@@ -424,7 +439,7 @@ export function createScreenEffects({ low = false, reducedMotion } = {}) {
       electric(0, 0, false, null);
       for (const name of LAYERS) put(L[name], 0);
     },
-    stats: () => ({ phase: ['idle', 'die', 'hold', 'fade'][phase], t, heat, cause, arcs: z.arcs, flashes: z.flashes,
+    stats: () => ({ phase: ['idle', 'die', 'hold', 'fade'][phase], t, heat, cause, arcs: z.arcs, charge: z.charge, flashes: z.flashes,
       torn: z.torn, layers: Object.fromEntries(LAYERS.map((n) => [n, L[n].o])) }),
     dispose() {
       tear(false, 0);

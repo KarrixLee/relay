@@ -15,7 +15,9 @@ function waitFor(c, fn, max = 1200) {
   return false;
 }
 
-// spawn → OBS → the drop → R1's hall, cover to cover → the lab
+const swungSouth = (c) => waitFor(c, (s) => { const r = s.robots.find((u) => u.id === 'R1'); return wrap(r.yaw - R.R1.yaw) > 0.66 && r.lock === 0; });
+const middle = (r) => [r.position[0], r.position[1] + 0.3, r.position[2]];
+// spawn → OBS → the drop → R1's hall, cover to cover, round behind R1: pick it up, throw it down
 function crossHall(c) {
   c.walk(0, 47.5);
   c.walk(-5.4, 47.5);
@@ -24,15 +26,27 @@ function crossHall(c) {
   c.walk(-8, 38);
   c.walk(-7, 34.5); // behind the fallen ceiling bay
   // go when R1 has swung well south (its sweep's far end): the dash is out of its cone
-  assert.ok(waitFor(c, (s) => { const r = s.robots.find((u) => u.id === 'R1'); return wrap(r.yaw - R.R1.yaw) > 0.66 && r.lock === 0; }), 'R1 swings away');
-  c.walk(0.5, 29); // behind the crates
-  assert.ok(waitFor(c, (s) => { const r = s.robots.find((u) => u.id === 'R1'); return wrap(r.yaw - R.R1.yaw) > 0.66 && r.lock === 0; }), 'R1 swings away again');
-  c.walk(6, 25.3); // behind the column
+  assert.ok(swungSouth(c), 'R1 swings away');
+  c.walk(-1.2, 31.2);
+  c.walk(0.8, 29.2); // behind the crates
+  assert.ok(swungSouth(c), 'R1 swings away again');
+  c.walk(0.8, 26.6);
+  c.walk(5.5, 26.2); // past its north edge: out of its reach from here on
+  c.walk(8.4, 28);
+  c.walk(8.4, 32.6); // right behind it
+  assert.equal(c.aim(middle(unit(c, 'R1')), {usePressed: true}).holding, 'R1', 'picked R1 up from behind');
+  c.tick({}, 30);
+  c.face(Math.PI / 2 + 0.3, 0.1);
+  c.tick({moveZ: 1}, 40);
+  c.tick({moveZ: 1, usePressed: true}); // thrown
+  c.tick({}, 300);
+  assert.ok(!unit(c, 'R1').alive && unit(c, 'R1').knocked, 'R1 down for good');
+  c.walk(9.5, 25.5);
   c.walk(9.5, 24.3);
   c.walk(9.5, 19);
   return c.walk(9.5, 15);
 }
-// the button, the cell, and through the gauntlet under R2 with the cell held up
+// the button, the cell, up the gauntlet with the cell held up as a shield, thrown into R2
 function gauntlet(c) {
   c.walk(6.2, 13);
   c.aim(level.button.position, {usePressed: true});
@@ -41,11 +55,21 @@ function gauntlet(c) {
   assert.ok(c.aim(c.sim.snapshot().cell.position, {usePressed: true}).held, 'picked up the cell');
   c.walk(-2.5, 9.2);
   c.walk(-3.6, 9.2); // in the doorway's mouth, still out of R2's sight
-  for (let i = 0; i < 60; i++) c.aim(R.R2.position); // cell up toward where it hangs
-  for (let i = 0; i < 2400 && c.sim.snapshot().player.position[2] > -12; i++) {
-    const p = c.sim.snapshot().player.position;
-    c.aim(R.R2.position, {moveZ: 1, moveX: p[0] > -6.4 ? -1 : 0}); // into the gauntlet's middle, eyes on it
+  const slit = () => unit(c, 'R2').sensor;
+  for (let i = 0; i < 60; i++) c.aim(slit()); // cell up toward it
+  for (let i = 0; i < 2400; i++) {
+    const p = c.sim.snapshot().player.position, s = slit();
+    if (Math.hypot(p[0] - s[0], p[2] - s[2]) < 3.2) break;
+    c.aim(s, {moveZ: 1, moveX: p[0] > -6.4 ? -1 : 0}); // into the gauntlet's middle, eyes on it
   }
+  c.aim(slit(), {moveZ: 1, usePressed: true}); // let go mid-stride: the cell flies on into it
+  c.tick({}, 240);
+  assert.ok(!unit(c, 'R2').alive && unit(c, 'R2').knocked, 'the thrown cell knocked R2 over');
+  const cell = c.sim.snapshot().cell.position;
+  c.walk(cell[0], cell[2] + 1.6);
+  assert.ok(c.aim(c.sim.snapshot().cell.position, {usePressed: true}).held, 'the cell back in hand');
+  c.walk(-5.2, -11); // round the wreck
+  c.walk(-5.2, -15);
   c.walk(-6.5, -20);
   return c.walk(-11, -20);
 }
@@ -62,7 +86,7 @@ test('lockdown: the full run, spawn to exit', () => {
   const at = gauntlet(c);
   assert.equal(zoneAt(level, at.player.position), 'atrium');
   assert.ok(at.held, 'carried the cell through the gauntlet');
-  assert.equal(kinds(c.events, 'zap').filter((z) => z.sourceId === 'R2').length <= 1, true, 'the cell shielded the walk');
+  assert.equal(kinds(c.events, 'zap').filter((z) => z.sourceId === 'R2').length, 0, 'the cell shielded the walk');
   assert.equal(at.checkpoint, 'cp.atrium');
   // dead ground under the ledge: set the cell down, link E and F, the beam burns R3 out
   c.tick({usePressed: true}); c.tick({}, 60);
@@ -126,6 +150,40 @@ test('lockdown: spawn, the corridor and the balcony are safe; the first unit is 
   assert.ok(s.eye.position[2] > glass.max[2] && R.R1.position[2] < glass.min[2]);
 });
 
+test('lockdown: the dead unit on the balcony can be picked up and thrown, safely', () => {
+  const c = controls(level);
+  const r0 = unit(c, 'R0');
+  assert.ok(!r0.alive && r0.knocked, 'starts down');
+  c.walk(2.7, 47.8);
+  assert.equal(c.aim(middle(unit(c, 'R0')), {usePressed: true}).holding, 'R0');
+  c.tick({}, 60);
+  c.face(Math.PI / 2, 0);
+  c.tick({moveZ: 1}, 30);
+  c.tick({moveZ: 1, usePressed: true});
+  c.tick({}, 240);
+  assert.equal(c.sim.snapshot().holding, null);
+  assert.equal(kinds(c.events, 'zap').length + kinds(c.events, 'shocked').length, 0);
+});
+
+test('lockdown: standing at the laser for 2 s does not kill; a robot kill is its own event', () => {
+  const c = controls(level);
+  crossHall(c);
+  gauntlet(c);
+  c.tick({usePressed: true});
+  c.walk(-12, -10.5); // beside the beam, at the emitter end of the floor
+  const before = c.events.length;
+  c.tick({}, 240);
+  const after = c.events.slice(before);
+  assert.equal(kinds(after, 'shocked').length + kinds(after, 'burned').length, 0, 'safe beside the laser');
+  assert.equal(kinds(after, 'spotted').length, 0, 'no unit watches the laser');
+  // out on the open floor in R3's sight, it kills: 'shocked', naming the unit, never 'burned'
+  c.walk(-20, -17.5);
+  c.tick({}, 480);
+  const shot = kinds(c.events.slice(before), 'shocked');
+  assert.ok(shot.length >= 1 && shot[0].by === 'R3', 'shot down by R3');
+  assert.equal(kinds(c.events.slice(before), 'burned').length, 0);
+});
+
 test('lockdown: the gauntlet without the cell is lethal, and the lab checkpoint takes you back', () => {
   const c = controls(level);
   crossHall(c);
@@ -144,8 +202,8 @@ test('lockdown: the dead ground under the ledge is safe while R3 lives; the open
   c.tick({usePressed: true});
   for (const [x, z] of [[-14, -24], [-20, -24], [-30, -22], [-12, -18]]) { c.walk(x, z); c.tick({}, 60); }
   assert.equal(kinds(c.events, 'zap').filter((z) => z.sourceId === 'R3').length, 0, 'under the lip');
-  c.walk(-20, -12);
-  c.tick({}, 240);
+  c.walk(-20, -17.5);
+  c.tick({}, 600);
   assert.ok(kinds(c.events, 'zap').some((z) => z.sourceId === 'R3'), 'R3 shoots in the open');
 });
 
@@ -162,6 +220,47 @@ test('lockdown: every wall panel is deep enough to walk through', () => {
 
 test('lockdown: the beam out of F runs square into R3', () => {
   const e = level.emitters[0], dy = e.position[1] - H.E.center[1];
-  const exit = [H.F.center[0], H.F.center[1] + dy];
-  assert.ok(Math.abs(exit[0] - R.R3.position[0]) < 0.2 && Math.abs(exit[1] - R.R3.position[1]) < 0.2);
+  const exit = [H.F.center[0], H.F.center[1] + dy], foot = R.R3.position;
+  assert.ok(Math.abs(exit[0] - foot[0]) < 0.2 && exit[1] > foot[1] + 0.2 && exit[1] < foot[1] + 1.1, 'through its body');
+});
+
+test('lockdown: every doorway between spaces carries an ion field', () => {
+  const doors = [['corridor', 'obs'], ['hall', 'lab'], ['lab', 'gauntlet'], ['gauntlet', 'atrium']];
+  for (const [a, b] of doors) {
+    const f = level.fields.find((x) => {
+      const mid = x.min.map((v, k) => (v + x.max[k]) / 2), thin = x.max[0] - x.min[0] < x.max[2] - x.min[2] ? 0 : 2;
+      const near = (d) => { const p = mid.slice(); p[thin] += d; p[1] = x.min[1] + 0.5; return zoneAt(level, p); };
+      return [near(-0.6), near(0.6)].sort().join() === [a, b].sort().join();
+    });
+    assert.ok(f, `a field between ${a} and ${b}`);
+  }
+});
+
+test('lockdown: no seam between spaces shows the void (every boundary is walled, glazed or opens into a space)', () => {
+  const inside = (p, b) => p.every((v, i) => v > b.min[i] && v < b.max[i]);
+  // the torn ceiling over the fallen bay is open on purpose (its deck is drawn above it)
+  const torn = level.solids.find((s) => s.id === 'ceiling.hall.void');
+  // the exit vestibule behind the door counts as a space (floor to roof)
+  const by = (id) => level.solids.find((s) => s.id === id), vf = by('vestibule.floor'), vr = by('vestibule.roof');
+  const spaces = [...level.spaces, { id: 'vestibule', min: [vf.min[0], vf.max[1], vf.min[2]], max: [vf.max[0], vr.min[1], vf.max[2]] }];
+  const holes = [];
+  for (const sp of level.spaces) for (let a = 0; a < 3; a++) for (const sign of [-1, 1]) {
+    const u = (a + 1) % 3, v = (a + 2) % 3, plane = sign > 0 ? sp.max[a] : sp.min[a];
+    for (let s = sp.min[u] + 0.07; s < sp.max[u]; s += 0.2) for (let t = sp.min[v] + 0.07; t < sp.max[v]; t += 0.2) {
+      const p = [0, 0, 0]; p[u] = s; p[v] = t;
+      if (a === 1 && sign > 0 && p[0] > torn.min[0] && p[0] < torn.max[0] && p[2] > torn.min[2] && p[2] < torn.max[2]) continue;
+      // walking out of the space: a wall face right at the boundary, or (through a doorway or
+      // window reveal) another space or a pane within 0.6 m. A solid set back in the slot is a face
+      // nobody dresses: the void shows through.
+      let closed = false;
+      for (let d = 0.03; d <= 0.6; d += 0.05) {
+        p[a] = plane + sign * d;
+        const solid = level.solids.find((o) => inside(p, o));
+        if (solid) { closed = d < 0.05 || solid.surface === 'glass'; break; }
+        if (spaces.some((o) => o !== sp && inside(p, { min: o.min.map((x) => x - 0.01), max: o.max.map((x) => x + 0.01) }))) { closed = true; break; }
+      }
+      if (!closed) holes.push(`${sp.id} ${p.map((x) => x.toFixed(2))}`);
+    }
+  }
+  assert.deepEqual(holes.slice(0, 5), [], `${holes.length} open points`);
 });

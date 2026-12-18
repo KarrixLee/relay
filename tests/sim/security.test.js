@@ -1,14 +1,15 @@
-// Security units (src/sim/security.js) on the fixed fixture box: one unit on the west wall,
-// aimed at spawn, never sweeping (arc 0) unless a test says so.
+// Security robots (src/sim/security.js) on the fixed fixture box: one robot standing on the south
+// deck west of spawn, facing it, never sweeping (arc 0) unless a test says so.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {fixture, controls} from './rig.js';
-import {createSecurity, SENTRY, SHOCK} from '../../src/sim/security.js';
+import {createSecurity, sensorAt, SENTRY, SHOCK} from '../../src/sim/security.js';
 
-const EYE = [-7.5, 2.5, 9]; // on the west wall, level with spawn (0, 0, 9)
+const FOOT = [-7, 0, 9]; // on the deck west of spawn (0, 0, 9), facing east
 const target = (p) => [p[0], p[1] + 0.57 + 0.9, p[2]]; // feet → the aim point the sim uses
 const aimAt = (from, to) => { const d = to.map((v, i) => v - from[i]); return {yaw: Math.atan2(-d[0], -d[2]), pitch: Math.atan2(d[1], Math.hypot(d[0], d[2]))}; };
-const unit = (extra = {}) => ({id: 'U', mount: 'wall', position: EYE, ...aimAt(EYE, target([0, 0, 9])), arc: 0, period: 6, phase: 0, fov: 0.4, range: 20, ...extra});
+const EAST = -Math.PI / 2, EYE = sensorAt({position: FOOT, yaw: EAST});
+const unit = (extra = {}) => ({id: 'U', position: FOOT, yaw: EAST, pitch: aimAt(EYE, target([0, 0, 9])).pitch, arc: 0, period: 6, phase: 0, fov: 0.4, range: 20, ...extra});
 const scene = (robots = [unit()], extra = {}) => fixture({robots, ...extra});
 const kinds = (events, kind) => events.filter((e) => e.kind === kind);
 
@@ -30,7 +31,7 @@ test('a unit sees the player in its cone and fires only after the wind-up', () =
 });
 
 test('outside the cone, out of range or behind a wall it sees nothing', () => {
-  const wide = controls(scene([unit({yaw: aimAt(EYE, target([0, 0, 9])).yaw + 1.2})]));
+  const wide = controls(scene([unit({yaw: EAST + 1.2})]));
   wide.tick({}, 240);
   assert.equal(kinds(wide.events, 'zap').length + kinds(wide.events, 'spotted').length, 0, 'out of the cone');
   const far = controls(scene([unit({range: 5})]));
@@ -46,7 +47,7 @@ test('outside the cone, out of range or behind a wall it sees nothing', () => {
   assert.equal(kinds(glass.events, 'spotted').length, 0, 'glass blocks sight (and so bolts)');
   const L3 = scene();
   const grate = controls({...L3, solids: [...L3.solids, {id: 'g', surface: 'grate', min: [-4, 0, 7], max: [-3.95, 4, 11]}]});
-  grate.tick({}, 120);
+  grate.tick({}, 240);
   assert.ok(kinds(grate.events, 'zap').length > 0, 'a grate does not');
 });
 
@@ -54,7 +55,7 @@ test('a peek shorter than the wind-up is never shot; lock drains out of sight', 
   const L = scene();
   // a wall the player hides behind (x 1.2..1.6, z 9.6..11); a step north is in the open
   const c = controls({...L, spawn: {...L.spawn, position: [1.9, 0, 10.4]}, solids: [...L.solids, {id: 'cover', surface: 'wall', min: [1.2, 0, 9.6], max: [1.6, 4, 11]}],
-    robots: [unit({...aimAt(EYE, target([1.9, 0, 9.5])), fov: 0.5})]});
+    robots: [unit({pitch: aimAt(EYE, target([1.9, 0, 9.5])).pitch, fov: 0.5})]});
   for (let k = 0; k < 4; k++) {
     c.walk(1.9, 8.8); // out: seen
     c.walk(1.9, 10.4); // and back
@@ -74,10 +75,10 @@ test('shock slows the player in step with the meter, then drains', () => {
   assert.ok(speed <= 5 * (1 - SHOCK.slow * shock) + 1e-6, `speed ${speed} at shock ${shock}`);
   // the meter on its own: holds a moment after the last hit, then drains to zero
   const e = createSecurity({robots: [unit()]}, {blocked: () => false, event: () => {}});
-  for (let i = 0; i < 90; i++) e.step(1 / 120, target([0, 0, 9]));
+  for (let i = 0; i < 140; i++) e.step(1 / 120, target([0, 0, 9]));
   const after = e.shock;
   assert.ok(after > 0 && Math.abs(e.slow() - (1 - SHOCK.slow * after)) < 1e-9);
-  for (let i = 0; i < 90; i++) e.step(1 / 120, [100, 100, 100]); // out of range
+  for (let i = 0; i < 50; i++) e.step(1 / 120, [100, 100, 100]); // out of range
   assert.ok(Math.abs(e.shock - after) < 1e-9, 'holds for a moment');
   for (let i = 0; i < 240; i++) e.step(1 / 120, [100, 100, 100]);
   assert.ok(e.shock < after, 'then drains');
@@ -122,14 +123,28 @@ test('the cell held between the player and its eye blocks sight and bolts', () =
   assert.ok(kinds(c.events, 'zap').length > 0, 'exposed once it is not in the way');
 });
 
-test('a beam through a unit burns it out for good', () => {
-  const L = scene([unit()], {emitters: [{id: 'em', position: [7.9, 2.5, 9], direction: [-1, 0, 0]}]});
+test('a beam through a unit burns it out for good and it falls', () => {
+  const L = scene([unit()], {emitters: [{id: 'em', position: [7.9, 0.8, 9], direction: [-1, 0, 0]}]});
   const c = controls(L);
   const s = c.tick({}, 1);
   assert.equal(s.beams[0].end, 'robot');
-  assert.ok(c.events.some((e) => e.kind === 'robotDown' && e.sourceId === 'U'));
+  assert.ok(c.events.some((e) => e.kind === 'robotDown' && e.sourceId === 'U' && e.cause === 'beam'));
   c.tick({}, 300);
-  assert.equal(c.sim.snapshot().robots[0].alive, false);
+  const r = c.sim.snapshot().robots[0];
+  assert.equal(r.alive, false);
+  assert.ok(r.knocked && r.grounded, 'toppled onto the deck');
   assert.equal(kinds(c.events, 'zap').length, 0, 'burned before it could fire');
-  assert.notEqual(c.sim.snapshot().beams[0].end, 'robot', 'the wreck no longer stops the beam');
+});
+
+test('a robot kill takes 2.5 s of unbroken sight, names the robot, and the meter drains fast', () => {
+  const c = controls(scene());
+  c.tick({}, 480);
+  const shocked = kinds(c.events, 'shocked')[0], first = kinds(c.events, 'spotted')[0];
+  assert.ok(shocked && shocked.by === 'U', 'the death names the robot');
+  assert.ok((shocked.tick - first.tick) / 120 >= 2.5, `killed after ${(shocked.tick - first.tick) / 120} s`);
+  assert.ok(SENTRY.windup >= 1, 'a telegraph of a second or more');
+  const e = createSecurity({robots: [unit()]}, {blocked: () => false, event: () => {}});
+  for (let i = 0; i < 160; i++) e.step(1 / 120, target([0, 0, 9])); // one hit
+  for (let i = 0; i < 120 * 1.2; i++) e.step(1 / 120, [100, 100, 100]);
+  assert.equal(e.shock, 0, 'gone a second and a bit out of sight');
 });

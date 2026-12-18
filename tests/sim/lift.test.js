@@ -108,7 +108,7 @@ for (const slot of [0, 1]) test(`solve from the arrival cab with near slot ${slo
   walk(-.6, -6.5);
   aim([-2, 3.62, -6.5], {usePressed: true});
   assert.equal(tick({}, 180).doorFraction, 1);
-  walk(-5, -6.5);
+  walk(-.6, -8); walk(-5, -8); // round the cell on the pad: it is solid
   assert.equal(sim.snapshot().lifts.exit.phase, 'open');
   const won = walk(-5, -12);
   assert.ok(won.won);
