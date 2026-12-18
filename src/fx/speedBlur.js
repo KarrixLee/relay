@@ -2,8 +2,8 @@ import * as THREE from 'three';
 
 // Speed blur: past a run (5 m/s), a zoom blur streaks the view toward where you're heading: speed
 // paint, bounce paint, the launch pad. The centre of motion stays sharp, the edges smear.
-// Costs nothing until it's needed: only while blurring is the frame drawn to a target and
-// blurred onto the screen (its shader is compiled at load). Reduced motion: half strength. Low: off.
+// While fast, the finished frame is copied and drawn back blurred: one copy and one full-screen
+// pass, nothing at normal speed. Its shader is compiled at load. Reduced motion: half strength. Low: off.
 // createSpeedBlur(renderer, { low, reducedMotion }) → { render(scene, camera, snapshot, dt), amount(), dispose() }
 
 const SLOW = 6.5, FAST = 12.5; // m/s: none at or under SLOW, full at FAST
@@ -27,6 +27,7 @@ export function focusOf(velocity, camera, out = new THREE.Vector2()) {
   return out.set(Math.min(0.8, Math.max(0.2, x)), Math.min(0.8, Math.max(0.2, y)));
 }
 
+// Samples the finished, tone-mapped frame (copied off the screen), so it writes colour as is.
 const FRAG = /* glsl */ `
 uniform sampler2D map; uniform vec2 focus; uniform float strength;
 varying vec2 vUv;
@@ -36,30 +37,38 @@ void main() {
   vec2 stepUv = d * strength * edge / 14.0;
   vec4 sum = vec4(0.0);
   for (int i = 0; i < 14; i++) sum += texture2D(map, vUv - stepUv * float(i));
-  gl_FragColor = sum / 14.0;
-  #include <tonemapping_fragment>
-  #include <colorspace_fragment>
+  gl_FragColor = vec4(sum.rgb / 14.0, 1.0);
 }`;
 
+// The scene always renders straight to the screen, as without blur; while fast, that frame is
+// copied into a texture and drawn back blurred. (Rendering the scene into a render target instead
+// would compile a second program for every material on the first fast frame: a visible stall.)
 export function createSpeedBlur(renderer, { low = false, reducedMotion } = {}) {
   if (reducedMotion === undefined) reducedMotion = !!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-  let rush = 0, target = null, quad = null, material = null, ortho = null;
-  const size = new THREE.Vector2(), focus = new THREE.Vector2(0.5, 0.5);
+  let rush = 0, frame = null, quad = null, material = null, ortho = null, primed = false;
+  const size = new THREE.Vector2(), focus = new THREE.Vector2(0.5, 0.5), origin = new THREE.Vector2();
   const scale = reducedMotion ? 0.5 : 1;
 
+  function fit() { // the copy texture matches the drawing buffer
+    renderer.getDrawingBufferSize(size);
+    if (frame && frame.image.width === size.x && frame.image.height === size.y) return false;
+    frame?.dispose();
+    frame = new THREE.FramebufferTexture(size.x, size.y);
+    material.uniforms.map.value = frame;
+    return true;
+  }
   function setup() {
-    target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
     material = new THREE.ShaderMaterial({
-      uniforms: { map: { value: target.texture }, focus: { value: focus }, strength: { value: 0 } },
+      uniforms: { map: { value: null }, focus: { value: focus }, strength: { value: 0 } },
       vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
-      fragmentShader: FRAG, depthTest: false, depthWrite: false,
+      fragmentShader: FRAG, depthTest: false, depthWrite: false, toneMapped: false,
     });
     quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material);
     quad.frustumCulled = false;
     ortho = new THREE.Camera();
   }
 
-  // set up and compile now, at load: compiling on the first launch would hitch the frame it's needed
+  // set up and compile now, at load, so the first fast frame costs no more than any other
   if (!low && renderer?.compile) { setup(); renderer.compile(quad, ortho); }
 
   return {
@@ -67,17 +76,22 @@ export function createSpeedBlur(renderer, { low = false, reducedMotion } = {}) {
     render(scene, camera, snapshot, dt) {
       const v = snapshot?.player?.velocity;
       rush = low || !v ? 0 : stepRush(rush, Math.hypot(v[0], v[1], v[2]), dt);
-      if (!rush) { renderer.render(scene, camera); return; }
-      if (!target) setup();
-      renderer.getDrawingBufferSize(size);
-      if (target.width !== size.x || target.height !== size.y) target.setSize(size.x, size.y);
+      renderer.render(scene, camera);
+      if (low || !material) return;
+      // the first frame (and after a resize) copies once anyway: the texture's GPU storage is
+      // made now, not on the first fast frame
+      const resized = fit();
+      if (!rush && primed && !resized) return;
+      renderer.copyFramebufferToTexture(frame, origin);
+      primed = true;
+      if (!rush) return;
       focusOf(v, camera, focus);
       material.uniforms.strength.value = 0.11 * rush * scale;
-      renderer.setRenderTarget(target);
-      renderer.render(scene, camera);
-      renderer.setRenderTarget(null);
+      const clear = renderer.autoClear;
+      renderer.autoClear = false;
       renderer.render(quad, ortho);
+      renderer.autoClear = clear;
     },
-    dispose() { target?.dispose(); material?.dispose(); quad?.geometry.dispose(); },
+    dispose() { frame?.dispose(); material?.dispose(); quad?.geometry.dispose(); },
   };
 }
