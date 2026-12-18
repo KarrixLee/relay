@@ -909,7 +909,9 @@ export function createSimulation(level, options={}) {
     if(powered||!blocked)doorFraction=clamp(doorFraction+(powered?1:-1)*DT*1.5,0,1);
     dispense();
     if(!won&&inside(player.p,exit)){won=true;event('won',exit.id,player.p);}
-    if(died){died=false;trigger('death');}
+    // a death resets the room: the cell goes back to its dispenser and the floors are wiped (the
+    // tubes keep pouring, so linked paint builds up again; a new paintEpoch clears the renderer)
+    if(died){died=false;trigger('death');paint=new Map();paintEpoch++;drainedLink=0;}
     return snapshot();
   }
   reset();

@@ -146,7 +146,7 @@ export function createScreenEffects({ low = false, reducedMotion } = {}) {
   let phase = 0, t = 0, cause = 'pit', clock = 0, heat = 0;
   // crossing an ion field (EF): a faint violet rim and a tiny quick shake, so the reset is felt
   let ion = 0, ionT = 9, ionDir = 1;
-  // paint over the lens: each drench tops up `coat`; `lens` eases toward it (in over ~0.4 s, out over ~4 s)
+  // paint over the lens: each drench tops up `coat`; `lens` eases toward it (in over ~0.4 s, out over ~2 s)
   const coat = { bounce: 0, speed: 0 }, lens = { bounce: 0, speed: 0 };
   const fromP = [0, 0, 0], fromQ = [0, 0, 0, 1];
   const out = { holding: false };
@@ -359,8 +359,8 @@ export function createScreenEffects({ low = false, reducedMotion } = {}) {
   // paint on the lens: eases in, lingers, then slowly slides down and fades
   function paintLens(dt) {
     for (const [c, layer] of [['bounce', L.coatB], ['speed', L.coatS]]) {
-      coat[c] = phase === 2 ? 0 : Math.max(0, coat[c] - dt * 0.25);
-      lens[c] = phase === 2 ? 0 : lens[c] + (coat[c] - lens[c]) * (1 - Math.exp(-dt * (coat[c] > lens[c] ? 6 : 1.5)));
+      coat[c] = phase === 2 ? 0 : Math.max(0, coat[c] - dt * 0.5);
+      lens[c] = phase === 2 ? 0 : lens[c] + (coat[c] - lens[c]) * (1 - Math.exp(-dt * (coat[c] > lens[c] ? 6 : 2.5)));
       const o = lens[c] < 0.01 ? 0 : 0.85 * smooth(0, 0.8, lens[c]);
       put(layer, o);
       if (o && motion) transform(layer, `translateY(${(4 * (1 - lens[c])).toFixed(2)}%)`);

@@ -152,8 +152,8 @@ test('paint drenching the player tints the lens in its coat colour, eases in, li
   assert.ok(soaked > 0.5, `soaked (${soaked})`);
   for (let i = 0; i < 90; i++) fx.update({}, { dt: 1 / 60 });
   assert.ok(fx.stats().layers.coatS > 0.3, 'still there 1.5 s later');
-  for (let i = 0; i < 600; i++) fx.update({}, { dt: 1 / 60 });
-  assert.equal(fx.stats().layers.coatS, 0, 'gone after ~10 s');
+  for (let i = 0; i < 180; i++) fx.update({}, { dt: 1 / 60 });
+  assert.equal(fx.stats().layers.coatS, 0, 'gone within ~5 s');
 });
 
 test('security shock drives the electric edge with the meter; shot down is its own death, not the burn', () => {
