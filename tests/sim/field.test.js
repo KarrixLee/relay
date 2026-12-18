@@ -27,6 +27,7 @@ test('crossing an EF closes both portals; a carried cell is destroyed and a new 
   assert.equal(gone[0].reason, 'field');
   assert.equal(kinds(c, 'lost')[0].reason, 'field');
   assert.equal(kinds(c, 'fieldCleared').length, 1, 'nothing open: no clearing');
+  assert.equal(kinds(c, 'fieldPass').length, 3, 'every pass is announced, portals or not (over, back, in with the cell)');
   c.tick({}, 400);
   const fresh = c.sim.snapshot();
   assert.ok(fresh.cell && fresh.dispenser.state !== 'destroying', 'the dispenser delivered a new cell');

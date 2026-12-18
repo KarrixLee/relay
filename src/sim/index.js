@@ -140,6 +140,7 @@ export function createSimulation(level, options={}) {
     max:[0,1,2].map(i=>Math.max(...level.solids.map(s=>s.max[i])))};
   bounds.min[1]=Math.max(bounds.min[1],-3);
   let player,cell,bots=[],yaw,pitch,held,heldThrough,yawOffset,trapped,tick,slots,events,sequence=0,revision=0;
+  let fieldIn=null; // the ion field the player is in, to announce each pass once
   let swingFraction=0,powered,padDepth,doorFraction,won,support,solids,dispenser,entered,releasedAt,cabs,replay=false;
   const emitters=level.emitters??[], receivers=level.receivers??[], pourers=level.pourers??[], launchers=level.launchers??[];
   let beams,contact,clearFor,touching,taps,paint,paintEpoch=0,seedRand,drainedLink=0,died=false; // died: a death this tick; the cell goes back to the dispenser at the end of it
@@ -174,7 +175,7 @@ export function createSimulation(level, options={}) {
     cell={...body(seed.position),phase:'free'}; slots=[null,null]; events=[];
     beams=[]; contact=clearFor=0; touching=false; paint=new Map(); paintEpoch++; seedRand=1; drainedLink=0; died=false;
     taps=pourers.map(def=>({def,acc:0,next:0,blobs:[],poured:0,wx:0,wz:0}));
-    tick=support=padDepth=doorFraction=swingFraction=0; won=powered=false;
+    tick=support=padDepth=doorFraction=swingFraction=0; won=powered=false; fieldIn=null;
     dispenser={state:'ready',elapsed:0,hatch:0,blocked:false}; entered=0;
     // A stocked chamber starts with its cell held up in the tube; the button lets it down.
     if(seed.stocked&&hatch){const [x,y,z]=hatch.position;cell={...body([x,y+CRADLE+local[1],z]),phase:'tube'};dispenser.state='stocked';}
@@ -894,6 +895,9 @@ export function createSimulation(level, options={}) {
       if(held===r) release();
       knock(r,r.velocity.clone(),'field'); // fried: down for good wherever it lands
     }
+    const passing=fields.find(f=>overlaps(player.p,dims,f))??null; // every pass is felt (src/fx/screen.js), portals or not
+    if(passing&&passing!==fieldIn) event('fieldPass',passing.id,player.p);
+    fieldIn=passing;
     for(const f of fields) if(slots.some(Boolean)&&overlaps(player.p,dims,f)){
       if(heldThrough!==null) release();
       for(const i of [0,1]) if(slots[i]){slots[i]=null;event('closed','player',player.p,{slot:i,field:f.id});}

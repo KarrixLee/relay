@@ -46,7 +46,7 @@ const CSS = (low) => `
 .sfx .heat{background:radial-gradient(ellipse 130% 75% at 50% 112%,rgba(255,170,80,.6) 0,rgba(235,60,25,.38) 40%,transparent 72%),radial-gradient(ellipse at 50% 45%,transparent 42%,rgba(50,0,6,.5) 78%,rgba(18,0,4,.92) 100%)}
 .sfx .pulse{background:radial-gradient(ellipse at 50% 50%,transparent 48%,rgba(255,40,24,.22) 76%,rgba(255,70,40,.6) 100%)}
 .sfx .charge{background:radial-gradient(ellipse at 50% 50%,transparent 48%,rgba(60,105,255,.32) 76%,rgba(125,170,255,.72) 100%);mix-blend-mode:screen}
-.sfx .ion{background:radial-gradient(ellipse at 50% 50%,transparent 50%,rgba(140,90,255,.28) 78%,rgba(175,125,255,.55) 100%);mix-blend-mode:screen}
+.sfx .ion{background:radial-gradient(ellipse at 50% 50%,rgba(120,70,255,.08) 25%,rgba(140,90,255,.4) 62%,rgba(185,130,255,.85) 100%);mix-blend-mode:screen}
 .sfx .grain{inset:-200px;mix-blend-mode:screen;background-size:192px 192px;image-rendering:pixelated;-webkit-mask-image:radial-gradient(ellipse at 50% 50%,transparent 38%,#000 80%);mask-image:radial-gradient(ellipse at 50% 50%,transparent 38%,#000 80%)}
 .sfx .coatB{inset:-3%;background:${lensPaint('43,98,255')}}
 .sfx .coatS{inset:-3%;background:${lensPaint('255,106,26')}}
@@ -144,7 +144,7 @@ export function createScreenEffects({ low = false, reducedMotion } = {}) {
 
   // transition: phase 0 idle, 1 die, 2 hold, 3 fade
   let phase = 0, t = 0, cause = 'pit', clock = 0, heat = 0;
-  // crossing an ion field (EF): a faint violet rim and a tiny quick shake, so the reset is felt
+  // passing through an ion field (EF): a violet vignette and a quick shake, every pass
   let ion = 0, ionT = 9, ionDir = 1;
   // paint over the lens: each drench tops up `coat`; `lens` eases toward it (in over ~0.4 s, out over ~2 s)
   const coat = { bounce: 0, speed: 0 }, lens = { bounce: 0, speed: 0 };
@@ -414,7 +414,7 @@ export function createScreenEffects({ low = false, reducedMotion } = {}) {
         const kind = events[i].kind;
         if (kind === 'fall' || kind === 'burned' || kind === 'shocked') start(events[i]);
         else if (kind === 'drenched') { const c = events[i].coat; coat[c] = Math.min(1, coat[c] + 0.2); }
-        else if (kind === 'fieldCleared') { ion = 1; ionT = 0; ionDir = Math.random() < 0.5 ? -1 : 1; }
+        else if (kind === 'fieldPass' || kind === 'fieldCleared') { ion = 1; ionT = 0; ionDir = Math.random() < 0.5 ? -1 : 1; }
       }
       if (phase === 1 && t >= dieTime()) { phase = 2; t -= dieTime(); }
       if (phase === 2 && t >= HOLD) { phase = 3; t -= HOLD; }
@@ -435,12 +435,13 @@ export function createScreenEffects({ low = false, reducedMotion } = {}) {
       else if (camera && motion && heat > 0.01) jitter(camera);
       overlays(k);
       paintLens(dt);
-      ion *= Math.exp(-dt / 0.35); if (ion < 0.01) ion = 0;
-      put(L.ion, phase ? 0 : 0.55 * ion);
+      ion *= Math.exp(-dt / 0.45); if (ion < 0.03) ion = 0;
+      put(L.ion, phase ? 0 : 0.9 * ion);
       ionT += dt;
-      if (camera && motion && !phase && ionT < 0.3) { // a damped buzz, under a degree
-        const a = 0.01 * Math.exp(-ionT / 0.07) * Math.sin(ionT * 75);
-        camera.rotateZ(a * ionDir); camera.rotateX(0.4 * a); camera.updateMatrixWorld();
+      if (camera && motion && !phase && ionT < 0.4) { // a damped buzz: a jolt of ~2 degrees, gone in 0.4 s
+        const e = Math.exp(-ionT / 0.1), a = 0.035 * e * Math.sin(ionT * 70);
+        camera.rotateZ(a * ionDir); camera.rotateX(0.5 * a); camera.rotateY(0.3 * e * Math.sin(ionT * 53 + 1) * 0.035);
+        camera.position.y += 0.015 * e * Math.sin(ionT * 61); camera.updateMatrixWorld();
       }
       out.holding = phase === 1 || phase === 2;
       return out;

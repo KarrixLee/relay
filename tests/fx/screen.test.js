@@ -173,13 +173,13 @@ test('security shock drives the electric edge with the meter; shot down is its o
   assert.ok(run(SHOT + HOLD + 0.05).holding === false);
 });
 
-test('crossing an ion field: a faint violet rim and a tiny quick shake, both gone within a second', () => {
+test('passing an ion field: a violet vignette and a quick shake, both gone within a second and a half', () => {
   const { fx, camera, step } = setup();
-  step([{ kind: 'fieldCleared' }]);
+  step([{ kind: 'fieldPass' }]);
   let shake = 0, peak = 0;
   for (let i = 0; i < 10; i++) { step(); shake = Math.max(shake, camera.quaternion.angleTo(new THREE.Quaternion())); peak = Math.max(peak, fx.stats().layers.ion); }
-  assert.ok(peak > 0.2 && peak < 0.6, `faint rim (${peak})`);
-  assert.ok(shake > 0.001 && shake < 0.02, `tiny shake (${shake} rad)`);
+  assert.ok(peak > 0.7, `strong vignette (${peak})`);
+  assert.ok(shake > 0.015 && shake < 0.07, `quick shake, a few degrees at most (${shake} rad)`);
   for (let i = 0; i < 90; i++) step();
   assert.equal(fx.stats().layers.ion, 0);
   assert.ok(camera.quaternion.angleTo(new THREE.Quaternion()) < 1e-6, 'camera settled');
