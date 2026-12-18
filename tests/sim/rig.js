@@ -3,18 +3,20 @@ import * as THREE from 'three';
 import assert from 'node:assert/strict';
 import {createSimulation} from '../../src/sim/index.js';
 import {createChamber} from '../../src/chamber/index.js';
-import {level} from '../../src/level.js';
+import {level} from '../fixtures/spillway-box.js';
 
 export const fixture = ({spawn, cell, ...rest} = {}) => ({...level,
   ...(spawn && {spawn: {...level.spawn, position: spawn}}),
   ...(cell && {cell: {...level.cell, position: cell}}), ...rest});
 
 // Every tick: at most one cube, and the snapshot agrees with created - destroyed.
-function cubeLedger() {
-  let alive = 1;
+// A stocked dispenser (level.cell.stocked) already holds the run's one cube: letting it down adds none.
+function cubeLedger(start) {
+  let alive = 1, stocked = start?.dispenser?.state === 'stocked';
   return s => {
     for (const e of s.events) {
-      if (e.kind === 'dispenser' && e.state === 'dispensing') alive++;
+      if (e.kind === 'dispenser' && e.state === 'dispensing' && !stocked) alive++;
+      if (e.kind === 'dispenser') stocked = false;
       if (e.kind === 'dissolve') alive--;
     }
     assert.ok(alive === 0 || alive === 1, `cube count ${alive} at tick ${s.tick}`);
@@ -25,12 +27,12 @@ function cubeLedger() {
 export function controls(scene = level, options) {
   const sim = createSimulation(scene, options);
   const events = [], watchers = [];
-  let ledger = cubeLedger();
+  let ledger = cubeLedger(sim.snapshot());
   function tick(input, n = 1) {
     let s;
     for (let i = 0; i < n; i++) {
       s = sim.step(input);
-      if (input?.resetPressed) ledger = cubeLedger();
+      if (input?.resetPressed) ledger = cubeLedger(s);
       else ledger(s);
       events.push(...s.events);
       for (const w of watchers) w(s);

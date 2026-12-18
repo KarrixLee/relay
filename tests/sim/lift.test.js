@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {level} from '../../src/level.js';
+import {level} from '../fixtures/spillway-box.js';
 import {LIFT, cabBoxes, doorway} from '../../src/sim/lift.js';
 import {controls} from './rig.js';
 

@@ -1,7 +1,7 @@
 import test, {after} from 'node:test';
 import assert from 'node:assert/strict';
 import {Matrix4, Quaternion, Vector3} from 'three';
-import {level} from '../../src/level.js';
+import {level} from '../fixtures/spillway-box.js';
 import {controls, fixture, cellBounds, solidPenetration} from './rig.js';
 
 const MM = 1e-3;
@@ -296,4 +296,18 @@ for(const [z, floor] of [[4.3,2],[4.6,0]]) test(`dropping across a wall rim at z
   assert.ok(Math.abs(cellBounds(s.cell).min.y-floor)<MM);
   assert.ok(solidPenetration(s.cell)<MM);
   assert.equal(c.aim(level.hosts[2].center,{fireSlot:0}).slots[0].hostId,'C');
+});
+
+test('a cell left hanging past a ledge edge tips over it, falls and settles flat on the floor', () => {
+  const ledge = { id: 'test.ledge', surface: 'prop', min: [-6, 0, 4], max: [-5, 1, 5] };
+  const lvl = { ...level, solids: [...level.solids, ledge], cell: { ...level.cell, position: [-4.85, 1.3, 4.5], stocked: false } };
+  const c = controls(lvl);
+  let tilted = 0;
+  for (let i = 0; i < 360; i++) { const s = c.tick({}); tilted = Math.max(tilted, new Quaternion().fromArray(s.cell.quaternion).angleTo(new Quaternion())); }
+  const s = c.tick({}, 60), b = cellBounds(s.cell);
+  assert.ok(tilted > 0.5, `it rolled over the edge (${tilted.toFixed(2)} rad)`);
+  assert.ok(s.cell.grounded && Math.abs(b.min.y) < MM && b.min.x > -5 - MM, 'on the floor beside the ledge');
+  const up = new Vector3(0, 1, 0).applyQuaternion(new Quaternion().fromArray(s.cell.quaternion));
+  assert.ok(Math.max(Math.abs(up.x), Math.abs(up.y), Math.abs(up.z)) > 0.999, 'a face down');
+  assert.ok(solidPenetration(s.cell) < MM);
 });

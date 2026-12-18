@@ -36,7 +36,8 @@ export function dressingPlacements(level) {
   const ceil = level.solids.find((s) => s.id === 'ceiling');
   if (ceil) {
     const y = ceil.min[1] - 1.5;
-    for (const z of [-9.65, 10.65]) {
+    // along the north and south walls; a lab with its own ceilings keeps only the north run
+    for (const z of level.spaces ? [ceil.min[2] + 0.85] : [ceil.min[2] + 0.85, ceil.max[2] - 0.35]) {
       for (let x = -7.6; x + 1.8 <= 7.7; x += 1.8) {
         put('ducts', 'modular_airduct_rectangular_01_tripple_01', [x, y, z], [0, H, 0]);
         put('ducts', 'modular_airduct_rectangular_01_brace_01', [x + 0.9, y + 0.47, z], [0, H, 0]);

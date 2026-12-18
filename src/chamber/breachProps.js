@@ -196,7 +196,11 @@ const SGN = {
   linkA: [1536, 0, 512, 256], linkB: [1536, 256, 512, 256], linkW: [0, 512, 512, 256], grate: [512, 512, 512, 256],
   chevron: [0, 768, 1024, 128], run: [1024, 512, 512, 256], bounce: [1536, 512, 512, 256], armTag: [1536, 768, 512, 256],
   chevron2: [0, 896, 1024, 128], pinch: [1024, 896, 320, 128], grease: [1344, 896, 192, 128],
+  // the story (the deck's labs, the evacuation, the ship): rows under the puzzle's signs
+  labOptics: [0, 1024, 512, 128], labCoat: [512, 1024, 512, 128], labHydro: [1024, 1024, 512, 128], labCtrl: [1536, 1024, 512, 128],
+  evac: [0, 1152, 384, 384], sealed: [384, 1152, 1024, 384], ship: [1408, 1152, 640, 192], deckTag: [1408, 1344, 640, 192],
 };
+const SIGN_ATLAS = [2048, 1536];
 
 function drawScreens() {
   const cv = document.createElement('canvas');
@@ -290,7 +294,7 @@ function drawScreens() {
 
 function drawSigns() {
   const cv = document.createElement('canvas');
-  cv.width = 2048; cv.height = 1024;
+  [cv.width, cv.height] = SIGN_ATLAS;
   const c = cv.getContext('2d');
   const r = rng(91);
   const INK = '#15181b', PAINT = '#e9e4d6', HAZ = '#f0a419', RED = '#c8261a';
@@ -314,7 +318,7 @@ function drawSigns() {
     for (let i = 0; i < 14; i++) { c.strokeStyle = 'rgba(200,200,190,0.35)'; c.lineWidth = 1; c.beginPath(); const sx = x + r() * w, sy = y + r() * h; c.moveTo(sx, sy); c.lineTo(sx + (r() - 0.5) * 120, sy + (r() - 0.5) * 30); c.stroke(); }
     c.restore();
   };
-  c.clearRect(0, 0, 2048, 1024);
+  c.clearRect(0, 0, ...SIGN_ATLAS);
   // vacuum hazard: diamond pictogram of a figure falling through a gap into stars
   {
     const [x, y, w, h] = SGN.vacuum;
@@ -409,6 +413,48 @@ function drawSigns() {
     }
     c.fillStyle = 'rgba(90,70,40,1)'; c.fillRect(x, y + h * 0.48, w * 0.5, 3); // sheen
     c.restore();
+  }
+  // lab name plates: white on dark enamel, room number right
+  const nameplate = (k, name, num) => {
+    const [x, y, w, h] = SGN[k];
+    c.fillStyle = '#1d2226'; c.fillRect(x, y, w, h); c.strokeStyle = '#8a949c'; c.lineWidth = 4; c.strokeRect(x + 6, y + 6, w - 12, h - 12);
+    c.font = `700 58px ${STENCIL}`; c.fillStyle = PAINT; c.textAlign = 'left'; c.fillText(name, x + 30, y + 86, w - 190);
+    c.fillStyle = HAZ; c.fillRect(x + w - 150, y + 24, 2, h - 48);
+    txt(num, x + w - 76, y + 84, 46, HAZ);
+    weather(k, 0.08, 0.9, 0.2);
+  };
+  nameplate('labOptics', 'OPTICS', '2-04'); nameplate('labCoat', 'COATINGS', '2-05');
+  nameplate('labHydro', 'HYDROPONICS', '2-02'); nameplate('labCtrl', 'TEST CONTROL', '2-01');
+  { // a printed notice taped to the glass in a hurry
+    const [x, y, w, h] = SGN.evac;
+    c.fillStyle = '#e8e4d8'; c.fillRect(x + 20, y + 20, w - 40, h - 40);
+    c.fillStyle = RED; c.fillRect(x + 20, y + 20, w - 40, 86);
+    txt('EVACUATED', x + w / 2, y + 84, 54, '#fff4ee');
+    const lines = ['ALL STAFF TO', 'MUSTER STATION 2-A', '', 'DO NOT RE-ENTER', 'UNTIL CLEARED BY', 'DECK CONTROL'];
+    lines.forEach((l, i) => txt(l, x + w / 2, y + 150 + i * 32, 26, INK, 'center', 600));
+    c.fillStyle = 'rgba(215,205,170,0.75)'; c.fillRect(x + 4, y + 8, 70, 26); c.fillRect(x + w - 74, y + 8, 70, 26); // tape
+    c.fillStyle = 'rgba(30,20,10,0.25)'; c.fillRect(x + 40, y + h - 70, 160, 3); // a scrawled signature
+  }
+  { // stencil across the shut bulkhead
+    const [x, y, w, h] = SGN.sealed;
+    chevrons(x, y, w, 64, 80); chevrons(x, y + h - 64, w, 64, 80);
+    c.fillStyle = 'rgba(16,18,20,0.92)'; c.fillRect(x, y + 64, w, h - 128);
+    txt('DECK 2 SEALED', x + w / 2, y + 196, 120, '#f4f1e8');
+    txt('PRESSURE LOSS \u00b7 BULKHEAD 2-B LOCKED', x + w / 2, y + 268, 40, HAZ, 'center', 600);
+    weather('sealed', 0.2, 0.15, 0.2);
+  }
+  { // ship placard by the corridor mouth: the first hint this lab is aboard a ship
+    const [x, y, w, h] = SGN.ship;
+    c.fillStyle = '#c9ccc8'; c.fillRect(x, y, w, h); c.strokeStyle = INK; c.lineWidth = 5; c.strokeRect(x + 10, y + 10, w - 20, h - 20);
+    txt('RSV HALDANE', x + w / 2, y + 88, 70, INK);
+    txt('RESEARCH SECTION \u00b7 DECK 2 \u00b7 FRAME 41', x + w / 2, y + 148, 30, INK, 'center', 600);
+    weather('ship', 0.15, 0.1, 0.9);
+  }
+  { // small deck/frame tag
+    const [x, y, w, h] = SGN.deckTag;
+    c.fillStyle = HAZ; c.fillRect(x, y, w, h); c.fillStyle = INK; c.fillRect(x + 12, y + 12, w - 24, h - 24);
+    txt('D2 \u00b7 FR 41', x + w / 2, y + 120, 84, HAZ);
+    weather('deckTag', 0.2, 0.8, 0.8);
   }
   return cv;
 }
@@ -607,7 +653,8 @@ function buildArm(root, M, parts, B, signs) {
 // ---------- layout data ----------
 // consoles: [x, y, z, yaw (0 = faces +z), width, damaged]. Back against the wall face.
 export function consolePlacements() {
-  return [[-9.98, 0, 7.0, H, 1.7, 0]]; // one control station on the start deck, nothing else at floor level
+  // one control station, behind glass in the optics lab off the arrival corridor (sealed: no collision)
+  return [[-8.38, 0, 22.3, H, 1.7, 0, 1]];
 }
 const CONSOLE_DEPTH = 0.72, CONSOLE_H = 1.8;
 
@@ -619,6 +666,7 @@ function yawBox([x, y, z, yaw], min, max) {
 export function collisionBoxes() {
   const out = [];
   for (const c of consolePlacements()) {
+    if (c[6]) continue; // behind glass: nobody reaches it
     const d = c[5] ? 0.1 : 0.03; // damaged ones are pulled out and leaning
     const b = yawBox(c, [-c[4] / 2 - d, 0, 0], [c[4] / 2 + d, CONSOLE_H, CONSOLE_DEPTH + (c[5] ? 0.3 : 0)]);
     out.push({ id: `prop.console${out.length}`, min: b.min.toArray().map((v) => +v.toFixed(2)), max: b.max.toArray().map((v) => +v.toFixed(2)) });
@@ -655,14 +703,16 @@ const SWAY = 0.07; // tip sway amplitude (m)
 export function kitPlacements(level) {
   const out = [];
   const put = (model, node, position, rotation = [0, 0, 0]) => out.push({ model, node, position, rotation });
-  // industrial pipes along both long walls, two lines, broken where the blast sheared them
+  // industrial pipes along the long walls, two lines, broken where the blast sheared them: up the
+  // leg on the lab block's face, then on in the north leg along the west wall
   const PIPE = 'modular_industrial_pipes_01_pipe02', SHORT = 'modular_industrial_pipes_01_pipe01', L = 1.96;
   const run = (x, y, zA, zB) => { for (let z = zA - L / 2; z - L / 2 >= zB - 0.01; z -= L) put('pipes', PIPE, [x, y, z], [H, 0, 0]); return zA - L * Math.floor((zA - zB + 0.01) / L); };
-  for (const [x, y] of [[-9.82, 8.85], [-9.82, 9.32]]) {
-    const end = run(x, y, 11.95, -3.2);
+  const bx = (level.hall?.cut?.max[0] ?? -10) + 0.18;
+  for (const [x, y] of [[bx, 8.85], [bx, 9.32]]) {
+    const end = run(x, y, 11.95, -2.6);
     put('pipes', SHORT, [x + 0.02, y - 0.25, end - 0.38], [H + 0.62, 0, 0.05]); // sheared end drooping toward the pit
-    run(x, y, -10.2, -19.95);
   }
+  for (const [x, y] of [[-9.82, 8.85], [-9.82, 9.32]]) run(x, y, -10.2, -19.95);
   for (const [x, y] of [[9.82, 8.85], [9.82, 9.32]]) { // east: stops at the arm; the corner blew the rest away
     const end = run(x, y, 11.95, -8.5);
     put('pipes', SHORT, [x - 0.03, y - 0.2, end - 0.36], [H + 0.5, 0, -0.08]);
@@ -676,20 +726,30 @@ export function signPlacements() {
   const out = [];
   const put = (tile, center, normal, up, size, tilt = 0, gap = 0.02) => out.push({ tile, center, normal, up, size, tilt, gap });
   // the route, in order: beam → link panel A → link panel B → receiver → exit; paint: grate → W → run; bounce
-  put('beam', [-9.98, 1.55, 5.45], W, UP, [0.62, 0.62]); // at the emitter
+  put('beam', [-1.98, 1.55, 5.0], W, UP, [0.62, 0.62]); // at the emitter, on the block's pier
   put('linkA', [9.98, 1.6, 0.75], E, UP, [1.0, 0.5]); // arrow → panel A (1.5 m clear of it)
-  put('linkB', [-9.98, 5.6, -3.75], W, UP, [1.0, 0.5]); // arrow → panel B, high over the pit
+  put('linkB', [-1.98, 3.7, -3.3], W, UP, [1.0, 0.5]); // the block's corner: arrow → round it to panel B, high over the pit
   put('receiver', [9.98, 3.3, -7], E, UP, [1.0, 0.5]); // under the receiver, arrow up at it
   put('grate', [3.3, 0.003, 8], FLOOR, [1, 0, 0], [1.2, 0.6], 0, 0); // beside the grate, arrow into it
-  put('linkW', [-4, 0.003, 1.55], FLOOR, [0, 0, 1], [1.2, 0.6], 0, 0); // in front of W, arrow at it
-  put('run', [-4, 0.003, 0.6], FLOOR, [0, 0, -1], [1.4, 0.7], 0, 0); // W's runway, arrow at the pit
+  put('linkW', [3.6, 0.003, 1.55], FLOOR, [0, 0, 1], [1.2, 0.6], 0, 0); // in front of W, arrow at it
+  put('run', [3.6, 0.003, 0.6], FLOOR, [0, 0, -1], [1.4, 0.7], 0, 0); // W's runway, arrow at the pit
   put('bounce', [0, 1.15, -13.98], N, UP, [1.4, 0.7]); // ledge face behind the blue pour, arrow up
   put('exit', [-2.6, 4.0, -19.98], N, UP, [1.0, 0.5]); // ledge, arrow → door
-  put('vacuum', [-9.98, 1.7, -3.2], W, UP, [0.8, 0.8]); // the drop, both sides of the pit
+  put('vacuum', [-1.98, 1.5, -3.35], W, UP, [0.8, 0.8]); // the drop, both sides of the leg (west: on the block's corner)
   put('vacuum', [9.98, 1.7, -3.2], E, UP, [0.8, 0.8]);
+  // the story: the deck's lab plates, evacuation notices, the shut bulkhead, the ship's name
+  put('labOptics', [-1.96, 3.25, 15.3], W, UP, [1.2, 0.3]); // over each corridor glass wall
+  put('labCoat', [1.96, 3.25, 15.3], E, UP, [1.2, 0.3]);
+  put('labHydro', [-1.98, 3.3, 0.3], W, UP, [1.2, 0.3]); // over the cracked hydroponics glass
+  put('labCtrl', [5.2, 5.4, -14.78], N, UP, [1.12, 0.28], 0, 0.004); // on TEST CONTROL's fascia
+  put('evac', [-1.99, 1.45, 20.4], W, UP, [0.36, 0.36], 0.05, 0.012); // taped to the glass
+  put('evac', [1.99, 1.5, 14.4], E, UP, [0.36, 0.36], -0.04, 0.012);
+  put('sealed', [0, 1.55, 23.97], [0, 0, -1], UP, [2.2, 0.83], 0, 0.002); // over the shut door's leaves
+  put('ship', [3.4, 2.7, 11.97], [0, 0, -1], UP, [1.2, 0.36]); // hall side of the corridor mouth
+  put('deckTag', [1.99, 0.55, 22.6], E, UP, [0.4, 0.12], 0, 0.015);
   // the chevron band at both pit rims (2 cm back from the edge): the jump edge
   for (let x = -9; x < 10; x += 2) {
-    put(x % 4 ? 'chevron' : 'chevron2', [x, 0.003, -3.84], FLOOR, [0, 0, -1], [2, 0.28], 0, 0);
+    if (x > -2) put(x % 4 ? 'chevron' : 'chevron2', [x, 0.003, -3.84], FLOOR, [0, 0, -1], [2, 0.28], 0, 0); // the leg's rim
     put(x % 4 ? 'chevron2' : 'chevron', [x, 0.003, -10.16], FLOOR, [0, 0, 1], [2, 0.28], 0, 0);
   }
   return out;
@@ -784,14 +844,10 @@ export function createBreachProps(scene, level, { renderer, low = false, materia
   const B = bucketer(parts);
   const screens = [];
   consolePlacements().forEach((c, i) => buildConsole(B, M, screens, c, i));
-  // long wall display above the west consoles (start deck), above head height
-  const wideM = new THREE.Matrix4().compose(new THREE.Vector3(-9.93, 3.1, 7.0), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, H, 0)), new THREE.Vector3(1, 1, 1));
-  B.add(M.dark, xf(rbox(2.0, 0.82, 0.1, 0.02), [0, 0, 0]).applyMatrix4(wideM), 'wideScreen');
-  screens.push({ tile: 'wide', m: wideM.clone().multiply(new THREE.Matrix4().makeTranslation(0, 0, 0.055)), size: [1.86, 0.7], mode: 1 });
   // pipe brackets: wall plate + saddle under each pipe line, every 2 m
   for (const sx of [-1, 1]) for (let z = 11; z > -20; z -= 2) {
-    if ((sx < 0 && z < -3.2 && z > -10.2) || (sx > 0 && z < -8.5)) continue;
-    const x = sx * 9.92;
+    if ((sx < 0 && z < -2.6 && z > -10.2) || (sx > 0 && z < -8.5)) continue;
+    const x = sx < 0 && z > -4 ? -1.92 : sx * 9.92; // west: on the lab block's face up the leg
     B.add(M.steel, xf(rbox(0.06, 0.75, 0.14, 0.01), [x + sx * 0.02, 9.08, z]), 'bracket');
     for (const y of [8.72, 9.19]) B.add(M.dark, xf(rbox(0.26, 0.03, 0.1, 0.008), [x - sx * 0.1, y, z]), 'bracket');
   }
@@ -844,7 +900,7 @@ float hs(float n) { return fract(sin(n) * 43758.5453); }`)
   if (signTex) Object.assign(signTex, { colorSpace: THREE.SRGBColorSpace, anisotropy: 8 });
   const signMat = new THREE.MeshStandardMaterial({ name: 'signs', map: signTex, color: signTex ? 0xd8d8d8 : 0xe0a020, emissiveMap: signTex, emissive: signTex ? 0x2a2a2a : 0, roughness: 0.78, metalness: 0.05, alphaTest: 0.5, transparent: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
   const signs = [...signPlacements().map((s) => ({ ...s, m: planeMatrix(s, s.size) })), ...armSigns];
-  const signGeo = mergeGeometries(quads(signs, SGN, [2048, 1024], false));
+  const signGeo = mergeGeometries(quads(signs, SGN, SIGN_ATLAS, false));
   const signMesh = new THREE.Mesh(signGeo, signMat);
   signMesh.name = 'props.signs';
   signMesh.receiveShadow = true;

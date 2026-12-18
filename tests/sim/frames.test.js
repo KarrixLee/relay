@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Quaternion, Vector3 } from 'three';
-import { level } from '../../src/level.js';
+import { level } from '../fixtures/spillway-box.js';
 import { hostFrame, mapPose, mapVector } from '../../src/sim/frames.js';
 
 const X = [1, 0, 0], Y = [0, 1, 0], Z = [0, 0, 1];

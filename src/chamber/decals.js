@@ -15,6 +15,10 @@ const STICKERS = {
   water: { px: [0, 512, 256, 320], size: [0.44, 0.55] },
   chamber: { px: [256, 512, 384, 192], size: [0.44, 0.22] },
   tag: { px: [640, 512, 192, 288], size: [0.14, 0.21] },
+  // tutorial wayfinding plates: step number, space, which way
+  wayLab: { px: [0, 832, 340, 192], size: [0.9, 0.51] },
+  wayBay: { px: [340, 832, 340, 192], size: [0.9, 0.51] },
+  wayDeck: { px: [680, 832, 340, 192], size: [0.9, 0.51] },
 };
 
 // → [{ sticker, center, normal, up, size }]. normal points out of the surface into the room.
@@ -25,14 +29,21 @@ export function decalPlacements(level) {
   const d = level.door, disp = level.dispenser.position;
   const FLOOR = [0, 1, 0], READ_FROM_SOUTH = [0, 0, -1];
   // exit sticker on the west side of the door (the door sign side, east, stays clear)
-  put('exit', [d.position[0] - d.width / 2 - 1, d.position[1] + 1.55, d.position[2] + d.depth / 2], [0, 0, 1], [0, 1, 0]);
+  put('exit', [d.position[0] - d.width / 2 - 1.42, d.position[1] + 1.75, d.position[2] + d.depth / 2], [0, 0, 1], [0, 1, 0]);
   // route arrow on the west wall where the path turns north to the door
   put('arrow', [-8, py + 1.4, pz - 1], [1, 0, 0], [0, 1, 0]);
-  put('water', [0.8, 0, 2.62], FLOOR, READ_FROM_SOUTH);
+  // liquid hazard at the trench edge, on the deck the player starts from (Spillway: the cell bay)
+  put('water', level.solids.some((s) => s.id === 'deck.bay') ? [-5.4, 0, 2.62] : [0.8, 0, 2.62], FLOOR, READ_FROM_SOUTH);
   put('stand', [disp[0] + 0.3, 0, disp[2] + 0.85], FLOOR, READ_FROM_SOUTH);
   put('energy', [px, py, pz + 1], FLOOR, READ_FROM_SOUTH);
-  put('chamber', [-8, 1.75, 8.6], [1, 0, 0], [0, 1, 0]);
-  put('tag', [-8, 1.7, 8.1], [1, 0, 0], [0, 1, 0]);
+  const bay = level.solids.some((s) => s.id === 'deck.bay');
+  put('chamber', [-8, 1.75, bay ? 9.9 : 8.6], [1, 0, 0], [0, 1, 0]);
+  put('tag', [-8, 1.7, bay ? 9.4 : 8.1], [1, 0, 0], [0, 1, 0]);
+  if (bay) { // Spillway's tutorial route: lobby → portal lab, gallery → cell bay, bay → the panel to the deck
+    put('wayLab', [3.78, 1.95, 5], [0, 0, 1], [0, 1, 0]);
+    put('wayBay', [1.6, 3.7, 4.5], [0, 0, -1], [0, 1, 0]);
+    put('wayDeck', [-8, 2.3, 8.5], [1, 0, 0], [0, 1, 0]);
+  }
   return out;
 }
 
@@ -76,7 +87,7 @@ const blot = (x, y, k, scale) => { // smooth value noise 0..1
   const su = u * u * (3 - 2 * u), sv = v * v * (3 - 2 * v);
   return a + (b - a) * su + (c - a) * sv + (a - b - c + d) * su * sv;
 };
-const C = { white: [238, 238, 230], green: [24, 132, 74], yellow: [228, 172, 30], black: [26, 26, 26], slate: [44, 50, 58], red: [196, 44, 36], grey: [150, 150, 146] };
+const C = { teal: [18, 168, 178], white: [238, 238, 230], green: [24, 132, 74], yellow: [228, 172, 30], black: [26, 26, 26], slate: [44, 50, 58], red: [196, 44, 36], grey: [150, 150, 146] };
 
 // running figure entering a doorway, drawn with capsules; (ox, oy) top-left, s = scale (≈px per unit)
 function runner(x, y, ox, oy, s, flip) {
@@ -90,8 +101,20 @@ function runner(x, y, ox, oy, s, flip) {
 }
 const arrowR = (x, y, x0, cy, len, t) => seg(x, y, x0, cy, x0 + len - t, cy, t / 2) || (x > x0 + len - 2.2 * t && x < x0 + len && Math.abs(y - cy) < (x0 + len - x) * 0.9);
 
+// Wayfinding plate: a teal step disc, the space's name and an arrow pointing the way (+u).
+const way = (num, label) => (x, y) => {
+  if (Math.hypot(x - 70, y - 96) < 52) return text(x, y, num, 70, 98, 9) ? C.white : C.teal;
+  if (text(x, y, label, 210, 70, 3.3)) return C.white;
+  if (arrowR(x, y, 128, 138, 168, 24)) return C.teal;
+  if (rect(x, y, 128, 104, 296, 107)) return C.grey;
+  return C.slate;
+};
+
 // Each painter returns an [r, g, b] or null (transparent) for pixel (x, y) of a w×h sticker.
 const PAINT = {
+  wayLab: way('1', 'PORTAL LAB'),
+  wayBay: way('2', 'CELL BAY'),
+  wayDeck: way('3', 'POWER DECK'),
   exit(x, y, w, h) {
     if (text(x, y, 'EXIT', 150, 214, 6.4)) return C.white;
     if (ring(x - 184, y - 30, 88, 140, 9) && rect(x, y, 184, 30, 272, 170)) return C.white; // doorway
@@ -146,7 +169,7 @@ const PAINT = {
   },
 };
 // wear per sticker: peel = which corner is folded back, scuff = floor traffic
-const WEAR = { exit: { peel: 'tr' }, water: { peel: 'tl', scuff: 1 }, stand: { scuff: 1 }, energy: { scuff: 0.6 }, arrow: {}, chamber: {}, tag: {} };
+const WEAR = { wayLab: {}, wayBay: {}, wayDeck: {}, exit: { peel: 'tr' }, water: { peel: 'tl', scuff: 1 }, stand: { scuff: 1 }, energy: { scuff: 0.6 }, arrow: {}, chamber: {}, tag: {} };
 
 export function drawAtlas() {
   const data = new Uint8Array(ATLAS * ATLAS * 4);

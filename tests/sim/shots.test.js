@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {level} from '../../src/level.js';
+import {level} from '../fixtures/spillway-box.js';
 import {raycast} from '../../src/sim/placement.js';
 import {controls, fixture} from './rig.js';
 

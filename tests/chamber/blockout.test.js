@@ -53,7 +53,9 @@ test('draw calls stay within the chamber budget', () => {
   let draws = 0;
   chamber.root.traverse((o) => { if ((o.isMesh || o.isPoints) && o.visible) draws += [o.material].flat().length; });
   console.log(`blockout draw calls: ${draws}`);
-  assert.ok(draws <= 40, `${draws} draws`);
+  // the lab kit (corridor, labs, TEST CONTROL) merges per material; the frame total (~180 with
+  // shadows, measured in the browser) is the real budget
+  assert.ok(draws <= 50, `${draws} draws`);
 });
 
 test('door leaves follow doorFraction, cell follows the snapshot, lamp follows power', () => {
@@ -136,16 +138,19 @@ test('hull geometry stays out of the keep-out volumes', () => {
     assert.ok(!hit, `${why}: ${hit?.[0]} at ${hit?.[1].map((c) => c.toFixed(3))}`);
   };
   const inside = (v, x0, x1, z0, z1) => v[0] > x0 && v[0] < x1 && v[2] > z0 && v[2] < z1;
-  // walkable air: 6 cm to 2.2 m over each deck, more than 3 cm off the walls (floor scatter is under 6 cm)
-  for (const [z0, z1, top] of [[-4, 12, 0], [-14, -10, 0], [-20, -14, 2.2]]) {
-    bad(`walkable air over the deck at ${z0}`, (v) => inside(v, -9.97, 9.97, z0 + 0.03, z1 - 0.03) && v[1] > top + 0.06 && v[1] < top + 2.2);
+  // walkable air: 6 cm to 2.2 m over each deck, more than 3 cm off the walls (floor scatter is under 6 cm);
+  // the leg's deck runs from the lab block's face (the hall is an L round it)
+  const leg = level.hall.cut.max[0];
+  for (const [x0, z0, z1, top] of [[leg, -4, 12, 0], [-10, -14, -10, 0], [-10, -20, -14, 2.2]]) {
+    bad(`walkable air over the deck at ${z0}`, (v) => inside(v, x0 + 0.03, 9.97, z0 + 0.03, z1 - 0.03) && v[1] > top + 0.06 && v[1] < top + 2.2);
   }
   // the pit rim is the collision edge: nothing over the pit near deck height
-  bad('over the pit rim', (v) => inside(v, -9.75, 9.75, -9.97, -4.03) && v[1] > -0.03 && v[1] < 3);
+  // (west of the leg the pit's south side is the block's wall: its panels sit up to 6 cm proud)
+  bad('over the pit rim', (v) => (inside(v, leg, 9.75, -9.97, -4.03) || inside(v, -9.75, leg, -9.97, -4.06)) && v[1] > -0.03 && v[1] < 3);
   // beam lines, radius 0.4 (wall faces excepted: the beam starts and ends on them)
-  for (const [y, z] of [[0.45, 4], [4.65, -7]]) bad(`beam line y ${y} z ${z}`, (v) => Math.abs(v[0]) < 9.9 && Math.hypot(v[1] - y, v[2] - z) < 0.4);
+  for (const [x0, y, z] of [[level.emitters[0].position[0] + 0.05, 0.45, 4], [-9.9, 4.65, -7]]) bad(`beam line y ${y} z ${z}`, (v) => v[0] > x0 && v[0] < 9.9 && Math.hypot(v[1] - y, v[2] - z) < 0.4);
   // paint streams, the cell dispenser tube and the button
-  for (const [p, r, y1] of [[level.pourers[0].position, 1, 4], [level.pourers[1].position, 1, 5.5], [[-6, 0, 9], 0.6, 9.6], [[-3.6, 0, 10.6], 0.6, 1.5]]) {
+  for (const [p, r, y1] of [[level.pourers[0].position, 1, 4], [level.pourers[1].position, 1, 5.5], [level.dispenser.position, 0.6, 9.6], [level.button.position, 0.6, 1.5]]) {
     bad(`clear column at ${p}`, (v) => Math.hypot(v[0] - p[0], v[2] - p[2]) < r && v[1] > 0.005 && v[1] < y1);
   }
   // 0.3 m in front of every host face

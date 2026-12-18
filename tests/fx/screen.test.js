@@ -140,3 +140,32 @@ test('reduced motion: contact keeps its colours and arcs but no flashes or teari
   assert.equal(s.torn, false);
   assert.ok(camera.quaternion.equals(new THREE.Quaternion()));
 });
+
+test('paint drenching the player tints the lens in its coat colour, eases in, lingers, then fades', () => {
+  const fx = createScreenEffects({ reducedMotion: false });
+  const drench = { dt: 1 / 60, events: [{ kind: 'drenched', coat: 'speed' }] };
+  fx.update({}, drench);
+  assert.ok(fx.stats().layers.coatS < 0.15 && fx.stats().layers.coatB === 0, 'no pop on the first hit');
+  for (let i = 0; i < 30; i++) fx.update({}, drench); // half a second under the stream
+  const soaked = fx.stats().layers.coatS;
+  assert.ok(soaked > 0.5, `soaked (${soaked})`);
+  for (let i = 0; i < 90; i++) fx.update({}, { dt: 1 / 60 });
+  assert.ok(fx.stats().layers.coatS > 0.3, 'still there 1.5 s later');
+  for (let i = 0; i < 600; i++) fx.update({}, { dt: 1 / 60 });
+  assert.equal(fx.stats().layers.coatS, 0, 'gone after ~10 s');
+});
+
+test('security shock drives the electric edge with the meter; shot down plays the burned death', () => {
+  const { fx, step, run } = setup();
+  run(0.5, { shock: 0.3 });
+  const low = fx.stats().heat;
+  run(0.5, { shock: 0.9 });
+  const high = fx.stats().heat;
+  assert.ok(low > 0.25 && low < 0.35, `one hit → ${low}`);
+  assert.ok(high > 0.85, `three hits → ${high}`);
+  run(2, { shock: 0 });
+  assert.equal(fx.stats().heat, 0, 'cools off when the meter drains');
+  assert.equal(step([{ kind: 'shocked', position: [0, 0.9, 0], from }]).holding, true);
+  assert.equal(fx.stats().cause, 'burned');
+  assert.ok(run(BURN + HOLD + 0.05).holding === false);
+});

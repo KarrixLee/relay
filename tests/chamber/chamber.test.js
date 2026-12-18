@@ -3,13 +3,14 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createChamber, shellRegions, splitRect, tilePanels, PANEL_DEPTH } from '../../src/chamber/index.js';
 import { level } from '../../src/level.js';
+import { level as box } from '../fixtures/spillway-box.js'; // the original box room: shell-only paths
 import { dressingPlacements, MODELS } from '../../src/chamber/dressing.js';
 import { glassFixtures, createGlassMaterial } from '../../src/chamber/glass.js';
 import fs from 'node:fs';
 
-const build = () => {
+const build = (lv = level) => {
   const scene = new THREE.Scene();
-  return { scene, chamber: createChamber(scene, level, { loadTexture: () => new THREE.Texture(), loadModel: null }) };
+  return { scene, chamber: createChamber(scene, lv, { loadTexture: () => new THREE.Texture(), loadModel: null }) };
 };
 
 // world-space boxes of every mesh / instance under root, filtered
@@ -56,8 +57,9 @@ test('visual shell never extends beyond authoritative solids', () => {
   assert.ok(checked > 10000);
 });
 
+// The lab kit dresses the tutorial's rooms itself; the box room has every face on the shell.
 test('exposed solid faces are fully covered by panel fronts', () => {
-  const fronts = shellRegions(level).flatMap(tilePanels).map((p) => {
+  const fronts = shellRegions(box).flatMap(tilePanels).map((p) => {
     const half = new THREE.Vector3(...p.size).multiplyScalar(0.5);
     return new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(...p.center), half.multiplyScalar(2));
   });
@@ -87,31 +89,40 @@ test('pad socket and door slots are cut out of the panels', () => {
   assert.equal(hit, false, 'deck panel covers the pad');
 });
 
-const AIR = [ // deck tops up to jump + head clearance, inside walls
-    new THREE.Box3(new THREE.Vector3(-8, 0, 2), new THREE.Vector3(8, 3.2, 11)),
-    new THREE.Box3(new THREE.Vector3(-8, 2, -10), new THREE.Vector3(8, 5.2, -4)),
-    new THREE.Box3(new THREE.Vector3(-6, 2, -13), new THREE.Vector3(-4, 4.9, -10.5)), // vestibule
-];
-const intrudes = (box) => AIR.some((a) => a.intersectsBox(box.clone().expandByScalar(-1e-3)));
+const B3 = (a, b) => new THREE.Box3(new THREE.Vector3(...a), new THREE.Vector3(...b));
+const VESTIBULE = B3([-6, 2, -13], [-4, 4.9, -10.5]);
+// floor tops up to jump + head clearance, inside walls, per layout
+const AIRS = new Map([
+  [box, [B3([-8, 0, 2], [8, 3.2, 11]), B3([-8, 2, -10], [8, 5.2, -4]), VESTIBULE]],
+  [level, [
+    B3([0, 0, 5], [4, 3.2, 11]), B3([4.5, 0, 4.5], [12, 3.2, 11]), // lobby, portal lab
+    B3([0, 2, 2.12], [8, 5.2, 4.5]), B3([8.12, 2, 0], [12, 5.2, 4.5]), // gallery, landing
+    B3([-8, 0, 2.12], [-0.5, 3.2, 11]), B3([-8, 2, -10], [8, 5.2, -4]), VESTIBULE, // bay, power deck
+  ]],
+]);
+const AIR = AIRS.get(level);
+const intrudes = (b, air = AIR) => air.some((a) => a.intersectsBox(b.clone().expandByScalar(-1e-3)));
 
 test('decor stays out of walkable air', () => {
-  const { chamber } = build();
-  for (const { name, box } of boxes(chamber.root, (o) => o.userData.decor)) {
-    assert.ok(!intrudes(box), `${name} intrudes into walkable space`);
-  }
-  // glass fixings may sit in walkable air only inside a solid (flush with the rail glass)
-  const solids = level.solids.map((s) => solidBox(s).expandByScalar(1e-3));
-  const fixtures = glassFixtures(level);
-  assert.ok(fixtures.length > 40);
-  for (const f of fixtures) {
-    const box = new THREE.Box3(new THREE.Vector3(...f.min), new THREE.Vector3(...f.max));
-    assert.ok(!intrudes(box) || solids.some((s) => s.containsBox(box)), `${f.name} intrudes into walkable space`);
+  for (const lv of [level, box]) {
+    const { chamber } = build(lv), air = AIRS.get(lv);
+    for (const { name, box: b } of boxes(chamber.root, (o) => o.userData.decor)) {
+      assert.ok(!intrudes(b, air), `${lv.id}: ${name} intrudes into walkable space`);
+    }
+    // glass fixings may sit in walkable air only inside a solid (flush with the rail glass)
+    const solids = lv.solids.map((s) => solidBox(s).expandByScalar(1e-3));
+    const fixtures = glassFixtures(lv);
+    assert.ok(fixtures.length > 40);
+    for (const f of fixtures) {
+      const b = B3(f.min, f.max);
+      assert.ok(!intrudes(b, air) || solids.some((s) => s.containsBox(b)), `${lv.id}: ${f.name} intrudes into walkable space`);
+    }
   }
 });
 
 test('glass renders exactly at every glass solid, transparent and after the water', () => {
   const { chamber } = build();
-  const glass = level.solids.filter((s) => s.surface === 'glass');
+  const glass = level.solids.filter((s) => s.surface === 'glass' && !s.kit); // kit partitions: the lab kit's own glass
   assert.ok(glass.length >= 2);
   for (const s of glass) {
     const meshes = boxes(chamber.root, (o) => o.userData.glass === s.id);
@@ -153,7 +164,7 @@ test('host finish stays off glass, fixings and the booth', () => {
     }
   });
   assert.ok(n >= 6);
-  const booth = new THREE.Box3(new THREE.Vector3(8.5, 4.2, -3), new THREE.Vector3(11, 6.6, 3)).expandByScalar(1e-3);
+  const booth = ['booth.floor', 'booth.roof'].map((id) => solidBox(level.solids.find((s) => s.id === id))).reduce((a, b) => a.union(b)).expandByScalar(1e-3);
   for (const f of glassFixtures(level).filter((f) => f.name.startsWith('booth.'))) {
     assert.ok(booth.containsBox(new THREE.Box3(new THREE.Vector3(...f.min), new THREE.Vector3(...f.max))), `${f.name} leaves the booth`);
   }

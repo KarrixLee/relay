@@ -23,13 +23,14 @@ header,.label,.enter{font:600 12px var(--mono);letter-spacing:.14em;text-transfo
 .number{border-left:1px solid #ffffff78;padding-left:14px;color:#e8f4f5}
 #goal{position:absolute;left:var(--edge);top:calc(6% + 31px);font-size:14px}
 #aim,#notice{position:absolute;left:50%;transform:translate(-50%,-50%)}
-#aim{top:50%;width:30px;height:40px;filter:drop-shadow(0 1px 2px #00131c)}
-#aim i{position:absolute;inset:0;border:2.5px solid transparent;border-radius:50%;color:var(--teal);opacity:.38;transition:opacity .12s}
-#aim i:first-child{border-left-color:currentColor}
-#aim i:last-child{border-right-color:currentColor;color:var(--amber)}
-#aim i.on{opacity:1;filter:drop-shadow(0 0 3px currentColor)}
-#aim b{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:white;border-radius:50%;width:4px;height:4px}
-#notice{top:calc(50% + 52px);font-size:14px;padding:6px 12px;background:#031117c9;max-width:90%;text-align:center}
+#aim{top:50%;height:clamp(54px,7.6vh,84px);width:auto;overflow:visible;filter:drop-shadow(0 1px 1px #00131cea)}
+#aim path{stroke:currentColor;stroke-width:1;stroke-linejoin:round;fill-opacity:0;stroke-opacity:.34;transition:fill-opacity .12s,stroke-opacity .12s}
+#aim path.on{fill-opacity:.48;stroke-opacity:.72;filter:drop-shadow(0 0 1.6px currentColor)}
+#aim circle{filter:drop-shadow(0 0 1px #00131c)}
+#notice{top:calc(50% + clamp(54px, 3.8vh + 25px, 67px));font-size:14px;padding:6px 12px;background:#031117c9;max-width:90%;text-align:center}
+#caption{position:absolute;left:50%;bottom:11%;transform:translateX(-50%);max-width:min(720px,86%);text-align:center;font-size:16px;line-height:1.45;padding:8px 16px 9px;background:#031117b8;opacity:0;transition:opacity .35s}
+#caption.on{opacity:1}#caption b{display:block;font:600 10px var(--mono);letter-spacing:.18em;text-transform:uppercase;color:#8fdbe6;margin-bottom:3px}#caption.sound{font-style:italic;color:#bfcbd1}
+#hud.crash #intro,#hud.crash #notice,#hud.crash #goal{display:none}
 #chambers{display:flex;gap:18px;margin-top:18px;pointer-events:auto;font:600 12px var(--mono);letter-spacing:.14em;text-transform:uppercase}#chambers a{color:#e2f5ffb0;text-decoration:none;border-bottom:1px solid #ffffff40;padding-bottom:3px}#chambers a:hover,#chambers a[aria-current]{color:#fff;border-color:currentColor}
 #credits{position:absolute;right:3vw;top:4vh;color:#e2f5ff;font:600 12px monospace;letter-spacing:.14em;pointer-events:auto;text-underline-offset:4px}
 #hud:not(.running) #aim,.running #credits,#notice:empty,.running #intro,.running .controls,#hud:not(.running) #goal,#hud.done #aim{display:none}
@@ -67,12 +68,13 @@ kbd{font:600 12px var(--mono);color:white}
 <div id="goal"></div>
 <div id="aim" aria-hidden="true"><i></i><b></b><i></i></div>
 <div id="notice" role="status"></div>
+<div id="caption" aria-live="polite"></div>
 <section id="intro">
 <div class="label" id="phase">Transfer test</div>
 <h1 id="title">Spillway</h1>
 <p id="brief">Link two white panels. Carry the cell across the trench to power the exit.</p>
 <div class="enter" id="action">Click to enter</div>
-<nav id="chambers" aria-label="Chambers"><a href="?chamber=1">01 Spillway</a><a href="?chamber=2">02 Breach</a></nav>
+<nav id="chambers" aria-label="Chambers"><a href="?chamber=1">01 Spillway</a><a href="?chamber=2">02 Breach</a><a href="?chamber=3">03 Lockdown</a><button id="settingsOpen" type="button">Settings</button></nav>
 </section>
 <footer class="controls">
 <span class="control"><kbd class="a">LMB</kbd>Fire teal</span>

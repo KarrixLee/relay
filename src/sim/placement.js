@@ -79,15 +79,28 @@ export function raycast(level,origin,direction,blockers=[]) {
   return hit && {point:add(origin,mul(d,hit.t)),normal:hit.normal,solid:hit.solid};
 }
 
+// Near-miss forgiveness: a shot this close to a panel (on the panel's own plane) still opens on it.
+// Grows with range so small angular misses far away are forgiven too.
+export const AIM_ASSIST = { base: 0.3, perMetre: 0.03 };
+
 export function tryPlace(level,origin,direction,occupied=null,blockers=[]) {
   const d=unit(direction);
   const hit=d && raycast(level,origin,d,blockers);
   if(!hit) return null;
-  const point=hit.point;
-  const host=level.hosts.find(h=>h.solid===hit.solid.id &&
-    dot(h.normal,hit.normal)>1-EPS &&
-    Math.abs(dot(sub(point,h.center),h.normal))<1e-5);
-  if(!host || host.moving || hit.solid.moving || dot(d,host.normal)>=-EPS) return null;
+  const point=hit.point, range=Math.hypot(...sub(point,origin));
+  // Hosts on the hit plane: the hit solid's own, or a coplanar panel beside it (a near miss on the wall).
+  const hosts=level.hosts.filter(h=>dot(h.normal,hit.normal)>1-EPS &&
+    Math.abs(dot(sub(point,h.center),h.normal))<(h.solid===hit.solid.id?1e-5:0.02));
+  let best=null;
+  for(const host of hosts){
+    const r=placeOn(level,host,hit,point,d,range,occupied,blockers);
+    if(r&&(!best||r.miss<best.miss)) best=r;
+  }
+  return best&&best.result;
+}
+
+function placeOn(level,host,hit,point,d,range,occupied,blockers) {
+  if(host.moving || (host.solid===hit.solid.id&&hit.solid.moving) || dot(d,host.normal)>=-EPS) return null;
   const n=host.normal;
   let up;
   if(Math.abs(n[1])<EPS) up=[0,1,0];
@@ -104,9 +117,10 @@ export function tryPlace(level,origin,direction,occupied=null,blockers=[]) {
   if(mx< -EPS || my< -EPS) return null;
   const cx=Math.max(-Math.max(0,mx),Math.min(Math.max(0,mx),x));
   const cy=Math.max(-Math.max(0,my),Math.min(Math.max(0,my),y));
-  // A level gaze at 1.62 m lands 22 cm above a wall aperture's center.
-  const snap = Math.abs(n[1]) < EPS ? 0.24 : 0.20;
-  if(Math.hypot(cx-x,cy-y)>snap+EPS) return null;
+  // A level gaze at 1.62 m lands 22 cm above a wall aperture's center; plus the near-miss allowance.
+  const snap = (Math.abs(n[1]) < EPS ? 0.24 : 0.20) + AIM_ASSIST.base + AIM_ASSIST.perMetre*range;
+  const miss=Math.hypot(cx-x,cy-y);
+  if(miss>snap+EPS) return null;
   const center=add(host.center,add(mul(host.right,cx),mul(host.up,cy)));
   const result={...host,center,right,up,normal:n};
   if(occupied && openingsOverlap(result,occupied)) return null;
@@ -118,5 +132,14 @@ export function tryPlace(level,origin,direction,occupied=null,blockers=[]) {
     if(box.movable||box.surface==='grate') continue; // the cell and grates never close an opening's corridor
     if(overlapsBox(clearCenter,[right,up,n],[1,1.4,depth/2],box)) return null;
   }
-  return result;
+  // A snapped opening must still be in view: nothing between the eye and its centre.
+  if(miss>EPS){
+    const o=sub(point,mul(d,range)), to=sub(center,o), len=Math.hypot(...to), dir=mul(to,1/len);
+    for(const box of [...level.solids,...blockers]){
+      if(box.id===host.solid||box.surface==='grate') continue;
+      const h=rayBox(o,dir,box);
+      if(h&&h.t<len-0.02) return null;
+    }
+  }
+  return {result,miss};
 }

@@ -104,23 +104,31 @@ export function glassFixtures(level) {
     ring('window.gasket.booth', 'seam', gx1, gx1 + 0.012, 0.08, 0.098);
   }
 
-  const rail = solid('glass.rail');
-  if (rail) {
+  // safety screens: glass.rail and any glass.rail.* (Spillway has one on each trench edge)
+  for (const rail of level.solids.filter((s) => /^glass\.rail(\.|$)/.test(s.id))) {
+    const tag = rail.id === 'glass.rail' ? 'rail' : rail.id.slice(6); // names stay 'rail.*' for the first
     // Cap, shoe and posts are flush with the glass faces (0.5 mm proud to avoid z-fighting),
     // so nothing enters the walkable air beside the screen.
     const o = 0.0005;
     const [x0, y0, z0] = rail.min, [x1, y1, z1] = rail.max;
-    put('rail.cap', 'coated', [x0 - o, y1 - 0.035, z0 - o], [x1 + o, y1 + o, z1 + o]);
-    put('rail.shoe', 'coated', [x0 - o, y0, z0 - o], [x1 + o, y0 + 0.07, z1 + o]);
-    const n = Math.max(1, Math.round((x1 - x0) / 1.8)), w = 0.05;
+    put(`${tag}.cap`, 'coated', [x0 - o, y1 - 0.035, z0 - o], [x1 + o, y1 + o, z1 + o]);
+    put(`${tag}.shoe`, 'coated', [x0 - o, y0, z0 - o], [x1 + o, y0 + 0.07, z1 + o]);
+    // posts along the long axis (x for the original screen; a rail may run along z)
+    const k = x1 - x0 >= z1 - z0 ? 0 : 2, lo = rail.min[k], hi = rail.max[k];
+    const n = Math.max(1, Math.round((hi - lo) / 1.8)), w = 0.05;
     for (let i = 0; i <= n; i++) {
-      const x = x0 + w / 2 + ((x1 - x0 - w) * i) / n;
-      put(`rail.post${i}`, 'coated', [x - w / 2 - o, y0 + 0.07, z0 - o], [x + w / 2 + o, y1 - 0.035, z1 + o]);
+      const c = lo + w / 2 + ((hi - lo - w) * i) / n, a = [x0 - o, y0 + 0.07, z0 - o], b = [x1 + o, y1 - 0.035, z1 + o];
+      a[k] = c - w / 2 - o; b[k] = c + w / 2 + o;
+      put(`${tag}.post${i}`, 'coated', a, b);
     }
     // fascia lip on the deck's trench face, below the deck top (trench air, not walkable)
-    const deck = level.solids.find((s) => s.surface === 'deck' && Math.abs(s.max[1] - y0) < 1e-6 &&
-      s.min[2] <= z0 && s.max[2] >= z1 - 0.2);
-    if (deck) put('rail.fascia', 'coated', [x0, y0 - 0.05, deck.max[2]], [x1, y0, deck.max[2] + 0.03]);
+    const edge = (s) => (Math.abs(s.max[2] - z1) < 0.2 ? 1 : Math.abs(s.min[2] - z0) < 0.2 ? -1 : 0);
+    const deck = level.solids.find((s) => s.surface === 'deck' && Math.abs(s.max[1] - y0) < 1e-6 && edge(s) &&
+      s.min[0] < x1 && s.max[0] > x0);
+    if (deck && k === 0) {
+      const side = edge(deck), z = side > 0 ? deck.max[2] : deck.min[2];
+      put(`${tag}.fascia`, 'coated', [Math.max(x0, deck.min[0]), y0 - 0.05, Math.min(z, z + 0.03 * side)], [Math.min(x1, deck.max[0]), y0, Math.max(z, z + 0.03 * side)]);
+    }
   }
 
   // Booth: a console desk against the back wall, screens facing the window.
@@ -157,7 +165,7 @@ export function buildGlass(level, mats, root, disposables) {
   const face = createGlassMaterial({ lab: true }), edge = createGlassMaterial({ edge: true });
   disposables.push(face, edge);
   const meshes = [];
-  for (const s of level.solids.filter((s) => s.surface === 'glass')) {
+  for (const s of level.solids.filter((s) => s.surface === 'glass' && !s.kit)) { // kit glass: labKit frames it
     const size = s.min.map((v, k) => s.max[k] - v);
     const thin = size.indexOf(Math.min(...size));
     const geo = new THREE.BoxGeometry(...size);

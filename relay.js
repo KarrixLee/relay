@@ -6,6 +6,8 @@ import { AgXToneMapping, Color, DefaultLoadingManager, PCFSoftShadowMap, Perspec
 import { level as spillway } from './src/level.js';
 import { level as breach } from './src/level2.js';
 import { createBlockout } from './src/chamber/blockout.js';
+import { level as lockdown } from './src/level3.js';
+import { createLockdown } from './src/chamber/lockdown.js';
 import { createSpace } from './src/chamber/space.js';
 import { createBreachProps } from './src/chamber/breachProps.js';
 import { createBeamEffects } from './src/fx/beam.js';
@@ -23,15 +25,42 @@ import { createLifecycleEffects } from './src/fx/lifecycle.js';
 import { createLifts } from './src/chamber/lift.js';
 import { createLiftEffects } from './src/fx/lift.js';
 import { runOver } from './src/sim/lift.js';
+import { createStory } from './src/story.js';
+import { zoneAt } from './src/level.js';
+import { loadSettings, createSettingsPanel, createFpsMeter, installReducedMotion } from './src/settings.js';
 
 // One chamber per page: ?chamber=2 loads Breach. Moving on reloads the page behind the loading
 // screen, so the browser frees the previous chamber's textures, geometry and shaders.
 const CHAMBERS = [
-  { level: spillway, title: 'Spillway', preview: { position: [6.5, 3.42, 7.44], target: [-1.25, 2.8, -1.25] } },
+  { level: spillway, title: 'Spillway', brief: 'Orientation. Link two white panels, fetch the energy cell and power the exit.',
+    done: 'Orientation complete. The cell is in place and the exit is powered.', preview: { position: [-6.5, 3.4, 4.2], target: [6, 2.2, -6] }, // from the bay's gallery corner: hall, trench, booth, landing
+    // one instruction per tutorial space (src/level.js zones)
+    objective: ({ slots, held, powered, cell, dispenser, player }) => {
+      const zone = zoneAt(spillway, player.position), both = slots[0] && slots[1];
+      if (powered) return 'Exit powered. Go through the door to the lift.';
+      if (zone === 'lobby' || zone === 'lab') return both ? 'Walk into the lower white panel.' : 'Fire portals at both white panels (left and right click).';
+      if (zone === 'gallery') return 'Drop down into the cell bay at the end of the gallery.';
+      if (held) return 'Carry the cell through the portal and set it on the plate.';
+      if (cell?.phase === 'tube' || dispenser?.state === 'stocked') return 'Press the button (E) to release the energy cell.';
+      return slots.some((x) => x?.hostId === 'A') && slots.some((x) => x?.hostId === 'B')
+        ? 'Pick up the cell (E) and walk through the panel.' : 'Link the bay panel with the panel across the trench.';
+    } },
   { level: breach, title: 'Breach', brief: 'Route the beam into the receiver. Pour paint through the grate to cross the breach.',
-    done: 'The beam is home and the breach is crossed.', preview: { position: [7.5, 4.2, 11.2], target: [-2, 1.2, -9] },
+    done: 'The beam is home and the breach is crossed.', preview: { position: [-1, 2.3, 13.2], target: [4, 4.6, -15] }, // from the corridor mouth: hall, TEST CONTROL
     objective: ({ powered }) => powered ? 'Exit powered. Cross the breach and climb to the door.'
       : 'Send the beam into the receiver above the ledge. Paint helps you cross.' },
+  { level: lockdown, title: 'Lockdown', brief: 'Ship security is armed and fires on sight. Get the cell past three units to the plate.',
+    done: 'Every unit passed. The cell is in place and the exit is powered.', preview: { position: [1.5, 2.2, 50.5], target: [-2, 0, 30] }, // from the balcony door: the glass, the hall below
+    objective: ({ powered, held, robots, player }) => {
+      const zone = zoneAt(lockdown, player.position), r3 = robots?.find((r) => r.id === 'R3');
+      if (powered) return 'Exit powered. Go through the door.';
+      if (zone === 'corridor' || zone === 'obs') return 'Watch the unit through the glass, then drop to the hall.';
+      if (zone === 'hall') return 'Cross the hall cover to cover while the unit looks away.';
+      if (zone === 'lab') return held ? 'Hold the cell between you and the next unit.' : 'Press the button (E) and take the cell.';
+      if (zone === 'gauntlet') return 'Look at the unit with the cell held up and walk under it.';
+      if (r3?.alive) return 'From under the ledge, send the beam into the unit with portals.';
+      return held ? 'Carry the cell up and set it on the plate on the dais.' : 'Link the panels, take the cell up to the ledge.';
+    } },
 ];
 const chamberIndex = Math.min(CHAMBERS.length - 1, Math.max(0, (parseInt(new URLSearchParams(location.search).get('chamber'), 10) || 1) - 1));
 const chamberDef = CHAMBERS[chamberIndex], level = chamberDef.level, isSpillway = level === spillway;
@@ -50,11 +79,15 @@ let loaded = false;
 const setLoad = (fraction, text) => { loadFill.style.transform = `scaleX(${fraction})`; loadStatus.textContent = text; };
 DefaultLoadingManager.onProgress = (url, done, total) => { if (!loaded) setLoad(0.8 * done / total, `Loading assets ${done} / ${total}`); };
 const renderer = new WebGLRenderer({ antialias: true });
-const low = new URLSearchParams(location.search).has('lowq');
+// Player settings (src/settings.js). Low-detail effects and reduced motion are read while the chamber is built.
+const settings = loadSettings();
+installReducedMotion(settings);
+const low = new URLSearchParams(location.search).has('lowq') || settings.lowEffects;
 // Dev: ?view=px,py,pz,tx,ty,tz holds the title camera still at that pose, HUD hidden, for screenshots.
 const VIEW = new URLSearchParams(location.search).get('view')?.split(',').map(Number);
 if (VIEW?.length === 6) document.getElementById('hud').style.display = 'none';
-renderer.shadowMap.enabled = !low;
+renderer.shadowMap.enabled = settings.shadows && !new URLSearchParams(location.search).has('lowq');
+renderer.info.autoReset = false; // reset once a frame, so the FPS meter sees every pass
 renderer.shadowMap.type = PCFSoftShadowMap;
 renderer.toneMapping = AgXToneMapping;
 renderer.toneMappingExposure = 1;
@@ -62,12 +95,13 @@ const canvas = renderer.domElement;
 document.body.appendChild(canvas);
 const scene = new Scene();
 scene.background = new Color(0x121b21);
-const camera = new PerspectiveCamera(70, 1, 0.025, 100);
+const camera = new PerspectiveCamera(settings.fov, 1, 0.025, 100);
 // Spillway's dressing, dispenser and lifts are its own; Breach is a lighter blockout.
 const IDLE = { update() {}, ready: Promise.resolve(), group: null };
-const chamber = isSpillway ? createChamber(scene, level, { renderer }) : createBlockout(scene, level, { renderer, low });
-const space = isSpillway ? IDLE : createSpace(scene, level, { renderer, low });
-const breachProps = isSpillway ? IDLE : createBreachProps(scene, level, { renderer, low, materials: chamber.materials, chamber });
+const isLockdown = level === lockdown;
+const chamber = isSpillway ? createChamber(scene, level, { renderer }) : isLockdown ? createLockdown(scene, level, { renderer, low }) : createBlockout(scene, level, { renderer, low });
+const space = isSpillway || isLockdown ? IDLE : createSpace(scene, level, { renderer, low });
+const breachProps = isSpillway || isLockdown ? IDLE : createBreachProps(scene, level, { renderer, low, materials: chamber.materials, chamber });
 const dispenser = level.dispenser ? createDispenser(level, { low, materials: chamber.materials }) : IDLE;
 const lifts = isSpillway ? createLifts(level, { low, materials: chamber.materials }) : IDLE;
 // Every chamber shows the level board (src/chamber/signage.js SIGNS); Spillway's chamber builds its own.
@@ -76,13 +110,15 @@ for (const part of [dispenser, lifts, signage]) if (part.group) scene.add(part.g
 const updateAccents = isSpillway ? addAccents(chamber, level) : () => {};
 const sim = createSimulation(level, { arrival: isSpillway });
 const views = createViews(renderer, scene, camera, { low });
-const hud = createHUD(isSpillway ? undefined : chamberDef);
+const hud = createHUD(chamberDef);
+const story = createStory(level, { chamber: isSpillway ? chamber : null, signage, lifts,
+  caption: document.getElementById('caption'), hud: document.getElementById('hud') });
 const tool = createTool(renderer, { low, environment: () => scene.environment });
 const shots = createShotEffects(scene, camera, { low });
 const tether = createTether(scene, { low });
 const service = isSpillway ? createService(chamber, level) : IDLE;
 const atmosphere = isSpillway ? createAtmosphere(chamber, low) : () => {};
-const lifecycle = createLifecycleEffects(scene, { cellMesh: chamber.cellMesh, level, low });
+let lifecycle;
 const liftFx = isSpillway ? createLiftEffects(scene, { level, low }) : IDLE;
 const beam = createBeamEffects(scene, { level, low });
 const paint = createPaintEffects(scene, { level, low });
@@ -93,12 +129,21 @@ function resize() {
   // Both linked views allocate full-size targets. Bound total pixel work on large displays.
   const pixelBudget = low ? 1_400_000 : 3_200_000;
   const scale = Math.sqrt(pixelBudget / Math.max(1, innerWidth * innerHeight));
-  renderer.setPixelRatio(Math.min(devicePixelRatio, low ? 0.75 : 1.5, scale));
+  renderer.setPixelRatio(Math.min(devicePixelRatio, low ? Math.min(settings.scale, 0.75) : settings.scale, scale));
   renderer.setSize(innerWidth, innerHeight);
   views.resize(canvas.width, canvas.height);
 }
 resize();
 window.addEventListener('resize', resize);
+const fps = createFpsMeter(renderer);
+fps.set(settings.showFps);
+const settingsPanel = createSettingsPanel(settings, { onChange(key) {
+  if (key === 'fov') { camera.fov = settings.fov; camera.updateProjectionMatrix(); }
+  else if (key === 'scale') resize();
+  else if (key === 'shadows') { renderer.shadowMap.enabled = settings.shadows; scene.traverse((o) => { for (const m of [o.material].flat()) if (m) m.needsUpdate = true; }); }
+  else if (key === 'showFps') fps.set(settings.showFps);
+} });
+document.getElementById('settingsOpen')?.addEventListener('click', () => { pause(); settingsPanel.open(); });
 
 let preview = true, active = false, dragMode = false, dragging = false;
 let dx = 0, dy = 0, lastTime = 0, accumulator = 0;
@@ -179,6 +224,7 @@ window.addEventListener('mousemove', e => {
   }
 });
 window.addEventListener('keydown', e => {
+  if (settingsPanel.isOpen()) { if (e.code === 'Escape') settingsPanel.dismiss(); return; }
   if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.code === 'Escape') return pause();
   if (e.code === 'KeyR') return reset();
@@ -208,13 +254,14 @@ const feedback = {
   keep: 'Release the cell and step clear to close portals',
   lost: 'Cell lost · delivering a replacement',
   powered: 'Exit powered',
+  fieldCleared: 'Ion field · portals closed',
 };
 function advance() {
   const edge = presses.shift();
   sim.step({
     moveX: Number(keys.has('KeyD')) - Number(keys.has('KeyA')),
     moveZ: Number(keys.has('KeyW')) - Number(keys.has('KeyS')),
-    yawDelta: -dx * 0.002, pitchDelta: -dy * 0.002,
+    yawDelta: -dx * 0.002 * settings.sensitivity, pitchDelta: -dy * 0.002 * settings.sensitivity * (settings.invertY ? -1 : 1),
     usePressed: edge === 'KeyE', jumpPressed: edge === 'Space',
     fireSlot: edge === 'KeyQ' ? 0 : edge === 'KeyF' ? 1 : null,
     closePressed: edge === 'KeyC',
@@ -227,13 +274,14 @@ function advance() {
     if (feedback[event.kind] && !(event.kind === 'button' && event.accepted)) notify(feedback[event.kind]);
     if (event.kind === 'fire') until = 0;
     // Deaths stop the sim this tick; the notice waits for the fade-in at the respawn.
-    if (event.kind === 'fall' || event.kind === 'burned') {
+    if (event.kind === 'fall' || event.kind === 'burned' || event.kind === 'shocked') {
       dying = true;
-      recovered = event.kind === 'burned' ? 'Burned by the beam · recovered' : 'Recovered at entrance';
+      recovered = event.kind === 'burned' ? 'Burned by the beam · recovered' : event.kind === 'shocked' ? 'Shot down by security · recovered' : 'Recovered at entrance';
     }
   }
 }
 function frame(now) {
+  renderer.info.reset();
   const elapsed = Math.min((now - lastTime) / 1000, 12 * dt);
   lastTime = now;
   if (active) {
@@ -243,9 +291,9 @@ function frame(now) {
       advance();
       accumulator -= dt;
     }
-    if (runOver(state)) { pause(); if (chamberDef.next) moveOn(1800); }
+    if (runOver(state)) { pause(); if (chamberDef.next) moveOn(story.crashLeft ? story.crashLeft * 1000 + 300 : 1800); }
   }
-  const frameInfo = { events: frameEvents, dt: active ? elapsed : 0, time: now / 1000 };
+  const frameInfo = { events: frameEvents, dt: active ? elapsed : 0, realDt: elapsed, time: now / 1000 };
   chamber.update(state, frameInfo.dt);
   dispenser.update(state, frameInfo);
   lifts.update(state, frameInfo);
@@ -257,6 +305,8 @@ function frame(now) {
   roll.slerp(UPRIGHT, 1 - Math.exp(-frameInfo.dt / 0.12)); // ~0.35 s to settle
   camera.quaternion.fromArray(state.eye.quaternion).multiply(roll);
   liftFx.update(state, frameInfo, camera); // adds the ride vibration to the camera
+  // captions, the slow dimming and, leaving chamber 1, the crash (camera jolt and lights)
+  if (!preview) renderer.toneMappingExposure = story.update(state, frameInfo, camera, active).exposure;
   if (preview) {
     if (VIEW?.length === 6) { camera.position.set(VIEW[0], VIEW[1], VIEW[2]); camera.lookAt(VIEW[3], VIEW[4], VIEW[5]); }
     else {
@@ -266,6 +316,7 @@ function frame(now) {
     }
   }
   camera.updateMatrixWorld();
+  chamber.fx?.(state, frameInfo, camera); // chamber 3: zone culling, bolts
   // A death holds the camera on the fall, then fades in at the respawn; the sim waits meanwhile.
   const wasDying = dying;
   dying = !preview && screen.update(state, frameInfo, camera).holding;
@@ -287,6 +338,7 @@ function frame(now) {
   const hint = state.lifts.arrival.phase === 'arriving' ? 'Lift arriving' : riding ? 'Transfer complete · descending' : '';
   const shown = state.won && !over ? Object.assign(hudView, state, NOT_WON) : state;
   hud.update(shown, active, hint || (now < until ? message : ''));
+  fps.tick(now);
   requestAnimationFrame(frame);
 }
 
@@ -295,6 +347,7 @@ Promise.allSettled([chamber.ready, lifts.ready, service.ready, tool.ready, space
   for (const result of results) {
     if (result.status === 'rejected') console.warn('Model load failed', result.reason);
   }
+  lifecycle = createLifecycleEffects(scene, { cellMesh: chamber.cellMesh, level, low });
   setLoad(0.85, 'Preparing shaders');
   await nextFrame(); // let the status paint before the compile blocks
   await renderer.compileAsync(scene, camera);

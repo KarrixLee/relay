@@ -1,0 +1,80 @@
+// The facility voice: Spillway's lines play in tutorial order on a full run, and the exit ride crashes.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {level} from '../../src/level.js';
+import {level as breach} from '../../src/level2.js';
+import {STORY, createStory} from '../../src/story.js';
+import {controls} from '../sim/rig.js';
+
+const host = id => level.hosts.find(h => h.id === id).center;
+
+test('every line has a unique, stable id and short text', () => {
+  const ids = Object.values(STORY).flatMap(d => [...d.lines, ...(d.crashLines ?? [])].map(l => l.id));
+  assert.equal(new Set(ids).size, ids.length);
+  for (const d of Object.values(STORY)) for (const l of [...d.lines, ...(d.crashLines ?? [])]) {
+    assert.ok(l.text.length <= 80, l.id);
+    assert.doesNotMatch(l.text, /portal 2|aperture|glados|cake/i);
+  }
+  // chamber 1 never says what the place really is; the reveal belongs to chamber 2
+  for (const l of STORY['relay-spillway'].lines) assert.doesNotMatch(l.text, /hull|ship|orbit|space|vacuum/i, l.id);
+  assert.ok(STORY[breach.id].lines.some(l => /hull/i.test(l.text)));
+});
+
+test('a full Spillway run reads every tutorial line, in order', () => {
+  const c = controls(level), story = createStory(level, {reduced: true});
+  const frame = {dt: 1 / 120, realDt: 1 / 120};
+  c.watch(s => story.update(s, frame, null, true));
+  c.tick({}, 120 * 6);
+  c.walk(6.5, 7);
+  c.tick({}, 120 * 5);
+  c.aim(host('P1'), {fireSlot: 0});
+  c.tick({}, 120 * 4);
+  c.aim(host('P2'), {fireSlot: 1});
+  c.tick({}, 120 * 4);
+  c.walk(10.5, 8); c.walk(12.4, 8);
+  c.tick({}, 120 * 8);
+  c.walk(4, 3.3); c.walk(-1.5, 3.3); c.tick({}, 120 * 5);
+  c.walk(-2.2, 7.4);
+  c.aim(level.button.position, {usePressed: true});
+  c.tick({}, 120 * 5);
+  c.aim(host('A'), {fireSlot: 0}); c.aim(host('B'), {fireSlot: 1});
+  c.tick({}, 120 * 4);
+  c.walk(-4, 6.4);
+  c.aim(c.sim.snapshot().cell.position, {usePressed: true});
+  c.walk(-6, 6); c.walk(-8.4, 6);
+  c.tick({}, 120 * 8);
+  c.walk(-0.6, -6.5); c.aim([-2, 3.62, -6.5]); c.tick({}, 60); c.tick({usePressed: true});
+  c.tick({}, 120 * 8);
+  c.walk(-5, -6.5);
+  assert.ok(c.walk(-5, -12).won);
+  c.tick({}, 120 * 4);
+  // in order; a line overtaken by the run may be skipped (a fast player never hears a backlog)
+  const want = STORY[level.id].lines.map(l => l.id), at = story.played.map(id => want.indexOf(id));
+  assert.ok(at.every((i, k) => i >= 0 && (k === 0 || i > at[k - 1])), story.played.join());
+  for (const id of ['sp.01.welcome', 'sp.03.panels', 'sp.06.through', 'sp.08.bay', 'sp.10.carry', 'sp.11.rumble', 'sp.13.exit', 'sp.15.done'])
+    assert.ok(story.played.includes(id), id);
+});
+
+test('the exit ride crashes: jolt, blackout under a slow red pulse, then the fade may start', () => {
+  const light = {intensity: 4, color: {setRGB(r, g, b) { this.rgb = [r, g, b]; }}};
+  const hud = {classList: {set: new Set(), add(c) { this.set.add(c); }, remove(c) { this.set.delete(c); }}};
+  const story = createStory(level, {lifts: {light}, hud});
+  const cam = {position: {x: 0, y: 0, z: 0}, rotateZ() {}};
+  const ride = phase => ({won: true, powered: true, slots: [null, null], lifts: {exit: {phase}}, player: {position: [-5, 3, -12]}});
+  let out = story.update(ride('closing'), {dt: 0.05, realDt: 0.05}, cam, true);
+  assert.equal(out.exposure < 1, true);
+  for (let i = 0; i < 18; i++) out = story.update(ride('departing'), {dt: 0.05, realDt: 0.05}, cam, true);
+  assert.ok(story.crashing && hud.classList.set.has('crash'));
+  assert.ok(out.shake > 0.02, 'impact jolt');
+  let pulses = 0, last = 0;
+  for (let i = 0; i < 100; i++) {
+    out = story.update(ride('gone'), {dt: 0, realDt: 0.05}, cam, false);
+    if (light.intensity > 6 && last <= 6) pulses++;
+    last = light.intensity;
+    assert.ok(out.exposure <= 0.9);
+  }
+  assert.deepEqual(light.color.rgb, [1, 0.08, 0.04]);
+  assert.ok(pulses >= 2 && pulses <= 4, `${pulses} red pulses in 5 s (photosensitivity: at most 3 flashes a second)`);
+  assert.ok(story.played.includes('sp.c1.impact') && story.played.includes('sp.c3.calm'));
+  assert.equal(story.crashLeft, 0);
+});

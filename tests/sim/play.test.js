@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Quaternion,Vector3} from 'three';
-import {level} from '../../src/level.js';
+import {level} from '../fixtures/spillway-box.js';
 import {controls} from './rig.js';
 
 for(const slot of [0,1])test('solve with near slot '+slot,()=>{
@@ -66,9 +66,11 @@ test('level eye shot snaps to A, outside wall tolerance preserves previous link'
   const {aim}=controls();
   const first=aim([-4,1.62,3],{fireSlot:0});
   assert.equal(first.slots[0].hostId,'A');
-  const next=aim([-4,1.65,3],{fireSlot:0});
+  assert.equal(aim([-4,2.0,3],{fireSlot:0}).slots[0].hostId,'A','a near miss still opens on A');
+  const kept=aim([-4,1.62,3],{fireSlot:0});
+  const next=aim([-4,2.5,3],{fireSlot:0});
   assert.equal(next.events[0].kind,'invalid');
-  assert.equal(next.slots[0].revision,first.slots[0].revision);
+  assert.equal(next.slots[0].revision,kept.slots[0].revision);
 });
 
 function padFixture(x,z){

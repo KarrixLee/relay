@@ -1,6 +1,7 @@
 import { fitDoor, latchBurst } from './transit.js';
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 // Original procedural props. Every pose comes from the snapshot; nothing here owns collision.
 export const PAD_SOCKET = 1.5; // square cutout in the deck panels around the pad (m)
@@ -41,27 +42,170 @@ export function buildCell(size, mats, glow) {
   return g;
 }
 
-// Square pressure plate in a flush socket. Pivot 'pad.plate' moves down by padDepth.
-function buildPad(pad, mats, glow) {
+// Cube-sized pressure button: a low square collar whose inner chamfer dishes down to the plate,
+// so the cell sits in a tray. A glow groove rings the plate; when charged, a soft additive aura and
+// a slow rising ring wrap the cell. Pivot 'pad.plate' (top at y 0 at rest) moves down by padDepth.
+const RIM = 0.06; // collar height above the deck (render only; the sim has no collar)
+function squareRing(profile) { // [[halfWidth, y], ...] lathed into a flat-shaded square ring
+  const g = new THREE.LatheGeometry(profile.map(([w, y]) => new THREE.Vector2(w * Math.SQRT2, y)), 4, Math.PI / 4).toNonIndexed();
+  g.computeVertexNormals();
+  return g;
+}
+// vertical teal-to-black fade on any geometry (additive: black is invisible)
+function fadeUp(g, y0, y1, k = 1) {
+  const p = g.attributes.position, c = new Float32Array(p.count * 3);
+  for (let i = 0; i < p.count; i++) { const f = k * (1 - THREE.MathUtils.clamp((p.getY(i) - y0) / (y1 - y0), 0, 1)) ** 1.6; c.set([0.22 * f, f, 0.8 * f], i * 3); }
+  g.setAttribute('color', new THREE.BufferAttribute(c, 3));
+  return g;
+}
+const additive = (name, extra = {}) => new THREE.MeshBasicMaterial({ name, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false, ...extra });
+// A flat square band whose colour peaks mid-band and fades to black at both edges: an additive
+// ring that reads as blurred light. inner = half-width of the bright line, width = total feather.
+function softRing(inner, width, rgb) {
+  const loops = [[inner - width * 0.35, 0], [inner, 1], [inner + width * 0.65, 0]], pos = [], col = [], idx = [];
+  for (const [h, k] of loops) for (const [x, z] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { pos.push(x * h, 0, z * h); col.push(rgb[0] * k, rgb[1] * k, rgb[2] * k); }
+  for (let l = 0; l < 2; l++) for (let c = 0; c < 4; c++) {
+    const a = l * 4 + c, b = l * 4 + ((c + 1) % 4), a2 = a + 4, b2 = b + 4;
+    idx.push(a, b, b2, a, b2, a2);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setIndex(idx);
+  return g;
+}
+// Hologram: additive and mostly see-through. Light comes from per-face blueprint lines (edge, an
+// inset square, a ring), a fresnel rim, world-space scanlines drifting up, interlace dropout bands,
+// grain and a slow sweep; back faces show dimmer through the front. glitch (0..1) shears one slice.
+function hologramMaterial(size) {
+  return new THREE.ShaderMaterial({
+    name: 'padHoloBody', transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, toneMapped: false,
+    uniforms: { time: { value: 0 }, opacity: { value: 0 }, glitch: { value: 0 }, glitchY: { value: 0 }, color: { value: new THREE.Color(0x56dcff) }, size: { value: size } },
+    vertexShader: `uniform float time, glitch, glitchY, size; varying vec3 vN; varying vec3 vView; varying vec2 vUv; varying vec3 vW; varying float vY;
+      void main(){
+        vec3 p = position;
+        float slice = 1.0 - smoothstep(0.0, 0.06, abs(p.y / size - glitchY));
+        p.x += glitch * slice * 0.045 * sign(sin(time * 53.0));
+        vec4 w = modelMatrix * vec4(p, 1.0), mv = viewMatrix * w;
+        vN = normalize(normalMatrix * normal); vView = normalize(-mv.xyz); vUv = uv; vW = w.xyz; vY = p.y / size + 0.5;
+        gl_Position = projectionMatrix * mv; }`,
+    fragmentShader: `uniform float time, opacity; uniform vec3 color; varying vec3 vN; varying vec3 vView; varying vec2 vUv; varying vec3 vW; varying float vY;
+      float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+      void main(){
+        float rim = pow(1.0 - abs(dot(normalize(vN), vView)), 2.2);
+        vec2 q = vUv - 0.5; float e = 0.5 - max(abs(q.x), abs(q.y));
+        float edge = 1.0 - smoothstep(0.0, 0.022, e);
+        float inset = 1.0 - smoothstep(0.0, 0.01, abs(e - 0.16));
+        float ring = 1.0 - smoothstep(0.0, 0.01, abs(length(q) - 0.2));
+        float lines = smoothstep(0.35, 1.0, sin((vW.y * 70.0 - time * 0.9) * 6.2832) * 0.5 + 0.5);
+        float drop = 0.55 + 0.45 * smoothstep(0.15, 0.5, fract(vW.y * 3.0 - time * 0.45));
+        float band = exp(-pow((fract(time * 0.28) - vY) * 7.0, 2.0));
+        float grain = hash(floor(gl_FragCoord.xy * 0.5) + floor(time * 24.0)) * 0.6 + 0.7;
+        float k = 0.02 + 0.32 * rim + 0.9 * edge + 0.4 * inset + 0.3 * ring + 0.1 * lines + 0.22 * band;
+        k *= drop * grain * (gl_FrontFacing ? 1.0 : 0.4);
+        vec3 c = mix(color, vec3(0.85, 1.0, 1.0), edge * 0.45);
+        gl_FragColor = vec4(c * k * opacity, 1.0);
+      }`,
+  });
+}
+function buildPad(pad, mats, glow, cube = 0.6) {
   const g = new THREE.Group();
   g.name = 'pad';
   g.position.fromArray(pad.position);
-  const outer = PAD_SOCKET, inner = PAD_SOCKET - 0.22, depth = 0.18;
-  const bar = (w, d, x, z, i) => {
-    const b = mesh(new THREE.BoxGeometry(w, depth, d), mats.trim, `pad.frame${i}`);
-    b.position.set(x, -depth / 2, z);
-    g.add(b);
-  };
-  const t = (outer - inner) / 2, o = (outer + inner) / 4;
-  bar(outer, t, 0, o, 0); bar(outer, t, 0, -o, 1); bar(t, inner, o, 0, 2); bar(t, inner, -o, 0, 3);
-  const plateSize = inner - 0.03;
-  const plate = mesh(new RoundedBoxGeometry(plateSize, 0.1, plateSize, 2, 0.015), mats.coated, 'pad.plate');
+  const plateHalf = cube / 2 + 0.05, groove = 0.022, outer = PAD_SOCKET / 2;
+  const well = mesh(new THREE.BoxGeometry(PAD_SOCKET, 0.12, PAD_SOCKET), mats.trim, 'pad.well');
+  well.position.y = -0.1;
+  g.add(well);
+  // outer ramp up to a flat rim, then the chamfer down into the dish
+  // machined base: a low lip, a bolted ledge with a light channel, a step up to the rim, the dish
+  const ledge = 0.03, rimOut = plateHalf + groove + 0.19;
+  const collar = mesh(squareRing([[outer, 0], [outer - 0.02, ledge], [rimOut + 0.04, ledge], [rimOut, RIM], [plateHalf + groove + 0.1, RIM], [plateHalf + groove, -0.01], [plateHalf + groove, -0.06]]), mats.coated, 'pad.collar');
+  g.add(collar);
+  const chan = (outer + rimOut + 0.04) / 2 + 0.01;
+  const channel = mesh(squareRing([[chan + 0.01, ledge + 0.001], [chan - 0.01, ledge + 0.001]]), glow, 'pad.channel');
+  channel.castShadow = false;
+  g.add(channel);
+  // bolts along the ledge and four corner posts, merged into one steel draw; lit caps on the posts
+  const steel = [], caps = [], post = outer - 0.075, boltAt = outer - 0.035;
+  for (let side = 0; side < 4; side++) for (const u of [-0.36, -0.12, 0.12, 0.36]) {
+    const b = new THREE.CylinderGeometry(0.014, 0.014, 0.012, 6).translate(u, ledge + 0.006, boltAt).rotateY((side * Math.PI) / 2);
+    steel.push(b.toNonIndexed());
+  }
+  for (const [sx, sz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+    steel.push(new RoundedBoxGeometry(0.1, 0.17, 0.1, 2, 0.015).translate(sx * post, ledge + 0.085, sz * post));
+    caps.push(new THREE.BoxGeometry(0.104, 0.018, 0.104).translate(sx * post, ledge + 0.16, sz * post));
+  }
+  for (const gm of steel) gm.deleteAttribute('uv');
+  g.add(mesh(mergeGeometries(steel), mats.trim, 'pad.posts'));
+  const capMesh = mesh(mergeGeometries(caps), glow, 'pad.caps');
+  capMesh.castShadow = false;
+  g.add(capMesh);
+  const grooveRing = mesh(squareRing([[plateHalf + groove, -0.035], [plateHalf, -0.035]]), glow, 'pad.groove');
+  grooveRing.castShadow = false;
+  g.add(grooveRing);
+  // corner ticks on the rim: the cell's footprint, lit with the groove
+  const tick = new THREE.BoxGeometry(0.16, 0.006, 0.03);
+  for (let i = 0; i < 8; i++) {
+    const t = mesh(tick, glow, `pad.tick${i}`), r = plateHalf + groove + 0.05, s = i & 1 ? 1 : -1, corner = (i >> 1) * (Math.PI / 2);
+    t.castShadow = false;
+    t.position.set(0, RIM + 0.003, 0);
+    t.rotation.y = corner + (i & 1 ? Math.PI / 2 : 0);
+    t.translateX(s * (r - 0.08)).translateZ(r);
+    g.add(t);
+  }
+  const plate = mesh(new RoundedBoxGeometry(plateHalf * 2, 0.1, plateHalf * 2, 2, 0.012), mats.trim, 'pad.plate');
   plate.position.y = -0.05;
-  const ring = mesh(new THREE.BoxGeometry(plateSize * 0.7, 0.004, plateSize * 0.7), glow, 'pad.light');
-  ring.position.y = 0.051;
-  plate.add(ring);
+  const inlay = mesh(squareRing([[plateHalf - 0.06, 0.051], [plateHalf - 0.08, 0.051]]), glow, 'pad.light');
+  inlay.castShadow = false;
+  plate.add(inlay);
   g.add(plate);
-  return { group: g, plate };
+  // charged: one soft glowing ring around the cell's foot, blurred by a feathered vertex fade
+  const haloMat = additive('padHalo', { vertexColors: true });
+  const halo = new THREE.Mesh(softRing(plateHalf + groove + 0.145, 0.2, [0.22, 1, 0.8]), haloMat);
+  halo.name = 'pad.halo';
+  halo.position.y = RIM + 0.004;
+  halo.visible = false;
+  g.add(halo);
+  // idle: a hologram of the cell turning over the dish, fed by a faint projector cone
+  const holo = new THREE.Group(), hs = cube * 0.9;
+  const faceMat = hologramMaterial(hs);
+  const faces = new THREE.Mesh(new THREE.BoxGeometry(hs, hs, hs, 1, 24, 1), faceMat);
+  faces.name = 'pad.holo';
+  holo.add(faces);
+  const holoY = cube * 0.5 + 0.32;
+  holo.position.y = holoY;
+  g.add(holo);
+  const coneMat = additive('padCone', { vertexColors: true });
+  const coneH = holoY - hs * 0.5;
+  const cone = new THREE.Mesh(fadeUp(new THREE.CylinderGeometry(hs * 0.45, plateHalf * 1.15, coneH, 4, 1, true).rotateY(Math.PI / 4).translate(0, coneH / 2, 0), 0, coneH * 1.4, 0.5), coneMat);
+  cone.name = 'pad.cone';
+  g.add(cone);
+  let charge = 0, t = 0, glitch = 0, nextGlitch = 2.3;
+  // slow ramps only: a ~0.6 Hz breathe, a soft waver, and a 2-3 s glitch jump; nothing reads as a flash
+  function step(powered, dt) {
+    charge = THREE.MathUtils.clamp(charge + (powered ? dt / 0.6 : -dt / 0.4), 0, 1);
+    t += dt;
+    const idle = 1 - charge;
+    holo.visible = cone.visible = idle > 0;
+    if (holo.visible) {
+      if (t > nextGlitch) { glitch = 0.12; faceMat.uniforms.glitchY.value = ((t * 0.618) % 1) - 0.5; nextGlitch = t + 2 + 1.5 * (((t * 0.381) % 1)); }
+      glitch = Math.max(0, glitch - dt);
+      holo.rotation.y = t * 0.5;
+      holo.rotation.x = 0.18 * Math.sin(t * 0.37);
+      holo.position.y = holoY + 0.03 * Math.sin(t * 1.3);
+      const hum = 0.9 + 0.1 * Math.sin(t * 5.1) * Math.sin(t * 1.7);
+      faceMat.uniforms.time.value = t;
+      faceMat.uniforms.glitch.value = glitch > 0 ? 1 : 0;
+      faceMat.uniforms.opacity.value = idle * 0.75 * hum;
+      coneMat.opacity = idle * 0.18 * hum;
+    }
+    halo.visible = charge > 0;
+    if (!halo.visible) return 1;
+    const breathe = 0.5 + 0.5 * Math.sin(t * Math.PI * 1.2);
+    haloMat.opacity = charge * (0.45 + 0.3 * breathe);
+    return breathe;
+  }
+  return { group: g, plate, step };
 }
 
 // Two leaves sliding along ±right into pockets inside the wall. Pivots 'door.leafL/R'.
@@ -184,7 +328,7 @@ export function createProps(level, mats, opts = {}) {
 
   const cell = buildCell(level.cell.size ?? 0.6, mats, cellGlow);
   cell.position.fromArray(level.cell.position);
-  const pad = buildPad(level.pad, mats, padGlow);
+  const pad = buildPad(level.pad, mats, padGlow, level.cell.size ?? 0.6);
   const door = buildDoor(level.door, mats);
   const burst = latchBurst(door,level.door);
   const transit = fitDoor(door, level.door, opts.loadModel);
@@ -212,6 +356,8 @@ export function createProps(level, mats, opts = {}) {
         m.emissiveIntensity = powered ? 3 : 1.5;
       }
     }
+    const breathe = pad.step(powered === true, dt);
+    if (powered) padGlow.emissiveIntensity = 2.6 + 1.6 * breathe;
     stepTrail(trail, powered, dt);
   }
 

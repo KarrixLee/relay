@@ -41,15 +41,15 @@ const verts = (o) => {
   return out;
 };
 
-test('board flush on the east wall by the arrival lift, door sign flush on the north wall, both clear', () => {
+test('board flush on the lobby wall facing the arrival lift, door sign flush on the north wall, both clear', () => {
   const s = createSignage(level, {});
   const north = solid('wall.north.e'), z = north.max[2];
-  const east = solid('wall.east.low'), x = east.min[0], ceil = solid('ceiling').min[1];
+  const lobby = solid('wall.lobby.n'), zl = lobby.max[2], ceil = solid('ceiling.lobby').min[1];
   const onNorth = (v) => v.z >= z - 1e-6 && v.z <= z + 0.04 + 1e-6 && v.x >= north.min[0] && v.x <= north.max[0] && v.y >= level.pad.position[1] && v.y <= north.max[1];
-  const onEast = (v) => v.x <= x + 1e-6 && v.x >= x - 0.04 - 1e-6 && v.z >= 3.2 && v.z <= east.max[2] - 0.5 && v.y >= 0 && v.y <= ceil + 1e-6;
+  const onEast = (v) => v.z >= zl - 1e-6 && v.z <= zl + 0.04 + 1e-6 && v.x >= lobby.min[0] && v.x <= lobby.max[0] - 0.5 && v.y >= 0 && v.y <= ceil + 1e-6;
   for (const v of verts(s.group.getObjectByName('signage.board'))) {
-    assert.ok(onEast(v), `board vertex off the east wall ${v.toArray()}`);
-    assert.ok(Math.abs(v.z - (level.spawn.position[2] - 2.5)) < 1.2, 'board beside the arrival lift');
+    assert.ok(onEast(v), `board vertex off the lobby wall ${v.toArray()}`);
+    assert.ok(Math.abs(v.x - level.spawn.position[0]) < 1.2, 'board straight ahead of the arrival lift');
   }
   for (const v of verts(s.group.getObjectByName('signage.doorSign'))) assert.ok(onNorth(v), `door sign vertex off the north wall ${v.toArray()}`);
   const keep = [solid('frame.B.left'), solid('panel.B'), ...level.solids.filter((o) => o.surface === 'glass')]
@@ -64,10 +64,10 @@ test('board flush on the east wall by the arrival lift, door sign flush on the n
   }
 });
 
-test('decoration only: shots from spawn still reach hosts A, B and C', () => {
+test('decoration only: shots from 3 m out still reach every host', () => {
   createSignage(level, {});
-  const eye = [level.spawn.position[0], level.spawn.position[1] + 1.62, level.spawn.position[2]];
   for (const h of level.hosts) {
+    const eye = h.center.map((v, k) => v + h.normal[k] * 3);
     const dir = h.center.map((v, k) => v + h.normal[k] * 0.01 - eye[k]);
     const placed = tryPlace(level, eye, dir);
     assert.equal(placed?.id, h.id, `shot at ${h.id}`);

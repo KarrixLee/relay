@@ -7,6 +7,7 @@ import { buildCell, buildDoor } from './props.js';
 import { boxUV } from './index.js';
 import { HDRI } from './dressing.js';
 import { createHull, hullSolid, slab, box } from './hull.js';
+import { createLabKit, flickerLevel } from './labKit.js';
 
 // Renderer for chamber 2 (src/level2.js): hosts and props merged by material, the hull from
 // hull.js (walls, ceiling, decks, breaches), and Relay's own housings for the beam and paint
@@ -162,7 +163,7 @@ export function blockoutParts(level) {
   const ceilingTop = level.solids.find((s) => s.id === 'ceiling')?.min[1] ?? 10;
   for (const s of level.solids) {
     if (s.surface === 'glass' || s.surface === 'prop') continue; // props are collision for drawn machinery
-    if (hullSolid(s, level)) continue; // walls, ceiling and decks: hull.js
+    if (hullSolid(s, level) || s.kit) continue; // walls, ceiling and decks: hull.js; corridor and labs: labKit.js
     if (s.surface === 'grate') {
       const [x0, y0, z0] = s.min, [x1, y1, z1] = s.max, f = 0.1;
       put('coated', box([x0, y0, z0], [x1, y1, z0 + f])); put('coated', box([x0, y0, z1 - f], [x1, y1, z1]));
@@ -215,13 +216,24 @@ export function blockoutParts(level) {
   // power ring above the door; it shares the status lamps' material
   out.push(['lamp', new THREE.RingGeometry(0.2, 0.3, 40).translate(dx, dy + d.height + 0.6, dz + 0.01)]);
   for (const p of level.pourers ?? []) out.push(...tubeParts(p, ceilingTop));
+  // emergency lamps: a caged amber lens on a wall plate (local +Z out of the wall)
+  for (const e of level.emergency ?? []) {
+    out.push(...place([['machine', rbox(0.34, 0.2, 0.03, 0.006, 0, 0, 0.015)], ['machine', rbox(0.26, 0.12, 0.06, 0.01, 0, 0, 0.06)],
+      ['amber', alongZ(new THREE.CylinderGeometry(0.045, 0.05, 0.16, 16)).rotateY(Math.PI / 2).translate(0, 0, 0.1)],
+      ...[-0.05, 0, 0.05].map((y) => ['machine', box([-0.1, y - 0.004, 0.14], [0.1, y + 0.004, 0.15])])], e.position, e.normal));
+  }
   return out;
 }
 
+// After the impact the mains are still on, failing: a cool working fill, the ceiling lights over
+// the leg, the north leg and the ledge (the leg's and the corridor's stutter with the supply, see
+// update), the sun through the holes, the amber emergency fittings as accents and the grow lights'
+// violet in the hydroponics lab. Fixed count at load; intensities only ever animate.
+export const FLICKERING = { 'light.start': 1, 'light.corridor': 3 }; // light → flickerLevel seed (the panels it hangs among)
 function buildLights(level, low) {
-  const lights = [new THREE.HemisphereLight(0xb8c8e0, 0x2a2e36, 1.1)];
+  const lights = [new THREE.HemisphereLight(0x9aa8bc, 0x2a2f36, 0.5)];
   lights[0].name = 'light.hemi';
-  const sun = new THREE.DirectionalLight(0xdfe8ff, low ? 1.2 : 3.2);
+  const sun = new THREE.DirectionalLight(0xc8d8ff, low ? 1.2 : 2.6);
   sun.name = 'light.sun';
   const c = new THREE.Vector3(0, 3, -4);
   sun.position.copy(SUN).multiplyScalar(40).add(c);
@@ -232,20 +244,26 @@ function buildLights(level, low) {
   sun.shadow.bias = -0.0004;
   sun.shadow.normalBias = 0.03;
   lights.push(sun, sun.target);
-  const point = (color, intensity, at, name) => {
-    const l = new THREE.PointLight(color, intensity, 18, 2);
+  const point = (color, intensity, at, name, range = 18) => {
+    const l = new THREE.PointLight(color, intensity, range, 2);
     l.position.set(...at);
     l.name = name;
     lights.push(l);
   };
   const d = level.door.position;
-  point(0xffe6c8, 40, [0, 7, 6], 'light.start');
-  point(0xffe6c8, 26, [6.5, 4, 4], 'light.panelA');
-  point(0xffe6c8, 34, [0, 7.5, -12], 'light.landing');
-  point(0xffe6c8, 30, [d[0], d[1] + 5, d[2] + 4], 'light.ledge');
-  point(0x8fb0ff, 30, [-8.5, 4, -7], 'light.breach'); // cool spill through the broken window
+  point(0xdfe6f0, 48, [3.5, 8, 5], 'light.start', 24);
+  point(0xdfe6f0, 12, [6.5, 4, 4], 'light.panelA');
+  point(0xdfe6f0, 34, [0, 7.5, -12], 'light.landing', 22);
+  point(0xdfe6f0, 26, [-6.5, 7.5, -9], 'light.west', 18); // the north leg's far end, B's wall
+  point(0xffe6c8, 20, [d[0], d[1] + 5, d[2] + 4], 'light.ledge');
+  point(0xe6ebf2, 9, [0, 3.3, 18.5], 'light.corridor', 12); // the corridor's troughs
+  point(0xc070ff, 7, [-5.2, 2.4, 4], 'light.hydro', 9); // grow lights in the lab block, behind its glass
   return lights;
 }
+
+// Breach's lamps for the lab kit: the corridor's troughs burn (one stutters), the sealed labs dimmer.
+const kitLamp = ([x, , z]) => (z > 12 && Math.abs(x) < 2.2 ? 0.75 : 0.3);
+const kitFlicker = ([x, , z]) => Math.abs(x) < 2.2 && z > 15.5 && z < 17.5;
 
 /**
  * createBlockout(scene, level, { renderer, low, loadTexture }) builds chamber 2 from level data.
@@ -263,6 +281,7 @@ export function createBlockout(scene, level, { renderer, low = false, loadTextur
     lens: new THREE.MeshStandardMaterial({ name: 'lens', color: 0x05080b, roughness: 0.06, metalness: 0.1 }),
     tint: new THREE.MeshBasicMaterial({ name: 'tint', vertexColors: true }),
     lamp: new THREE.MeshBasicMaterial({ name: 'indicator.power', color: IDLE.clone().multiplyScalar(2) }),
+    amber: new THREE.MeshBasicMaterial({ name: 'emergency', color: new THREE.Color(1.6, 0.62, 0.16), toneMapped: false }),
     // heat-tinted steel near the optics: the machine finish, darker and a little bronze
     heat: Object.assign(mats.machine.clone(), { name: 'heat' }),
   };
@@ -289,7 +308,11 @@ export function createBlockout(scene, level, { renderer, low = false, loadTextur
     disposables.push(geo);
   }
 
-  root.add(...buildLights(level, low));
+  const lights = buildLights(level, low);
+  root.add(...lights);
+  const flickering = lights.filter((l) => l.name in FLICKERING);
+  for (const l of flickering) l.userData.base = l.intensity;
+  let t = 0;
 
   const door = buildDoor(level.door, mats);
   const cellGlow = new THREE.MeshStandardMaterial({ name: 'cellGlow', color: 0x101214, emissive: IDLE, emissiveIntensity: 1.5, roughness: 0.3 });
@@ -297,21 +320,31 @@ export function createBlockout(scene, level, { renderer, low = false, loadTextur
   cell.position.fromArray(level.cell.position);
   disposables.push(cellGlow);
   root.add(door.group, cell);
-  const hull = createHull(level, { materials: mats, loadTexture, low });
+  // photosensitivity: ?lowq or prefers-reduced-motion get a calm variant of every flashing light
+  const calm = low || (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const hull = createHull(level, { materials: mats, loadTexture, low, calm, handoff: ['furn', 'screen', 'wire', 'lamp', 'glass'] });
   root.add(hull.root);
+  const blast = new THREE.Vector3(...level.blast.position);
+  const kit = createLabKit(level, { materials: mats, low, loadTexture, calm, lamp: kitLamp, flicker: kitFlicker, extra: hull.handoff,
+    damage: (p) => THREE.MathUtils.clamp(1.25 - blast.distanceTo(new THREE.Vector3(...p)) / 16, 0.05, 1) });
+  root.add(kit.root);
+  // dust hanging in the air; the sky (space.js) ignores fog, so space stays the clearest thing
+  const prevFog = scene.fog;
+  scene.fog = new THREE.FogExp2(0x10151b, 0.011);
   scene.add(root);
 
   const prevEnv = scene.environment, prevIntensity = scene.environmentIntensity;
   let envTarget = null, disposed = false, powered = null;
-  const ready = renderer ? new HDRLoader().loadAsync(HDRI).then((hdr) => {
+  const envReady = renderer ? new HDRLoader().loadAsync(HDRI).then((hdr) => {
     if (disposed) return hdr.dispose();
     const pmrem = new THREE.PMREMGenerator(renderer);
     envTarget = pmrem.fromEquirectangular(hdr);
     pmrem.dispose();
     hdr.dispose();
     scene.environment = envTarget.texture;
-    scene.environmentIntensity = 0.5;
+    scene.environmentIntensity = 0.3; // a dim lab, not a blackout
   }) : Promise.resolve();
+  const ready = Promise.all([envReady, kit.ready]).then(() => {});
 
   return {
     root,
@@ -320,7 +353,10 @@ export function createBlockout(scene, level, { renderer, low = false, loadTextur
     cellMesh: cell,
     doorMeshes: door.leaves,
     update(snapshot, dt = 0) {
+      t += dt;
+      for (const l of flickering) l.intensity = l.userData.base * (0.45 + 0.55 * flickerLevel(t, FLICKERING[l.name], calm));
       hull.update(dt);
+      kit.update(dt);
       if (!snapshot) return;
       cell.visible = snapshot.cell != null;
       if (snapshot.cell) {
@@ -342,6 +378,8 @@ export function createBlockout(scene, level, { renderer, low = false, loadTextur
       disposed = true;
       scene.remove(root);
       hull.dispose();
+      kit.dispose();
+      if (scene.fog?.isFogExp2) scene.fog = prevFog;
       const seen = new Set(disposables);
       root.traverse((o) => {
         if (o.geometry) seen.add(o.geometry);

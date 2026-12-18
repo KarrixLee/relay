@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { level } from '../../src/level.js';
+import { level } from '../fixtures/spillway-box.js';
 import { tryPlace } from '../../src/sim/placement.js';
 
 test('places on the marked front face and rejects opaque obstruction',()=>{
@@ -11,11 +11,13 @@ test('places on the marked front face and rejects opaque obstruction',()=>{
     [{min:[-5,0,5],max:[-3,3,6]}]),null);
   assert.equal(tryPlace(level,[-4,1.4,2],[0,0,1]),null);
 });
-test('snaps within tolerance and rejects edges outside it',()=>{
+test('snaps within tolerance, forgives a near miss, and rejects a clear miss',()=>{
   const a=tryPlace(level,[-5.1,1.4,8],[0,0,-1]);
   assert.ok(a);
   assert.equal(a.center[0],-5);
-  assert.equal(tryPlace(level,[-5.3,1.4,8],[0,0,-1]),null);
+  // 60 cm past the last valid centre from 5 m: inside the near-miss allowance (0.24 + 0.3 + 0.03/m)
+  assert.equal(tryPlace(level,[-5.6,1.4,8],[0,0,-1])?.center[0],-5);
+  assert.equal(tryPlace(level,[-6,1.4,8],[0,0,-1]),null);
 });
 test('rejects overlap with other slot and blocked exit',()=>{
   const a=tryPlace(level,[-4,1.4,8],[0,0,-1]);

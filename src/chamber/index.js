@@ -4,11 +4,14 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { createMaterials, MATERIAL_SPECS } from './materials.js';
-import { createProps, PAD_SOCKET, DOOR_SLOT } from './props.js';
+import { createProps, buildTrail, PAD_SOCKET, DOOR_SLOT } from './props.js';
+import { zoneAt } from '../level.js';
 import { dressingPlacements, loadDressing, HDRI } from './dressing.js';
 import { buildGlass } from './glass.js';
 import { createSignage } from './signage.js';
 import { createDecals } from './decals.js';
+import { createLabKit, kitFaces, flickerLevel } from './labKit.js';
+import { createTidyLab } from './spillwayLab.js';
 
 // Visual shell rules. Every panel front face sits exactly on a solid face; seams are recesses.
 export const PANEL_DEPTH = 0.05; // panel thickness; the dark backing box sits this far behind
@@ -127,9 +130,16 @@ export function tilePanels(region) {
 
 // One merged mesh per role. UVs are baked from world position, so the texture flows across
 // panels instead of repeating identically on each one.
+// Faces the lab kit dresses (level.spaces) are left to it: the shell keeps hosts, trims and the rest.
 function buildShell(level, mats, root, disposables) {
   const byRole = new Map();
-  for (const region of shellRegions(level)) {
+  const kit = Map.groupBy(level.spaces ? kitFaces(level) : [], (f) => `${f.solid.id}:${f.a}:${f.sign}`);
+  const regions = shellRegions(level).flatMap((r) => {
+    let rects = [r.rect];
+    for (const f of kit.get(`${r.solid}:${r.axis}:${r.sign}`) ?? []) rects = rects.flatMap((x) => splitRect(x, f.rect).outside);
+    return rects.map((rect) => ({ ...r, rect }));
+  });
+  for (const region of regions) {
     for (const p of tilePanels(region)) {
       const r = Math.min(BEVEL, ...p.size.map((s) => s / 2.5));
       // the 1 m wall grid has ~4x the panels: plain boxes keep its triangle count flat
@@ -137,10 +147,10 @@ function buildShell(level, mats, root, disposables) {
       // Damage follows the damp trench walls and the broken overhead bays.
       // Keep the white host panels and indicator surrounds free of damage.
       const [x,y,z] = p.center;
-      const damp = Math.abs(x) > 7.9 && z > -4 && z < 2 && y < 1.7 + .6 * Math.sin(z * 2);
-      const cracked = (z < -9.95 && y > 6.4 + Math.sin(x * 1.7) && x < 2.4) ||
+      const damp = !level.spaces && Math.abs(x) > 7.9 && z > -4 && z < 2 && y < 1.7 + .6 * Math.sin(z * 2);
+      const cracked = !level.spaces && ((z < -9.95 && y > 6.4 + Math.sin(x * 1.7) && x < 2.4) ||
         (x < -7.9 && Math.abs(z) < 2.8 && y > 4.3 + Math.cos(z * 1.6)) ||
-        (x > 7.9 && z > 3 && z < 6.8 && y > 6 + Math.cos(z));
+        (x > 7.9 && z > 3 && z < 6.8 && y > 6 + Math.cos(z)));
       const role = p.role === 'wall' && (damp || cracked) ? 'spalled' : p.role;
       if (!byRole.has(role)) byRole.set(role, []);
       byRole.get(role).push(g);
@@ -159,15 +169,23 @@ function buildShell(level, mats, root, disposables) {
     root.add(mesh);
     disposables.push(geo);
   }
-  // dark backing behind the seams: each solid shrunk by the panel depth
-  for (const s of level.solids) {
-    if (s.surface === 'glass' || s.surface === 'prop') continue;
-    const size = s.min.map((v, k) => Math.max(s.max[k] - v - 2 * PANEL_DEPTH, 0.001));
-    const geo = new THREE.BoxGeometry(...size);
+  // dark backing behind the seams: each solid shrunk by the panel depth, merged (one draw for
+  // the roofs that shade what's under them, one for the rest)
+  // Kit-dressed solids get a deeper backing: the kit recesses coffers and troughs 14 cm into them.
+  // With the lab kit the walls' backings cast instead of the kit's relief panels (a fraction of the
+  // shadow-pass triangles); roofs never do there, the key comes through the luminous ceilings.
+  const cast = (s) => (level.spaces ? s.surface !== 'ceiling' : s.surface === 'ceiling' && s.id !== 'ceiling');
+  const dressed = new Set([...kit.values()].flat().map((f) => f.solid.id));
+  for (const shade of [false, true]) {
+    const parts = level.solids.filter((s) => s.surface !== 'glass' && s.surface !== 'prop' && cast(s) === shade)
+      .map((s) => new THREE.BoxGeometry(...s.min.map((v, k) => Math.max(s.max[k] - v - 2 * (dressed.has(s.id) ? 0.16 : PANEL_DEPTH), 0.001)))
+        .translate(...s.min.map((v, k) => (v + s.max[k]) / 2)));
+    if (!parts.length) continue;
+    const geo = mergeGeometries(parts);
+    parts.forEach((g) => g.dispose());
     const mesh = new THREE.Mesh(geo, mats.seam);
-    mesh.position.set(...s.min.map((v, k) => (v + s.max[k]) / 2));
-    mesh.name = `backing.${s.id}`;
-    mesh.castShadow = s.surface === 'ceiling' && s.id !== 'ceiling';
+    mesh.name = shade ? (level.spaces ? 'backing.walls' : 'backing.roofs') : 'backing';
+    mesh.castShadow = shade;
     mesh.userData.shell = 'seam';
     mesh.receiveShadow = true;
     root.add(mesh);
@@ -214,6 +232,7 @@ export function createFlicker(seed = 7) {
 }
 
 const CEILING_TILE = 0.6; // nominal drop-in tile pitch (m)
+const LAMP = 0.9, FAILING_AT = [-5, 9, -7]; // kit light troughs: brightness; the one that fails (over the power deck)
 const FLICKER_AT = [-6, 9.2]; // south-west corner: away from the hosts and the plate-to-door path
 const AGING_AT = [6.5, 9]; // south-east corner: one tired, warmer tube with a dark end
 
@@ -355,6 +374,36 @@ function buildLights(level, root, ceiling) {
   return lights;
 }
 
+// Tutorial guide: floor dots along level.guide's polylines (one per beat). Dots up to the end of
+// the current beat glow teal; the rest wait, dim. The beat follows the space the player is in.
+const GUIDE_STEP = 0.5, GUIDE_BEATS = { lobby: 1, lab: 1, gallery: 2, bay: 3, deck: 3 };
+function buildGuide(level, mats) {
+  const pts = [], ends = [];
+  for (const line of level.guide) {
+    for (let i = 0; i + 1 < line.length; i++) {
+      const [a, b] = [line[i], line[i + 1]], n = Math.max(1, Math.round(Math.hypot(b[0] - a[0], b[2] - a[2]) / GUIDE_STEP));
+      for (let k = i ? 1 : 0; k <= n; k++) pts.push(a.map((v, j) => v + ((b[j] - v) * k) / n));
+    }
+    ends.push(pts.length);
+  }
+  const trail = buildTrail(pts, mats);
+  trail.group.name = 'indicator.guide';
+  for (const o of trail.group.children) o.name = o.name.replace('trail', 'guide');
+  trail.uniforms.uIdle.value.setRGB(0.05, 0.07, 0.08);
+  trail.uniforms.uOn.value.setRGB(0.16, 0.95, 1.0);
+  let beat = 1;
+  return {
+    trail, ends,
+    update(s, dt) {
+      const z = s?.player?.position && zoneAt(level, s.player.position);
+      beat = GUIDE_BEATS[z] ?? beat; // between spaces (mid-portal, mid-drop) it holds
+      const p = trail.uniforms.uProgress, target = ends[beat - 1];
+      p.value = target > p.value ? Math.min(target, p.value + 14 * dt) : target;
+      trail.uniforms.uHead.value = target > p.value ? 1 : 0;
+    },
+  };
+}
+
 // Six named review views (docs/production.md "Lighting review"), as eye position + look target.
 export function cameraBookmarks(level) {
   const eye = 1.62;
@@ -389,17 +438,34 @@ export function createChamber(scene, level, opts = {}) {
   const mats = createMaterials(opts.loadTexture);
   const disposables = [];
   buildShell(level, mats, root, disposables);
-  const ceiling = buildCeiling(level, mats, root, disposables);
+  // relay.js sets shadowMap.enabled = !low before building the chamber; use that unless told
+  const low = opts.low ?? (opts.renderer ? !opts.renderer.shadowMap.enabled : false);
+  // With level.spaces the lab kit dresses the rooms (and their ceilings); the old tiled ceiling
+  // is for kit-less levels. One kit trough, over the power deck, is the failing light.
+  let failingAt = null;
+  const kit = level.spaces ? createLabKit(level, { materials: mats, low, loadTexture: opts.loadTexture, loadModel: null,
+    lamp: () => LAMP,
+    flicker: (p) => { const hit = !failingAt && Math.hypot(p[0] - FAILING_AT[0], p[2] - FAILING_AT[2]) < 1.4; if (hit) failingAt = p; return hit; },
+  }) : null;
+  if (kit) {
+    root.add(kit.root);
+    // the luminous-roof key light comes through the lids; the walls' backings shade
+    kit.root.traverse((o) => { if (['kit.ceiling', 'kit.panel', 'kit.trim'].includes(o.name)) o.castShadow = false; }); // backing.walls shades instead
+  }
+  const tidy = level.spaces ? createTidyLab(level, mats) : null;
+  if (tidy) root.add(tidy.root);
+  const guide = level.guide ? buildGuide(level, mats) : null;
+  if (guide) root.add(guide.trail.group);
+  const ceiling = kit ? (failingAt && { flickerTile: null, flickerAt: [failingAt[0], failingAt[1] - 0.15, failingAt[2]] }) : buildCeiling(level, mats, root, disposables);
   const water = buildTrench(level, root, disposables);
   const glass = buildGlass(level, mats, root, disposables);
   const lights = buildLights(level, root, ceiling);
   const flicker = createFlicker();
   const failingLight = lights.find((l) => l.name === 'light.failing');
   const failingBase = failingLight?.intensity;
+  if (opts.renderer) opts.renderer.localClippingEnabled = true; // sliding door pockets
   const props = createProps(level, mats, { loadModel: opts.loadModel });
   root.add(...props.groups);
-  // relay.js sets shadowMap.enabled = !low before building the chamber; use that unless told
-  const low = opts.low ?? (opts.renderer ? !opts.renderer.shadowMap.enabled : false);
   const signage = createSignage(level, { low, materials: mats });
   root.add(signage.group);
   const signFrame = { events: null, dt: 0, time: 0 };
@@ -426,7 +492,7 @@ export function createChamber(scene, level, opts = {}) {
     }),
   ]);
 
-  return {
+  const api = {
     root,
     ready,
     cellMesh: props.cell,
@@ -438,16 +504,25 @@ export function createChamber(scene, level, opts = {}) {
     bookmarks: cameraBookmarks(level),
     materials: mats,
     flicker, // exposed for tests and capture tools
+    kit,
+    // calm: the failing panel holds steady (src/story.js lets it go late in a run)
+    calm: false, lamps: 1,
     update(snapshot, dt = 0) {
       signFrame.dt = dt;
       signFrame.time += dt;
       signFrame.events = snapshot?.events ?? null;
       signage.update(snapshot, signFrame);
       props.update(snapshot, dt);
+      tidy?.update(dt);
+      guide?.update(snapshot, dt);
+      if (kit) kit.materials.lamp.color.setScalar(api.lamps); // the lamps ignore exposure: a blackout dims them here
       if (!ceiling) return;
-      const k = flicker.step(dt);
-      const m = ceiling.flickerTile.material;
-      m.color.copy(m.userData.base).multiplyScalar(k);
+      const k = (api.calm ? 1 : flicker.step(dt)) * api.lamps;
+      if (kit) { kit.update(dt); kit.materials.flicker.color.setScalar(k * LAMP); }
+      else {
+        const m = ceiling.flickerTile.material;
+        m.color.copy(m.userData.base).multiplyScalar(k);
+      }
       failingLight.intensity = failingBase * k;
     },
     dispose() {
@@ -455,6 +530,8 @@ export function createChamber(scene, level, opts = {}) {
       scene.remove(root);
       signage.dispose();
       props.dispose?.();
+      kit?.dispose();
+      tidy?.dispose();
       const seen = new Set(disposables);
       root.traverse((o) => {
         if (o.geometry) seen.add(o.geometry);
@@ -473,4 +550,5 @@ export function createChamber(scene, level, opts = {}) {
       }
     },
   };
+  return api;
 }

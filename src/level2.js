@@ -1,23 +1,41 @@
 // Chamber 2, Breach: beams and poured coatings. Same schema as src/level.js, plus
 // emitters (beam sources), receivers (beam targets that power the door), pourers (paint tubes)
 // and 'grate' solids (bodies walk on them; shots, beams and paint pass through).
+// The same lab deck as chamber 1, after the impact: the first look at what is outside. The hall
+// is an L round a lab block: walk up the leg from the corridor, and at the pit edge the north leg
+// opens to the west (B on its far wall) while the torn corner hangs straight ahead.
 //
-//   north −Z    door on the ledge (y 2.2); a blown-out window in the east wall by the landing deck
-//   z −14…−10   landing deck, blue tube pours here: bounce up to the ledge
-//   z −10…−4    hull breach: a 6 m pit open to space (too far without speed paint); panel B high on
-//               the west wall over it, the receiver opposite on the east wall
-//   z −4…12     start deck: a shin-high beam crosses at z 4 into panel A; panel W faces the runway;
-//               orange tube pours onto a grate over floor panel C (paint is lost there unless
-//               a portal under the grate sends it out of W onto the runway)
-//   south +Z    spawn
-const box = (id, surface, min, max) => ({ id, surface, min, max });
+//            x -10        -2       0                 10
+//   z -24                     [exit vestibule]
+//   z -20    +-----------------[door]--------+=======+   NE: TEST CONTROL, a glass room hung in the
+//            |  ledge (y 2.2)                | ctrl  |   corner at y 5.6; the impact tore the hull off
+//   z -14    |-------------------------------+=======+   behind it, its glass is gone, the floor sags
+//            |  landing            blue pour    [window east]
+//   z -10    |~~~~~~~~~~~~~~ pit ~~~~~~~~~~~~~~~~~~~~|
+//          B (high)                          receiver |
+//   z -4     +------------+  - - - - - - - - - - - - |
+//            | LAB BLOCK  [g]           W        A    |  leg: shin-high beam at z 4 into A;
+//            | hydroponics[E] (emitter pier)          |  orange pour on the grate over C, out of W
+//            |   lab      [g] disp btn      grate     |
+//   z 12     +---------+--+ mouth +-------------------+
+//            | OPTICS  [g] corridor [g] COATINGS|   two glass-walled labs either side of the
+//            |  lab    [g]  x -2..2 [g]   lab   |   arrival corridor (sealed: glass solids)
+//   z 24     +---------+ sealed  +--------------+   spawn at the corridor's south end
+//
+// Solids marked kit: true are dressed by src/chamber/labKit.js (and not by hull.js / blockout.js);
+// glass solids are framed glass walls (kit), except the east window's (hull.js). spaces: the air
+// volumes, so the kit only dresses faces someone can see. rooms: what furnishes each lab.
+const box = (id, surface, min, max, extra) => ({ id, surface, min, max, ...extra });
+const kit = (id, surface, min, max, extra) => ({ id, surface, min, max, kit: true, ...extra });
+// framed glass wall (labKit glassPartition): state intact | cracked | shattered
+const pane = (id, min, max, glass) => ({ id, surface: 'glass', min, max, kit: true, glass });
 
 export const level = {
   id: 'relay-breach',
   title: 'Breach',
   solids: [
-    // start deck, cut around the 4 x 4 m sump under the grate
-    box('deck.start', 'deck', [-10, -3, -4], [4, 0, 12]),
+    // start deck: the leg of the L (x -2..10), cut around the 4 x 4 m sump under the grate
+    box('deck.start', 'deck', [-2, -3, -4], [4, 0, 12]),
     box('deck.start.e', 'deck', [4, -3, -4], [10, 0, 6]),
     box('deck.start.se', 'deck', [8, -3, 6], [10, 0, 12]),
     box('deck.start.s', 'deck', [4, -3, 10], [8, 0, 12]),
@@ -26,15 +44,34 @@ export const level = {
     box('deck.landing', 'deck', [-10, -3, -14], [10, 0, -10]),
     box('deck.ledge', 'deck', [-10, -3, -20], [10, 2.2, -14]),
     // shell
-    box('wall.south', 'wall', [-10, -3, 12], [10, 10, 12.5]),
+    // south wall: the corridor mouth (x -2..2, 3.8 m high) opens at the leg's west corner; west of it
+    // the wall closes the hydroponics lab and the optics lab (kit: it faces those two only)
+    kit('wall.south.w', 'wall', [-10, -3, 12], [-2, 10, 12.5]),
+    box('wall.south.e', 'wall', [2, -3, 12], [10, 10, 12.5]),
+    box('wall.south.lintel', 'wall', [-2, 3.8, 12], [2, 10, 12.5]),
     // Wall panels run 1 m back through the hull: a portal only lets a body through its own panel,
     // so the wall around each one is split rather than left standing behind it.
-    box('wall.west.s', 'wall', [-10.5, -3, -5.8], [-10, 10, 12.5]),
+    // The lab block (x -10..-2, z -4..12) fills the hall's south-west quarter, so the hall is an L
+    // round it. Its east face carries on the corridor's west wall: the hydroponics lab looks out
+    // through two glass bays either side of the emitter's pier (header from y 3); its north face
+    // drops sheer into the pit.
+    box('block.e.high', 'wall', [-2.5, 3, -4], [-2, 10, 12]),
+    box('block.e.corner', 'wall', [-2.5, -3, -4], [-2, 3, -1.8]),
+    pane('glass.hydro.n', [-2.1, 0, -1.8], [-2, 3, 2.4], { state: 'cracked', cracks: 2, bays: 3, seed: 3 }),
+    box('block.e.pier', 'wall', [-2.5, 0, 2.4], [-2, 3, 7.6]),
+    pane('glass.hydro.s', [-2.1, 0, 7.6], [-2, 3, 11.6], { state: 'intact', bays: 3, seed: 4 }),
+    box('block.e.end', 'wall', [-2.5, 0, 11.6], [-2, 3, 12]),
+    // north face, over the pit: the hydroponics lab's back window looks out across the north leg
+    box('block.n.w', 'wall', [-10.5, -3, -4], [-7.2, 10, -3.5]),
+    box('block.n.e', 'wall', [-2.8, -3, -4], [-2, 10, -3.5]),
+    box('block.n.low', 'wall', [-7.2, -3, -4], [-2.8, 0.7, -3.5]),
+    box('block.n.high', 'wall', [-7.2, 2.9, -4], [-2.8, 10, -3.5]),
+    pane('glass.hydro.pit', [-7.2, 0.7, -4], [-2.8, 2.9, -3.9], { state: 'cracked', cracks: 3, bays: 3, seed: 9 }),
+    // west wall: the north leg's far end, B high over the pit
     box('wall.west.n', 'wall', [-10.5, -3, -20.5], [-10, 10, -8.2]),
     box('wall.west.b.low', 'wall', [-10.5, -3, -8.2], [-10, 4.2, -5.8]),
     box('wall.west.b.high', 'wall', [-10.5, 7, -8.2], [-10, 10, -5.8]),
-    // east wall: a blown-out window over the landing deck looks out to space; the glass solid
-    // stays as an invisible barrier so nobody walks out
+    box('wall.west.s', 'wall', [-10.5, -3, -5.8], [-10, 10, -4]),
     box('wall.east.s', 'wall', [10, -3, 5.2], [10.5, 10, 12.5]),
     box('wall.east.mid', 'wall', [10, -3, -10.4], [10.5, 10, 2.8]),
     box('wall.east.a.high', 'wall', [10, 2.8, 2.8], [10.5, 10, 5.2]),
@@ -46,7 +83,8 @@ export const level = {
     box('wall.north.w', 'wall', [-10, 2.2, -20.5], [-1, 10, -20]),
     box('wall.north.e', 'wall', [1, 2.2, -20.5], [10, 10, -20]),
     box('wall.north.lintel', 'wall', [-1, 5.2, -20.5], [1, 10, -20]),
-    box('ceiling', 'ceiling', [-10.5, 10, -20.5], [10.5, 10.5, 12.5]),
+    box('ceiling', 'ceiling', [-10.5, 10, -20.5], [10.5, 10.5, -3.5]),
+    box('ceiling.leg', 'ceiling', [-2.5, 10, -3.5], [10.5, 10.5, 12.5]),
     // exit vestibule behind the door
     box('vestibule.floor', 'deck', [-1, 1.7, -24], [1, 2.2, -20]),
     box('vestibule.west', 'wall', [-1.5, 1.7, -24], [-1, 5.7, -20.5]),
@@ -54,32 +92,94 @@ export const level = {
     box('vestibule.back', 'wall', [-1, 1.7, -24.5], [1, 5.7, -24]),
     box('vestibule.roof', 'ceiling', [-1, 5.2, -24], [1, 5.7, -20.5]),
     // collision for the beam projector drawn by src/chamber/blockout.js (the beam starts inside it)
-    box('emitter.body', 'prop', [-10, 0, 3.74], [-9.46, 0.66, 4.26]),
+    box('emitter.body', 'prop', [-2, 0, 3.74], [-1.46, 0.66, 4.26]),
     // host panels
     box('panel.A', 'trim', [9.8, 0, 2.8], [10.8, 2.8, 5.2]),
-    // Cell dispenser tube from the ceiling and its push button, as in Spillway (render: dispenser.js)
-    box('dispenser.tube', 'prop', [-6.45, 3, 8.55], [-5.55, 10, 9.45]),
-    box('button.pedestal', 'prop', [-3.82, 0, 7.38], [-3.38, 0.95, 7.82]),
-    // The control console from src/chamber/breachProps.js (collisionBoxes() there must match)
-    box('prop.console0', 'prop', [-9.98, 0, 6.12], [-9.26, 1.8, 7.88]),
+    // Cell dispenser tube from the ceiling by the block's pier and its push button, as in Spillway
+    // (render: dispenser.js)
+    box('dispenser.tube', 'prop', [-1.65, 3, 5.75], [-0.75, 10, 6.65]),
+    box('button.pedestal', 'prop', [-1.62, 0, 8.98], [-1.18, 0.95, 9.42]),
     box('panel.B', 'trim', [-10.8, 4.2, -8.2], [-9.8, 7, -5.8]),
-    box('panel.W', 'trim', [-5.2, 0, 2.5], [-2.8, 2.8, 2.9]),
+    box('panel.W', 'trim', [2.4, 0, 2.5], [4.8, 2.8, 2.9], { dress: true }), // its back and sides: lab kit
+
+    // ---- arrival corridor (x -2..2, z 12..24, ceiling 3.8) between two glass-walled labs ----
+    kit('deck.corridor', 'deck', [-2, -0.5, 12], [2, 0, 24]),
+    kit('ceiling.corridor', 'ceiling', [-2.2, 3.8, 12.5], [2.2, 4.2, 24.4]),
+    // the bulkhead behind spawn: DECK 2 SEALED (its door is drawn by the lab kit, signed by breachProps)
+    kit('corridor.end.w', 'wall', [-2.2, -0.5, 24], [-1.3, 3.8, 24.4]),
+    kit('corridor.end.e', 'wall', [1.3, -0.5, 24], [2.2, 3.8, 24.4]),
+    kit('corridor.end.head', 'wall', [-1.3, 2.7, 24], [1.3, 3.8, 24.4]),
+    kit('corridor.door', 'wall', [-1.3, 0, 24], [1.3, 2.7, 24.4], { custom: true, door: { face: [0, 0, -1] } }),
+    ...[-1, 1].flatMap((s) => {
+      const x0 = s * 2, x1 = s * 2.2, lo = Math.min(x0, x1), hi = Math.max(x0, x1), id = s < 0 ? 'w' : 'e';
+      return [
+        kit(`corridor.${id}.mouth`, 'wall', [lo, 0, 12.5], [hi, 3.8, 13.2]),
+        kit(`corridor.${id}.end`, 'wall', [lo, 0, 23.2], [hi, 3.8, 24]),
+        kit(`corridor.${id}.head`, 'wall', [lo, 2.9, 13.2], [hi, 3.8, 23.2]),
+        pane(`glass.corridor.${id}`, [s < 0 ? -2.1 : 2, 0, 13.2], [s < 0 ? -2 : 2.1, 2.9, 23.2], { state: s < 0 ? 'intact' : 'cracked', cracks: 1, bays: 6, seed: s < 0 ? 5 : 6 }),
+        // the lab behind: floor, ceiling (3.4), back and south walls (the hall's south wall closes it)
+        kit(`lab.${id}.floor`, 'deck', [s < 0 ? -8.6 : 2.2, -0.5, 12.5], [s < 0 ? -2.2 : 8.6, 0, 24.2]),
+        kit(`lab.${id}.ceiling`, 'ceiling', [s < 0 ? -8.6 : 2.2, 3.4, 12.5], [s < 0 ? -2.2 : 8.6, 3.8, 24.2]),
+        kit(`lab.${id}.back`, 'wall', [s < 0 ? -8.6 : 8.4, 0, 12.5], [s < 0 ? -8.4 : 8.6, 3.4, 24.2]),
+        kit(`lab.${id}.south`, 'wall', [s < 0 ? -8.4 : 2.2, 0, 24], [s < 0 ? -2.2 : 8.4, 3.4, 24.2]),
+      ];
+    }),
+    // ---- hydroponics lab inside the block, behind its glass (x -7.7..-2, z -3.3..12, ceiling 3.2) ----
+    kit('lab.hydro.floor', 'deck', [-7.9, -0.5, -3.5], [-2, 0, 12]),
+    kit('lab.hydro.ceiling', 'ceiling', [-7.9, 3.2, -3.5], [-2.5, 3.6, 12]),
+    kit('lab.hydro.back', 'wall', [-7.9, 0, -3.5], [-7.7, 3.2, 12]),
+    kit('lab.hydro.n.w', 'wall', [-7.7, 0, -3.5], [-7.2, 3.2, -3.3]),
+    kit('lab.hydro.n.e', 'wall', [-2.8, 0, -3.5], [-2.5, 3.2, -3.3]),
+    kit('lab.hydro.n.low', 'wall', [-7.2, 0, -3.5], [-2.8, 0.7, -3.3]),
+    kit('lab.hydro.n.high', 'wall', [-7.2, 2.9, -3.5], [-2.8, 3.2, -3.3]),
+    // ---- TEST CONTROL, hung in the north-east corner over the ledge: floor slab and the frames
+    // of its shattered glass front (the glass solids keep anyone out). Drawn by hull.js.
+    kit('ctrl.floor', 'wall', [2.4, 5.2, -20], [10, 5.6, -14.8], { custom: true }),
+    pane('glass.ctrl.w', [2.4, 5.6, -20], [2.5, 9.4, -14.8], { state: 'shattered', bays: 4, seed: 7, blown: 0.55, snap: 1, bow: 0.25, custom: true }),
+    pane('glass.ctrl.s', [2.4, 5.6, -14.9], [7.47, 9.4, -14.8], { state: 'shattered', bays: 4, seed: 8, blown: 0.6, snap: 1, bow: 0.2, custom: true }), // east of 7.47 the front is torn away
+  ],
+  // The hall hull.js dresses (inner faces of its walls, ceiling and decks) and the air volumes
+  // the lab kit dresses. hull: true = the space's own walls are hull.js's.
+  // hall: its bounding box less `cut` (the lab block), an L.
+  hall: { min: [-10, -3, -20], max: [10, 10, 12], cut: { min: [-10, -3, -4], max: [-2, 10, 12] } },
+  spaces: [
+    { id: 'hall', min: [-10, -3, -20], max: [10, 10, -4], hull: true },
+    { id: 'hall.leg', min: [-2, -3, -4], max: [10, 10, 12], hull: true },
+    { id: 'corridor', min: [-2, 0, 12], max: [2, 3.8, 24], guide: 0.5 },
+    { id: 'lab.w', min: [-8.4, 0, 12.5], max: [-2, 3.4, 24], sealed: true },
+    { id: 'lab.e', min: [2, 0, 12.5], max: [8.4, 3.4, 24], sealed: true },
+    { id: 'lab.hydro', min: [-7.7, 0, -3.3], max: [-2, 3.2, 12], sealed: true },
+    { id: 'ctrl', min: [2.5, 5.6, -20], max: [10, 10, -14.9], hull: true, sealed: true },
+  ],
+  // Furnished labs (labKit furnish): kind picks the fittings, front = the glass side.
+  // moss creeping out of HYDROPONICS through its cracked glass onto the hall deck (floor only, well
+  // off the hosts); rendered by the lab kit
+  moss: [
+    { at: [-1.35, 0, 0.6], r: [0.45, 1.2], seed: 21, lift: 0.012 },
+    { at: [-1.55, 0, -1.3], r: [0.28, 0.6], seed: 22, lift: 0.012 },
+    { at: [-0.55, 0, 1.9], r: [0.25, 0.38], seed: 23, lift: 0.012 },
+  ],
+  rooms: [
+    { id: 'lab.w', kind: 'optics', min: [-8.4, 0, 12.5], max: [-2.2, 3.4, 24], front: [1, 0, 0], sign: 'OPTICS 2-04', seed: 11 },
+    { id: 'lab.e', kind: 'coatings', min: [2.2, 0, 12.5], max: [8.4, 3.4, 24], front: [-1, 0, 0], sign: 'COATINGS 2-05', seed: 12 },
+    { id: 'lab.hydro', kind: 'hydro', min: [-7.7, 0, -3.3], max: [-2.1, 3.2, 12], front: [1, 0, 0], sign: 'HYDROPONICS 2-02', seed: 13 },
   ],
   hosts: [
     // the beam crosses the start deck at shin height (y 0.45: jump it, or block it with the cell)
-    // into A; B, over the pit, sends it across to the receiver
+    // into A; B, high on the far wall of the north leg (in view once you reach the pit edge), sends
+    // it across to the receiver
     { id: 'A', solid: 'panel.A', center: [9.8, 1.4, 4], right: [0, 0, 1], up: [0, 1, 0], normal: [-1, 0, 0], width: 2.4, height: 2.8 },
     // high over the pit: anyone who walks through to B falls into the breach, so B is beam-only
     { id: 'B', solid: 'panel.B', center: [-9.8, 5.6, -7], right: [0, 0, -1], up: [0, 1, 0], normal: [1, 0, 0], width: 2.4, height: 2.8 },
     // faces the runway: paint leaving it lands 1.5 to 3.3 m short of the pit edge
-    { id: 'W', solid: 'panel.W', center: [-4, 1.4, 2.5], right: [-1, 0, 0], up: [0, 1, 0], normal: [0, 0, -1], width: 2.4, height: 2.8 },
+    { id: 'W', solid: 'panel.W', center: [3.6, 1.4, 2.5], right: [-1, 0, 0], up: [0, 1, 0], normal: [0, 0, -1], width: 2.4, height: 2.8 },
     // floor panel under the grate, straight below the orange tube
     { id: 'C', solid: 'sump.C', center: [6, -0.5, 8], right: [1, 0, 0], up: [0, 0, -1], normal: [0, 1, 0], width: 3, height: 3 },
   ],
   triggers: [
     { id: 'exit', kind: 'exit', min: [-1, 2.2, -24], max: [1, 4.2, -22] },
   ],
-  emitters: [{ id: 'emitter', position: [-9.95, 0.45, 4], direction: [1, 0, 0] }],
+  emitters: [{ id: 'emitter', position: [-1.95, 0.45, 4], direction: [1, 0, 0] }],
   receivers: [{ id: 'receiver', position: [9.95, 4.65, -7], normal: [-1, 0, 0], radius: 0.6 }],
   // Render-only: where the blast tore the hull open (all solids above stay as collision).
   // The bomb went off under the floor; damage radiates from `blast`.
@@ -88,21 +188,25 @@ export const level = {
     { id: 'floor', kind: 'floor', min: [-10, -3, -10], max: [10, 0, -4] },
     { id: 'window', kind: 'window', solid: 'glass.breach', min: [10, 1, -13.6], max: [10.5, 7, -10.4] },
     { id: 'roof.pit', kind: 'ceiling', min: [-6, 10, -9.5], max: [-0.5, 10.5, -4.5] },
-    // the north-east top corner blown out: east wall, north wall and ceiling torn away together
-    // (a ragged quarter-ellipse on each face from the corner: 6.2 m along the north top edge,
-    // 5.2 m along the east one, 5 m down the corner edge; collision stays, nothing reaches it)
-    { id: 'corner', kind: 'corner', min: [3.8, 5, -20.5], max: [10.5, 10.5, -14.8] },
+    // the north-east top corner blown out behind TEST CONTROL: east wall, north wall and ceiling
+    // torn away together (a ragged quarter-ellipse on each face from the corner, down to the
+    // control room's floor; collision stays, nothing reaches it)
+    { id: 'corner', kind: 'corner', min: [2.4, 3.4, -20.5], max: [10.5, 10.5, -14.8] },
   ],
+  // emergency lamps (amber, on battery after the impact): wall fittings drawn by blockout.js; the
+  // corridor's point light sits between them
+  emergency: [{ position: [-2, 3.3, 18.5], normal: [1, 0, 0] }, { position: [2, 3.3, 18.5], normal: [-1, 0, 0] }],
   // rate = blobs per second; speed = outlet speed (m/s) along direction; spread = outlet width (m)
   pourers: [
     { id: 'tube.speed', kind: 'speed', position: [6, 4, 8], direction: [0, -1, 0], speed: 1, rate: 40, spread: 0.05 },
     { id: 'tube.bounce', kind: 'bounce', position: [0, 5.5, -12.2], direction: [0, -1, 0], speed: 1, rate: 30, spread: 0.05 },
   ],
-  spawn: { id: 'spawn', position: [0, 0, 10], yaw: 0 },
-  cell: { id: 'cell', position: [-6, 0.3, 9], size: 0.6 },
+  // in the corridor, facing the mouth: the torn corner is in view past its right edge
+  spawn: { id: 'spawn', position: [-0.6, 0, 21.8], yaw: -0.1 },
+  cell: { id: 'cell', position: [-1.2, 0.3, 6.2], size: 0.6 },
   // Ceiling tube delivering the cell. position = hatch bottom centre; the reset cell rests below it.
-  dispenser: { id: 'dispenser', position: [-6, 3, 9], radius: 0.45, top: 10 },
+  dispenser: { id: 'dispenser', position: [-1.2, 3, 6.2], radius: 0.45, top: 10 },
   // Pedestal push button. position = top centre of the cap; pressed with E within reach and clear sight.
-  button: { id: 'button', position: [-3.6, 1.0, 7.6], radius: 0.16, reach: 1.8 },
+  button: { id: 'button', position: [-1.4, 1.0, 9.2], radius: 0.16, reach: 1.8 },
   door: { id: 'door', position: [0, 2.2, -20.25], width: 2, height: 3, depth: 0.5, leafDepth: 0.12, normal: [0, 0, 1] },
 };

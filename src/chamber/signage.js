@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createGlassMaterial, GLASS_RENDER_ORDER } from './glass.js';
+import { level as spillway, zoneAt } from '../level.js';
+import { level as lockdown } from '../level3.js';
 
 // Relay chamber signage: a backlit lightbox board on the north wall beside the exit, with a
 // dot-matrix objective screen and ticker inset into the film, plus a three-tile door sign.
@@ -41,7 +43,7 @@ export function objectiveFor(s) {
   if (s?.won) return 4;
   if (s?.powered) return 3;
   const d = s?.dispenser?.state;
-  if (d && d !== 'ready') return 5;
+  if (d && d !== 'ready' && d !== 'stocked') return 5; // stocked: the first cell waits in the tube
   if (s?.held) return 2;
   return s?.slots?.[0] && s?.slots?.[1] ? 1 : 0;
 }
@@ -53,7 +55,12 @@ export function objectiveFor(s) {
 export const SIGNS = {
   'relay-spillway': {
     number: 1, name: 'SPILLWAY', code: 'SPW', objectives: OBJECTIVES, distant: DISTANT_OBJECTIVES, ticker: TICKER,
-    picto: [0, 1, 2, 3, 4, 5], steps: [1, 2, 3, 4, 5, 2], objectiveFor,
+    picto: [0, 1, 2, 3, 4, 5], steps: [1, 2, 3, 4, 5, 2],
+    // the board holds on the portal lesson until the player is out of the lobby and lab
+    objectiveFor: (s) => {
+      const i = objectiveFor(s), p = s?.player?.position;
+      return i <= 1 && p ? (['lobby', 'lab'].includes(zoneAt(spillway, p)) ? 0 : 1) : i;
+    },
     cautions: [ // [name, code, tile dye, pictogram]: amber = hazard, teal = equipment
       ['ENERGY CELL', 'EQ-01  HANDLE ONE', 'teal', 'cell'],
       ['PORTAL DEVICE', 'EQ-02  WHITE PANELS', 'teal', 'portal'],
@@ -61,13 +68,16 @@ export const SIGNS = {
       ['DROP EDGE', 'HZ-04  MIND THE GAP', 'amber', 'drop'],
       ['CELL DISPENSER', 'EQ-05  OVERHEAD', 'teal', 'dispenser'],
     ],
-    // east wall beside the arrival lift, facing the deck the player steps onto
+    // straight ahead as the arrival lift opens: the lobby's end wall (the original box: the east
+    // wall beside the lift, facing the deck the player steps onto)
     place(level) {
-      const east = level.solids.find((s) => s.id === 'wall.east.low'), north = level.solids.find((s) => s.id === 'wall.north.e');
+      const lobby = level.solids.find((s) => s.id === 'wall.lobby.n'), north = level.solids.find((s) => s.id === 'wall.north.e');
+      const east = level.solids.find((s) => s.id === 'wall.east.low');
       const { spawn, door } = level;
       return {
-        board: { position: [east.min[0], spawn.position[1] + 2, spawn.position[2] - 2.5], rotY: -Math.PI / 2 },
-        sign: [door.position[0] + door.width / 2 + 1.02, door.position[1] + 1.75, north.max[2]],
+        board: lobby ? { position: [(lobby.min[0] + lobby.max[0] - 0.5) / 2, 2.3, lobby.max[2]], rotY: 0, ceiling: level.solids.find((s) => s.id === 'ceiling.lobby').min[1] }
+          : { position: [east.min[0], spawn.position[1] + 2, spawn.position[2] - 2.5], rotY: -Math.PI / 2 },
+        sign: [door.position[0] + door.width / 2 + 1.55, door.position[1] + 1.75, north.max[2]],
       };
     },
   },
@@ -94,6 +104,38 @@ export const SIGNS = {
       return {
         board: { position: [east.min[0], 3.9, -1.1], rotY: -Math.PI / 2 },
         sign: [door.position[0] + door.width / 2 + 1.5, door.position[1] + 1.75, north.max[2]], // clear of the door frame
+      };
+    },
+  },
+  'relay-lockdown': {
+    number: 3, name: 'LOCKDOWN', code: 'LKD',
+    objectives: [['STAY OUT', 'OF SIGHT'], ['RETRIEVE THE', 'ENERGY CELL'], ['SHIELD WITH', 'THE CELL'], ['OVERLOAD', 'THE UNIT'], ['DELIVER CELL', 'TO THE PLATE'], ['PROCEED TO', 'THE EXIT']],
+    distant: ['HIDE', 'CELL', 'SHLD', 'BEAM', 'PLACE', 'EXIT'],
+    ticker: 'TEST CELL 03 \u00b7 SECURITY LOCKDOWN IN EFFECT \u00b7 UNITS FIRE ON SIGHT \u00b7 THE CELL STOPS A BOLT \u00b7 BEAMS OVERLOAD UNITS \u00b7 ION FIELDS CLEAR PORTAL LINKS \u00b7 ',
+    picto: [3, 1, 1, 6, 2, 3], steps: [1, 2, 3, 4, 5, 6],
+    // by where the player is: the hall, the lab, the gauntlet, the atrium until its unit is out, then the plate
+    objectiveFor: (s) => {
+      if (s?.won || s?.powered) return 5;
+      const p = s?.player?.position, z = p && zoneAt(lockdown, p);
+      if (s?.robots?.find((r) => r.id === 'R3')?.alive === false) return 4;
+      if (z === 'atrium' || z === 'ledge') return 3;
+      if (z === 'gauntlet' || (z === 'lab' && s?.held)) return 2;
+      return z === 'lab' ? 1 : 0;
+    },
+    cautions: [
+      ['SECURITY UNIT', 'HZ-01  FIRES ON SIGHT', 'amber', 'robot'],
+      ['ENERGY CELL', 'EQ-02  STOPS A BOLT', 'teal', 'cell'],
+      ['LASER BEAM', 'HZ-03  OVERLOADS UNITS', 'amber', 'beam'],
+      ['ION FIELD', 'HZ-04  CLEARS LINKS', 'amber', 'field'],
+      ['DROP EDGE', 'HZ-05  FLOOR COLLAPSED', 'amber', 'drop'],
+    ],
+    // the balcony's north wall east of the glass, straight ahead out of the arrival corridor
+    place(level) {
+      const wall = level.solids.find((s) => s.id === 'wall.obs.n.e'), north = level.solids.find((s) => s.id === 'wall.atrium.n.e');
+      const { door } = level;
+      return {
+        board: { position: [(wall.min[0] + wall.max[0]) / 2, 2.25, wall.max[2]], rotY: 0, ceiling: level.solids.find((s) => s.id === 'ceiling.obs').min[1] },
+        sign: [door.position[0] + door.width / 2 + 1.5, door.position[1] + 1.75, north.max[2]],
       };
     },
   },
@@ -313,7 +355,7 @@ function drawFilm(sign) {
 }
 
 // Pictogram ink on a coloured tile; cx, cy, s in px.
-function drawIcon(c, kind, cx, cy, s) {
+export function drawIcon(c, kind, cx, cy, s) {
   const u = s / 100; // design units: tile = 100
   c.save(); c.translate(cx, cy); c.scale(u, u);
   c.strokeStyle = c.fillStyle = INK; c.lineWidth = 7; c.lineJoin = 'round'; c.lineCap = 'round';
@@ -352,6 +394,16 @@ function drawIcon(c, kind, cx, cy, s) {
     line([-20, -38], [-20, 30]); line([20, -38], [20, 30]); line([-28, -38], [28, -38]);
     c.fillRect(-11, -10, 22, 22);
     line([0, 20], [0, 34]); line([-7, 28], [0, 35], [7, 28]);
+  } else if (kind === 'robot') { // a wall-hung unit with its sight cone and a bolt
+    line([-40, -36], [-40, -14]); line([-40, -26], [-26, -26]);
+    c.fillRect(-28, -36, 30, 20);
+    c.lineWidth = 4; line([2, -30], [40, -8]); line([2, -22], [34, 10]);
+    c.lineWidth = 7; line([-6, -12], [2, 2], [-8, 10], [4, 30]);
+  } else if (kind === 'field') { // two posts, an arc between them, a portal ring struck out
+    c.fillRect(-40, -38, 9, 76); c.fillRect(31, -38, 9, 76);
+    c.lineWidth = 5; line([-31, -24], [-16, -14], [-24, -2], [-8, 8], [-14, 20], [0, 30]);
+    c.lineWidth = 6; c.beginPath(); c.ellipse(14, -2, 9, 20, 0, 0, Math.PI * 2); c.stroke();
+    line([0, 24], [28, -28]);
   }
   c.restore();
 }
@@ -760,7 +812,7 @@ export function createSignage(level, { low = false, sign = SIGNS[level.id] ?? SI
     for (const dx of [-0.045, 0.045]) screw(boardParts, board.x + sx + dx, y + sy * 0.015, 0.008);
   }
   // conduit runs up to the ceiling
-  const cx = board.x + FACE.w / 2 - 0.3, top = board.y + FACE.h / 2 + LIP + 0.01, ductY = ceiling.min[1];
+  const cx = board.x + FACE.w / 2 - 0.3, top = board.y + FACE.h / 2 + LIP + 0.01, ductY = at.board.ceiling ?? ceiling.min[1]; // place() may name a lower roof
   slab(boardParts, cx, top + 0.06, 0.16, 0.12, 0, 0.034, FIN.housing, 0.006);
   screw(boardParts, cx, top + 0.06, 0.034);
   boardParts.push(colored(new THREE.CylinderGeometry(0.017, 0.017, ductY - top - 0.12, 12).translate(cx, (top + 0.12 + ductY) / 2, 0.019), FIN.conduit));
@@ -889,14 +941,16 @@ export function createSignage(level, { low = false, sign = SIGNS[level.id] ?? SI
   // ---------- per-frame ----------
   const schedule = glitchSchedule();
   const g = { active: false, kind: -1, phase: 0, age: Infinity, seed: 0 };
-  const state = { clock: 0, ticker: 0, objective: -1, from: 0, mix: 1, bright: 1, open: 0, glitch: g };
+  // calm: no scheduled glitches (forced ones still play); the story lets the board go late in a run
+  const state = { clock: 0, ticker: 0, objective: -1, from: 0, mix: 1, bright: 1, open: 0, glitch: g, calm: !!sign.calm };
   let forced = -1, forcedAt = 0;
 
   function update(snapshot, frame) {
     const dt = Math.max(frame?.dt || 0, 0);
     state.clock += dt;
     const t = state.clock;
-    glitchAt(schedule, t, g);
+    if (state.calm) { g.active = false; g.kind = -1; g.age = Infinity; g.phase = 0; g.seed = 0; }
+    else glitchAt(schedule, t, g);
     if (forced >= 0) {
       const age = t - forcedAt, dur = forced === GLITCH.blackout ? 0.5 : 0.25;
       if (age < 1.2) { g.kind = forced; g.age = age; g.active = age < dur; g.phase = Math.min(age / dur, 1); g.seed = 42; } else forced = -1;

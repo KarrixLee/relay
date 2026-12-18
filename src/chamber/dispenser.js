@@ -12,7 +12,7 @@ import { createGlassMaterial, GLASS_RENDER_ORDER } from './glass.js';
 // Every pose comes from the snapshot; the chamber's cell mesh draws the cube itself.
 
 export const STATUS_COLORS = { ready: 0x1fff4a, active: 0x9cc4ff, cooldown: 0xff1408 };
-export const statusOf = (state) => (state === 'ready' ? 'ready' : state === 'cooldown' ? 'cooldown' : 'active');
+export const statusOf = (state) => (state === 'ready' || state === 'stocked' ? 'ready' : state === 'cooldown' ? 'cooldown' : 'active');
 
 const IDLE = { state: 'ready', elapsed: 0, hatch: 0, blocked: false };
 const NO_FRAME = { events: [], dt: 0 };
@@ -175,7 +175,7 @@ export function createDispenser(level, opts = {}) {
     for (let i = 0; i < SLATS; i++) {
       const m = new THREE.Mesh(slatGeo, mats.coated);
       m.name = `dispenser.hatch${side < 0 ? 'L' : 'R'}${i}`;
-      m.castShadow = m.receiveShadow = true;
+      m.receiveShadow = true; // inside the hatch frame: a shadow pass each would buy nothing
       m.userData.side = side;
       m.userData.s = (i + 0.5) * SLAT_W;
       disp.add(m);
@@ -193,7 +193,7 @@ export function createDispenser(level, opts = {}) {
     const a = Math.PI / 4 + (k * Math.PI) / 2;
     const m = new THREE.Mesh(latchGeo, chrome);
     m.name = `dispenser.clamp${k}`;
-    m.castShadow = m.receiveShadow = true;
+    m.receiveShadow = true;
     m.rotation.y = -a;
     m.userData.dir = [Math.cos(a), Math.sin(a)];
     disp.add(m);
@@ -297,7 +297,7 @@ export function createDispenser(level, opts = {}) {
       m.rotation.z = m.userData.side * pose[2];
     }
 
-    const c = d.state === 'preparing' ? smooth(0, 0.3, elapsed) : d.state === 'dispensing' ? 1 - smooth(0, 0.12, elapsed) : 0;
+    const c = d.state === 'stocked' ? 1 : d.state === 'preparing' ? smooth(0, 0.3, elapsed) : d.state === 'dispensing' ? 1 - smooth(0, 0.12, elapsed) : 0;
     const r = LATCH_OUT + (LATCH_IN - LATCH_OUT) * c;
     for (const m of clamps) m.position.set(m.userData.dir[0] * r, LATCH_Y, m.userData.dir[1] * r);
 

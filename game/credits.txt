@@ -79,3 +79,9 @@ Chamber 02 · Breach
 "The earth at night" by NASA Earth Observatory, Suomi NPP data, 2012 (https://commons.wikimedia.org/wiki/File:The_earth_at_night.jpg), public domain (NASA). Changed: downscaled from 13500 to 2048 wide.
 "Painted Metal 001" by ambientCG (ambientCG, https://ambientcg.com/a/PaintedMetal001), licensed CC0 1.0 Universal (https://creativecommons.org/publicdomain/zero/1.0/). Changed by Patch: 1K JPEG maps selected from the zip, credit added to each file.
 "Metal 011" by ambientCG (ambientCG, https://ambientcg.com/a/Metal011), licensed CC0 1.0 Universal (https://creativecommons.org/publicdomain/zero/1.0/). Changed by Patch: 1K JPEG maps selected from the zip, credit added to each file.
+"Fern 02" by Rob Tuytel and Rico Cilliers (Poly Haven, https://polyhaven.com/a/fern_02), licensed CC0 1.0 Universal (https://creativecommons.org/publicdomain/zero/1.0/). Changed by Patch: packed the 1K glTF into one GLB, pivot moved to the bottom centre, credit added to the file, alpha maps restored, simplified LODs added.
+"Moss 002" by ambientCG (ambientCG, https://ambientcg.com/a/Moss002), licensed CC0 1.0 Universal (https://creativecommons.org/publicdomain/zero/1.0/). Changed by Patch: 1K JPEG maps selected from the zip, credit added to each file.
+
+Chamber 03 · Lockdown
+
+"Security Camera 01" by Alexander Otterbeck and Yann Kervran (Poly Haven, https://polyhaven.com/a/security_camera_01), licensed CC0 1.0 Universal (https://creativecommons.org/publicdomain/zero/1.0/). Changed by Patch: packed the 1K glTF into one GLB, pivot moved to the bottom centre, credit added to the file, alpha maps restored, simplified LODs added. Changed for Relay: its wall bracket cut away at load and the housing hung in an original gimbal (src/chamber/sentry.js).

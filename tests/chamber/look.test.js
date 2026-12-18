@@ -5,8 +5,9 @@ import { createChamber, createFlicker } from '../../src/chamber/index.js';
 import { trailPoints } from '../../src/chamber/props.js';
 import { decalPlacements, drawAtlas, ATLAS } from '../../src/chamber/decals.js';
 import { level } from '../../src/level.js';
+import { level as boxRoom } from '../fixtures/spillway-box.js'; // the original box room: drop-in tile ceiling
 
-const build = () => createChamber(new THREE.Scene(), level, { loadTexture: () => new THREE.Texture(), loadModel: null });
+const build = (lv = level) => createChamber(new THREE.Scene(), lv, { loadTexture: () => new THREE.Texture(), loadModel: null });
 
 test('trail dots run from the pad to the door in one instanced pair', () => {
   const pts = trailPoints(level);
@@ -67,7 +68,11 @@ test('failing tube schedule is seeded, bounded and frozen by dt 0', () => {
 });
 
 test('chamber drives the failing panel and its light from the effect clock, no new lights', () => {
-  const c = build();
+  const k2 = build(); // the lab kit's failing trough drives the same light
+  const kl = k2.root.getObjectByName('light.failing'), kb = kl.intensity;
+  k2.update({}, k2.flicker.start + k2.flicker.duration * 0.5 - k2.flicker.time);
+  assert.ok(k2.flicker.level < 1 && Math.abs(kl.intensity - kb * k2.flicker.level) < 1e-9);
+  const c = build(boxRoom);
   const lights = () => { const out = []; c.root.traverse((o) => o.isLight && out.push(o)); return out; };
   const before = lights().length;
   const light = c.root.getObjectByName('light.failing'), tile = c.root.getObjectByName('ceiling.failing');
@@ -82,7 +87,7 @@ test('chamber drives the failing panel and its light from the effect clock, no n
 });
 
 test('ceiling tiles sit above the dispenser flange; diffusers keep clear of the trunk', () => {
-  const c = build();
+  const c = build(boxRoom);
   const box = (n) => new THREE.Box3().setFromObject(c.root.getObjectByName(n));
   for (const n of ['ceiling.tiles', 'ceiling.lights', 'ceiling.failing']) assert.ok(box(n).min.y >= 8.95 - 1e-6, `${n} hangs into the dispenser flange`);
   const pos = c.root.getObjectByName('ceiling.lights').geometry.attributes.position, d = level.dispenser.position;

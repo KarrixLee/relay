@@ -34,9 +34,10 @@ export function addAccents(chamber, level) {
     for (const dy of [-0.604, 0.604]) mark(strip, x, y + dy, z + 0.004, 0.065, 1.15);
   }
 
-  for (const side of ['north', 'south']) {
-    const deck = solid('deck.' + side);
-    const north = side === 'north';
+  // trench edges: the north deck's south edge and the south side's (one deck, or Spillway's bay and gallery)
+  for (const [id, north] of [['deck.north', true], ['deck.south', false], ['deck.bay', false], ['deck.gallery', false]]) {
+    const deck = solid(id);
+    if (!deck) continue;
     const inward = north ? 1 : -1;
     const z = north ? deck.max[2] : deck.min[2];
     const y = deck.max[1];

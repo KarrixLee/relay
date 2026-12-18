@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { boxUV } from './index.js';
 import { defaultLoader } from './materials.js';
 import { createGlassMaterial, GLASS_RENDER_ORDER } from './glass.js';
+import { floorFace, glassPartition, fittings, flickerLevel } from './labKit.js';
 
 // Breach's hull (src/level2.js): the room's own surfaces as a bombed spaceship.
 // Riveted plate panels on a service cavity, ring frames and stringers, soot and heat staining that
@@ -90,15 +91,34 @@ const paint = (g, colorAt) => { // per-vertex colour from position
 // ---------- room surfaces ----------
 // Each surface is a plane n = face; out points into the hull; (h, y) are its in-plane axes H, Y
 // (y is world up on walls, x on the ceiling).
-const zFloor = (z) => (z > -4 ? 0 : z > -10 ? -3 : z > -14 ? 0 : 2.2);
-const SURFACES = [
-  { id: 'west', n: 0, face: -10, out: -1, H: 2, Y: 1, h: [-20, 12], floor: zFloor, top: 10 },
-  { id: 'east', n: 0, face: 10, out: 1, H: 2, Y: 1, h: [-20, 12], floor: zFloor, top: 10 },
-  { id: 'south', n: 2, face: 12, out: 1, H: 0, Y: 1, h: [-10, 10], floor: () => 0, top: 10 },
-  { id: 'north', n: 2, face: -20, out: -1, H: 0, Y: 1, h: [-10, 10], floor: () => 2.2, top: 10 },
-  { id: 'ledge', n: 2, face: -14, out: -1, H: 0, Y: 1, h: [-10, 10], floor: () => 0, top: 2.2 - TOP },
-  { id: 'ceiling', n: 1, face: 10, out: 1, H: 2, Y: 0, h: [-20, 12], floor: () => -10, top: 10 },
-];
+// The hall these surfaces line is level.hall (its inner faces); useHall() derives them from the
+// level's solids before every build: walls and ceiling on the hall's faces, the floor under each
+// wall from the decks, and the face of any raised deck (Breach's ledge).
+let HALL = { min: [-10, -3, -20], max: [10, 10, 12] }, CUT = null, DECKS = [], SURFACES = [];
+// level.hall.cut: a block standing in the hall's west side from floor to ceiling (Breach's lab
+// block, which makes the hall an L): the hull lines its east and north faces as walls too.
+const inCut = (x, z, pad = 0) => !!CUT && x > CUT.min[0] - pad && x < CUT.max[0] + pad && z > CUT.min[2] - pad && z < CUT.max[2] + pad;
+const westAt = (z) => (CUT && z > CUT.min[2] && z < CUT.max[2] ? CUT.max[0] : HALL.min[0]); // x of the west-facing wall at z
+// top of the highest hall deck at z (a deck owns (min, max] along z), else the hall floor
+const zFloor = (z) => Math.max(HALL.min[1], ...DECKS.filter((d) => z > d.min[2] + 1e-6 && z <= d.max[2] + 1e-6).map((d) => d.max[1]));
+function useHall(level) {
+  HALL = level.hall ?? HALL;
+  CUT = HALL.cut ?? null;
+  DECKS = level.solids.filter((s) => s.surface === 'deck' && isRoomSolid(s) && !level.hosts.some((h) => h.solid === s.id));
+  const { min: [x0, , z0], max: [x1, y1, z1] } = HALL, low = Math.min(...DECKS.map((d) => d.max[1]));
+  SURFACES = [
+    { id: 'west', n: 0, face: x0, out: -1, H: 2, Y: 1, h: [z0, z1], floor: zFloor, top: y1 },
+    { id: 'east', n: 0, face: x1, out: 1, H: 2, Y: 1, h: [z0, z1], floor: zFloor, top: y1 },
+    { id: 'south', n: 2, face: z1, out: 1, H: 0, Y: 1, h: [x0, x1], floor: () => zFloor(z1), top: y1 },
+    { id: 'north', n: 2, face: z0, out: -1, H: 0, Y: 1, h: [x0, x1], floor: () => zFloor(z0 + 0.01), top: y1 },
+    ...DECKS.filter((d) => d.max[1] > low + 0.5 && d.max[2] < z1).map((d, i) => ({ id: i ? `ledge${i}` : 'ledge', n: 2, face: d.max[2], out: -1, H: 0, Y: 1, h: [d.min[0], d.max[0]], floor: () => zFloor(d.max[2] + 0.01), top: d.max[1] - TOP })),
+    { id: 'ceiling', n: 1, face: y1, out: 1, H: 2, Y: 0, h: [z0, z1], floor: () => x0, top: x1 },
+  ];
+  if (CUT) SURFACES.push(
+    { id: 'block.e', n: 0, face: CUT.max[0], out: -1, H: 2, Y: 1, h: [CUT.min[2], CUT.max[2]], floor: zFloor, top: y1 },
+    { id: 'block.n', n: 2, face: CUT.min[2], out: 1, H: 0, Y: 1, h: [CUT.min[0], CUT.max[0]], floor: () => zFloor(CUT.min[2] - 0.01), top: y1 },
+  );
+}
 const at = (S, h, y, w) => { const q = [0, 0, 0]; q[S.H] = h; q[S.Y] = y; q[S.n] = S.face + S.out * w; return q; };
 const uvOf = (S, h, y) => ((S.n + 1) % 3 === S.H ? [h, y] : [y, h]);
 const sbox = (S, h0, h1, y0, y1, w0, w1) => {
@@ -114,7 +134,7 @@ const shapeOf = (S, rect, holes = []) => {
   return s;
 };
 // solids whose face lies on the surface: the panel grid only covers these
-const isRoomSolid = (s) => ['wall', 'deck', 'ceiling'].includes(s.surface) && !s.id.startsWith('vestibule');
+const isRoomSolid = (s) => ['wall', 'deck', 'ceiling'].includes(s.surface) && !s.id.startsWith('vestibule') && !s.kit; // kit solids: labKit.js
 const coverOf = (S, level) => level.solids.filter((s) => isRoomSolid(s) && (S.out > 0 ? s.min[S.n] === S.face : s.max[S.n] === S.face))
   .map((s) => [s.min[S.H], s.max[S.H], s.min[S.Y], s.max[S.Y]]);
 const inRect = (r, h, y, pad = 0) => h > r[0] - pad && h < r[1] + pad && y > r[2] - pad && y < r[3] + pad;
@@ -228,7 +248,7 @@ const warp = (g, fn) => { // fn(v) moves a vertex in place
 };
 
 // A breach box clamped to the room's inside faces (breach boxes run out to the hull's outer faces).
-export const roomFaces = (b) => ({ min: [Math.max(b.min[0], -10), Math.max(b.min[1], -3), Math.max(b.min[2], -20)], max: [Math.min(b.max[0], 10), Math.min(b.max[1], 10), Math.min(b.max[2], 12)] });
+export const roomFaces = (b) => ({ min: b.min.map((v, k) => Math.max(v, HALL.min[k])), max: b.max.map((v, k) => Math.min(v, HALL.max[k])) });
 
 // Distance damage: 1 at the blast, 0 at its radius.
 const damageAt = (level, q) => clamp(1.15 - V(q).distanceTo(V(level.blast.position)) / level.blast.radius, 0, 1);
@@ -237,7 +257,7 @@ const damageAt = (level, q) => clamp(1.15 - V(q).distanceTo(V(level.blast.positi
 // Returns {zones: [{S, rect}], build(put)} for the ceiling tears and the east window.
 function breachZones(level) {
   const zones = [];
-  const roomX = [-10, 10], roomZ = [-20, 12];
+  const roomX = [HALL.min[0], HALL.max[0]], roomZ = [HALL.min[2], HALL.max[2]];
   for (const b of level.breaches ?? []) {
     if (b.kind === 'ceiling') {
       const S = SURFACES.find((s) => s.id === 'ceiling');
@@ -385,6 +405,16 @@ function cornerTear(z, level, put) {
     }
   };
   petals(outer, 0.46, [0.4, 1.4], [1.8, 3.2], 'plate', 0.75);
+  // big sheets of the room-side plating torn loose and bent in, the way the blast came (only
+  // well over head height: nothing enters the ledge's walkable air)
+  for (let i = 3; i < N - 6;) {
+    const k = 4 + Math.floor(rnd() * 3), base = inner.slice(i, i + k + 1).map((q) => P(...q, 0.012));
+    if (rnd() < 0.45 && base.every((b) => b[1] > 6)) {
+      const mid = inner[i + (k >> 1)], A = P(...C, 0), B = P(...mid, 0);
+      put('plate', petal(base, A.map((v, kk) => v - B[kk]), O.map((v) => -v), Math.min(1.1 + rnd() * 1.1, Math.hypot(C[0] - mid[0], C[1] - mid[1]) * 0.7), 0.5 + rnd() * 0.9, rnd));
+    }
+    i += k + 2 + Math.floor(rnd() * 3);
+  }
   petals(inner, 0.012, [0.1, 0.3], [1.4, 2.4], 'plate', 0.4);
   petals(foil, 0.2, [0.15, 0.6], [0.5, 2.2], 'foil', 0.55);
   // hot edges on the room face (widening away from the corner) and a band on the skin's cut
@@ -572,9 +602,12 @@ function windowBreak(z, level, put, glass) {
 function pitEdge(level, faceZ, dir, put) {
   const rnd = rng(seedOf(`pit${faceZ}`)), heat = 1;
   const q = (x, y, d) => [x, y, faceZ + dir * d];
-  const xs = Array.from({ length: 81 }, (_, i) => -10 + i * 0.25);
+  // the rim runs across the decks that end at this face (Breach: the leg's deck stops at the block)
+  const rim = DECKS.filter((d) => Math.abs((dir > 0 ? d.min[2] : d.max[2]) - faceZ) < 1e-6 && d.max[1] < 1e-6);
+  const X0 = Math.min(...rim.map((d) => d.min[0])), X1 = Math.max(...rim.map((d) => d.max[0]));
+  const xs = Array.from({ length: Math.round((X1 - X0) / 0.25) + 1 }, (_, i) => X0 + i * 0.25);
   const ragged = (d0, amp, deep) => {
-    const ph = [rnd() * TAU, rnd() * TAU], cr = Array.from({ length: 3 }, () => [lerp(-8, 8, rnd()), 0.3 + rnd() * 0.8, rnd() * deep]);
+    const ph = [rnd() * TAU, rnd() * TAU], cr = Array.from({ length: 3 }, () => [lerp(X0 + 2, X1 - 2, rnd()), 0.3 + rnd() * 0.8, rnd() * deep]);
     return xs.map((x) => {
       let d = d0 + amp * (0.5 + 0.3 * Math.sin(x * 0.7 + ph[0]) + 0.2 * Math.sin(x * 2.3 + ph[1])) + amp * 0.35 * (rnd() - 0.5);
       for (const [cx, w, k] of cr) d += k * Math.max(0, 1 - Math.abs(x - cx) / w);
@@ -583,7 +616,7 @@ function pitEdge(level, faceZ, dir, put) {
   };
   // plate in the (x, d) plane between y0 and y1, its pit side torn along `front`
   const plate = (role, front, back, y0, y1) => {
-    const pts = [...xs.map((x, i) => [x, front[i]]), [10, back], [-10, back]];
+    const pts = [...xs.map((x, i) => [x, front[i]]), [X1, back], [X0, back]];
     put(role, slab(new THREE.Shape(pts.map(([x, d]) => new THREE.Vector2(faceZ + dir * d, x))), 1, y0, y1 - y0));
   };
   const sub = ragged(0.05, 0.45, 0.6), blanket = ragged(0.12, 0.55, 0.5), skin = ragged(0.02, 0.6, 0.9);
@@ -591,9 +624,9 @@ function pitEdge(level, faceZ, dir, put) {
   plate('foil', blanket, CRAWL + 0.05, -0.6, -0.16);
   plate('plate', skin, CRAWL + 0.05, -3, -2.93);
   // hazard edge on the deck top (paint, 3 mm) so the jump edge reads
-  put('hazard', box([-10, 0, Math.min(faceZ, faceZ + dir * 0.22)], [10, 0.003, Math.max(faceZ, faceZ + dir * 0.22)]));
+  put('hazard', box([X0, 0, Math.min(faceZ, faceZ + dir * 0.22)], [X1, 0.003, Math.max(faceZ, faceZ + dir * 0.22)]));
   // joists under the top plate, cut at the edge, some bent down
-  for (let x = -9.6 + rnd() * 0.3; x < 9.7; x += 0.8 + rnd() * 0.25) {
+  for (let x = X0 + 0.4 + rnd() * 0.3; x < X1 - 0.3; x += 0.8 + rnd() * 0.25) {
     const cut = 0.02 + rnd() * 0.3, g = [];
     g.push(box([x - 0.008, -0.62, 0], [x + 0.008, -TOP, 1]), box([x - 0.06, -TOP - 0.015, 0], [x + 0.06, -TOP, 1]), box([x - 0.06, -0.62, 0], [x + 0.06, -0.605, 1]));
     for (const p of g) {
@@ -603,7 +636,7 @@ function pitEdge(level, faceZ, dir, put) {
     }
   }
   // crawlspace posts and pipe runs, broken near the blast
-  for (let x = -9 + rnd(); x < 9.5; x += 1.6 + rnd() * 0.6) {
+  for (let x = X0 + 1 + rnd(); x < X1 - 0.5; x += 1.6 + rnd() * 0.6) {
     if (rnd() < 0.25) continue;
     const p = box([x - 0.05, -2.93, faceZ + dir * 0.5 - 0.05], [x + 0.05, -0.68, faceZ + dir * 0.5 + 0.05]);
     if (Math.abs(x - level.blast.position[0]) < 4 && rnd() < 0.7) bend(p, q(x, -0.68, 0.5), [0, 0, 1], (rnd() - 0.5) * 0.5, () => true);
@@ -611,7 +644,7 @@ function pitEdge(level, faceZ, dir, put) {
   }
   for (const [y, d, r] of [[-1.3, 0.85, 0.07], [-2.15, 1.1, 0.11]]) {
     const gap = [level.blast.position[0] - 1.5 - rnd() * 1.5, level.blast.position[0] + 1 + rnd() * 1.5];
-    for (const [x0, x1, end] of [[-10, gap[0], gap[0]], [gap[1], 10, gap[1]]]) {
+    for (const [x0, x1, end] of [[X0, gap[0], gap[0]], [gap[1], X1, gap[1]]]) {
       const g = new THREE.CylinderGeometry(r, r, x1 - x0, 14, 8).rotateZ(Math.PI / 2).translate((x0 + x1) / 2, y, faceZ + dir * d);
       const sgn = end === x1 ? 1 : -1;
       bend(g, q(end - sgn * 0.6, y, d), [0, 0, 1], -sgn * (0.3 + rnd() * 0.4), (v) => (v.x - (end - sgn * 0.6)) * sgn > 0);
@@ -620,7 +653,7 @@ function pitEdge(level, faceZ, dir, put) {
   }
   // cables spilling out of the deck into the pit
   for (let i = 0; i < 12; i++) {
-    const x = lerp(-9.5, 9.5, rnd()), d0 = 0.15 + rnd() * 0.8, drop = 0.8 + rnd() * 1.9, out = 0.1 + rnd() * 0.5, dx = (rnd() - 0.5) * 0.8;
+    const x = lerp(X0 + 0.5, X1 - 0.5, rnd()), d0 = 0.15 + rnd() * 0.8, drop = 0.8 + rnd() * 1.9, out = 0.1 + rnd() * 0.5, dx = (rnd() - 0.5) * 0.8;
     put('wire', wire([q(x, -0.7, d0), q(x + dx * 0.2, -0.9 - drop * 0.3, d0 * 0.2 - out * 0.3), q(x + dx * 0.6, -0.8 - drop * 0.7, -out * 1.1), q(x + dx, -0.7 - drop, -out * 0.7)],
       0.01 + rnd() * 0.015, WIRE_COLORS[Math.floor(rnd() * WIRE_COLORS.length)]));
   }
@@ -637,11 +670,11 @@ function pitEdge(level, faceZ, dir, put) {
   put('glow', ribbon(xs.map((x, i) => q(x, -0.69, sub[i] - 0.004)), xs.map(() => [0, 0.08, 0]), heatRun(xs.length, heat, rnd), true));
   put('glow', ribbon(xs.map((x, i) => q(x, -3.005, skin[i] - 0.004)), xs.map(() => [0, 0.085, 0]), heatRun(xs.length, heat, rnd), true));
   // cracks in the deck plate running back from the edge
-  for (let i = 0; i < 6; i++) crackLine(put, rnd, [lerp(-9, 9, rnd()), faceZ + dir * 0.23], [rnd() - 0.5, dir], 0.5 + rnd() * 1.6, 0.014);
+  for (let i = 0; i < 6; i++) crackLine(put, rnd, [lerp(X0 + 1, X1 - 1, rnd()), faceZ + dir * 0.23], [rnd() - 0.5, dir], 0.5 + rnd() * 1.6, 0.014);
 }
 
 // deck tops at y 0 that cracks may run over (not the pit, the grate or past the walls)
-const onDeck = (x, z) => Math.abs(x) < 9.9 && ((z > -3.96 && z < 11.9 && !(x > 3.9 && x < 8.1 && z > 5.9 && z < 10.1)) || (z < -10.04 && z > -13.95));
+const onDeck = (x, z) => x > HALL.min[0] + 0.1 && x < HALL.max[0] - 0.1 && DECKS.some((d) => Math.abs(d.max[1]) < 1e-6 && x > d.min[0] - 1e-6 && x < d.max[0] + 1e-6 && z > d.min[2] + 0.04 && z < d.max[2] - 0.04);
 
 // A branching crack in a deck top (flat ribbon 4 mm up), from p heading along dir.
 function crackLine(put, rnd, p, dir, len, w, depth = 0) {
@@ -743,8 +776,8 @@ function structure(level, holes, put, corner) {
   const span = (z) => { if (!corner || z < corner.min[2] || z > corner.max[2]) return 0; const t = (z - corner.min[2]) / (corner.max[2] - corner.min[2]); return Math.sqrt(1 - t * t); };
   for (const z of RINGS) {
     const k = span(z);
-    for (const x of [-10, 10]) {
-      const s = Math.sign(x), y0 = zFloor(z) + 2.25;
+    for (const x of [westAt(z), HALL.max[0]]) {
+      const s = x > 0 ? 1 : -1, y0 = zFloor(z) + 2.25;
       const web = box([s > 0 ? x - 0.18 : x, y0 + 0.5, z - 0.06], [s > 0 ? x : x + 0.18, 9.7, z + 0.06]);
       const flange = box([s > 0 ? x - 0.2 : x + 0.18, y0 + 0.5, z - 0.12], [s > 0 ? x - 0.18 : x + 0.2, 9.7, z + 0.12]);
       if (k && s > 0) { // east rib: bent out above the cut
@@ -755,12 +788,12 @@ function structure(level, holes, put, corner) {
       put('frame', slab(new THREE.Shape([[x, y0], [x, y0 + 0.5], [x - s * 0.2, y0 + 0.5]].map((p) => new THREE.Vector2(...p))), 2, z - 0.06, 0.12)); // bracket
       put('frame', box([s > 0 ? x - 0.02 : x, zFloor(z), z - 0.1], [s > 0 ? x : x + 0.02, y0 + 0.5, z + 0.1])); // flush strap below
     }
-    const xc = k ? corner.max[0] - (corner.max[0] - corner.min[0]) * k + 0.35 : 10, x1 = k ? xc + 1.4 : 10; // ceiling beam: snapped, end bent up
-    for (const g of [box([-10, 9.7, z - 0.07], [x1, 10, z + 0.07]), box([-10, 9.68, z - 0.13], [x1, 9.7, z + 0.13])]) put('frame', k ? bend(g, [xc, 9.85, z], [0, 0, 1], 0.6, (v) => v.x > xc) : g);
+    const xc = k ? corner.max[0] - (corner.max[0] - corner.min[0]) * k + 0.35 : 10, x1 = k ? xc + 1.4 : 10, x0 = westAt(z); // ceiling beam: snapped, end bent up
+    for (const g of [box([x0, 9.7, z - 0.07], [x1, 10, z + 0.07]), box([x0, 9.68, z - 0.13], [x1, 9.7, z + 0.13])]) put('frame', k ? bend(g, [xc, 9.85, z], [0, 0, 1], 0.6, (v) => v.x > xc) : g);
   }
   const rnd = rng(seedOf('stringers'));
   for (const x of STRINGERS) {
-    let runs = [[-20, 12]];
+    let runs = [[-20, inCut(x, 0, 0.1) ? CUT.min[2] : 12]];
     for (const poly of holes) {
       let enter = null, exit = null;
       for (let z = -20; z <= 12; z += 0.04) if (pointIn(poly, z, x)) { enter ??= z; exit = z; }
@@ -769,21 +802,21 @@ function structure(level, holes, put, corner) {
     }
     for (const [z0, z1] of runs) {
       const g = box([x - 0.05, 9.78, z0], [x + 0.05, 10, z1]);
-      for (const [end, sg] of [[z0, -1], [z1, 1]]) if (end > -19.9 && end < 11.9) bend(g, [x, 10, end - sg * 0.4], [1, 0, 0], -sg * (0.5 + rnd() * 0.6), (v) => (v.z - (end - sg * 0.4)) * sg > 0);
+      for (const [end, sg] of [[z0, -1], [z1, 1]]) if (end > -19.9 && end < 11.9 && !(inCut(x, 0, 0.1) && end === CUT.min[2])) bend(g, [x, 10, end - sg * 0.4], [1, 0, 0], -sg * (0.5 + rnd() * 0.6), (v) => (v.z - (end - sg * 0.4)) * sg > 0);
       put('frame', g);
     }
   }
 }
 
 // Fallen plates, chunks and foil scraps on the decks: all under 6 cm, clear of the keep-outs.
-export const KEEP_CLEAR = [ // [x, z, radius]: paint streams, dispenser tube, button, spawn, beam emitter, door
-  [6, 8, 1.3], [0, -12.2, 1.3], [-6, 9, 1.1], [-3.6, 10.6, 1.0], [0, 10, 1.0], [-9.5, 4, 0.8], [0, -19.2, 1.4],
+export const KEEP_CLEAR = [ // [x, z, radius]: paint streams, dispenser tube, button, the corridor mouth, beam emitter, door
+  [6, 8, 1.3], [0, -12.2, 1.3], [-1.2, 6.2, 1.1], [-1.4, 9.2, 1.0], [0, 11, 1.0], [-1.5, 4, 0.8], [0, -19.2, 1.4],
 ];
-const clearRects = [[3.8, 8.2, 5.8, 10.2], [-5.4, -2.6, 2.0, 2.95], [9.2, 10, 2.6, 5.4], [-10, 10, 3.45, 4.55]]; // grate, host W front, host A front, beam line
+const clearRects = [[3.8, 8.2, 5.8, 10.2], [2.2, 5.0, 2.0, 2.95], [9.2, 10, 2.6, 5.4], [-2, 10, 3.45, 4.55]]; // grate, host W front, host A front, beam line
 function debris(level, low, put) {
   const rnd = rng(seedOf('debris')), b = level.blast.position;
   const decks = [{ z: [-3.85, 11.6], y: 0, near: -4, w: 3 }, { z: [-13.85, -10.15], y: 0, near: null, w: 3 }, { z: [-19.6, -14.15], y: 2.2, near: -14, w: 1 }];
-  const ok = (x, z, r) => Math.abs(x) < 9.6 - r && KEEP_CLEAR.every(([cx, cz, cr]) => Math.hypot(x - cx, z - cz) > cr + r) && !clearRects.some((q) => x > q[0] - r && x < q[1] + r && z > q[2] - r && z < q[3] + r);
+  const ok = (x, z, r) => Math.abs(x) < 9.6 - r && !inCut(x, z, r + 0.4) && KEEP_CLEAR.every(([cx, cz, cr]) => Math.hypot(x - cx, z - cz) > cr + r) && !clearRects.some((q) => x > q[0] - r && x < q[1] + r && z > q[2] - r && z < q[3] + r);
   const spot = (r) => {
     for (let k = 0; k < 40; k++) {
       const d = decks[rnd() < 0.55 ? 0 : rnd() < 0.8 ? 1 : 2];
@@ -814,11 +847,15 @@ function debris(level, low, put) {
 }
 
 // Deck solids: top plate (deck finish) over a body; at the pit the body stops CRAWL short.
+// The top plates are the lab kit's floor (plates on a seam grid, edge trims), knocked about by
+// the impact: plates sprung at their seams, cracked, a few gone near the pit.
+const KIT_ROLE = { floor: 'deck', seam: 'seam', trim: 'frame', lamp: 'lamp', wire: 'wire', panel: 'plate' };
 function decks(level, put) {
-  for (const s of level.solids) {
-    if (s.surface !== 'deck' || s.id.startsWith('vestibule') || level.hosts.some((h) => h.solid === s.id)) continue;
+  const kput = (role, g) => put(KIT_ROLE[role] ?? role, g), damage = (q) => damageAt(level, q) ** 1.5;
+  for (const s of DECKS) {
     const top = s.max[1];
-    put('deck', box([s.min[0], top - TOP, s.min[2]], [s.max[0], top, s.max[2]]));
+    floorFace({ solid: s, a: 1, sign: 1, plane: top, rect: [s.min[2], s.max[2], s.min[0], s.max[0]], kind: 'floor', space: { id: 'hall', min: [s.min[0], top, s.min[2]] } }, kput, { damage, drain: false, plate: 1.25 });
+    put('frame', box([s.min[0], top - TOP, s.min[2]], [s.max[0], top - 0.035, s.max[2]]));
     const min = [...s.min], max = [s.max[0], top - TOP, s.max[2]];
     if (s.min[2] === -4) min[2] += CRAWL;
     if (s.max[2] === -10) max[2] -= CRAWL;
@@ -829,6 +866,7 @@ function decks(level, put) {
 
 // Wall and ceiling solids, pulled back by the cavity so the panels sit on a dark service void.
 function backing(level, put, ceilingHoles, corners = []) {
+  const plain = new Set();
   for (const S of SURFACES) {
     if (S.id === 'ledge') continue;
     const corner = corners.find((c) => c.S === S);
@@ -837,12 +875,20 @@ function backing(level, put, ceilingHoles, corners = []) {
       const r = [s.min[S.H], s.max[S.H], s.min[S.Y], s.max[S.Y]];
       const cut = corner && inRect(r, ...corner.C, 0.01); // this solid holds the blown-out corner
       if (S.id === 'ceiling') { // the outer skin, with the tears through it
-        put('plate', sslab(S, cut ? notchShape(S, r, corner.outer, corner.C, ceilingHoles) : shapeOf(S, r, ceilingHoles), SKIN, 0.5));
+        const holes = ceilingHoles.filter((poly) => poly.every(([h, v]) => inRect(r, h, v))); // the tears through this solid
+        put('plate', sslab(S, cut ? notchShape(S, r, corner.outer, corner.C, holes) : shapeOf(S, r, holes), SKIN, 0.5));
         continue;
       }
       if (cut) { put('seam', sslab(S, notchShape(S, r, corner.outer, corner.C), CAV, 0.5)); continue; }
+      if (plain.has(s)) continue;
+      plain.add(s);
+      // pulled back on every face it shows to the hall (the block's corner solids show two), or the
+      // dented panels' dishes dip into its face
       const min = [...s.min], max = [...s.max];
-      if (S.out > 0) min[S.n] += CAV; else max[S.n] -= CAV;
+      for (const Q of SURFACES) {
+        if (Q.id === 'ledge' || Q.id === 'ceiling' || !(Q.out > 0 ? s.min[Q.n] === Q.face : s.max[Q.n] === Q.face)) continue;
+        if (Q.out > 0) min[Q.n] += CAV; else max[Q.n] -= CAV;
+      }
       put('seam', box(min, max));
     }
   }
@@ -863,6 +909,7 @@ export const hullSolid = (s, level) => isRoomSolid(s) && !level.hosts.some((h) =
 export function hullParts(level, { low = false } = {}) {
   const parts = [], glass = { caps: [], edges: [], lines: [], shade: [] };
   const put = (role, g) => parts.push([role, g]);
+  useHall(level);
   const zones = breachZones(level);
   const outers = zones.filter((z) => z.kind === 'ceiling').map((z) => ceilingTear(z, level, put));
   const corners = zones.filter((z) => z.kind === 'corner').map((z) => cornerTear(z, level, put));
@@ -874,62 +921,263 @@ export function hullParts(level, { low = false } = {}) {
   backing(level, put, outers, corners);
   debris(level, low, put);
   lab(level, zones, put);
+  controlRoom(level, put, glass);
   return { parts, glass };
 }
 
-// ---------- the lab: what the room was before the blast ----------
-// Chamfered coves where the long walls meet the ceiling, a lit trim line along the walls above
-// head height, light panels between the ceiling beams and an observation booth high on the west
-// wall. All render only and out of reach; each stops short of the tears, the window and the arm.
-const LAMP = new THREE.Color(1.35, 1.45, 1.55), TRIM = new THREE.Color(0.55, 1.6, 1.45), BOOTH = new THREE.Color(0.45, 0.85, 0.9);
+// ---------- the lab: what the room was before the impact ----------
+// Chamfered coves where the long walls meet the ceiling, a trim line along the walls above head
+// height and light panels between the ceiling beams. All render only and out of reach; each stops
+// short of the tears, the window and the arm. The main lights are mostly dead now: a few panels
+// glow dim, one over the pit stutters ('flicker', animated in createHull), the trim runs on
+// emergency power.
+const LAMP = new THREE.Color(1.35, 1.45, 1.55), TRIM = new THREE.Color(0.55, 1.6, 1.45);
 const lit = (g, c) => paint(g, () => c);
+export const FLICKER_PANELS = [[5, -6.5], [0, 2.5], [-5, -15.5], [5, 8.5]]; // (x, z) of the stuttering ceiling panels: over the pit, the leg, the north leg
 function lab(level, zones, put) {
-  const corner = level.breaches?.find((b) => b.kind === 'corner'), cz = corner ? roomFaces(corner).max[2] + 0.8 : -20;
+  const corner = level.breaches?.find((b) => b.kind === 'corner'), cz = corner ? roomFaces(corner).max[2] + 0.8 : HALL.min[2];
   const ceil = zones.filter((z) => z.S.id === 'ceiling').map((z) => z.rect); // (z, x) rects of the ceiling tears
-  // cove: a 45° plate from 8.9 m on the wall to 0.9 m in on the ceiling, a lit seam along its foot.
-  // East: from the corner to the window, and from past the arm's mount on.
-  for (const [x, spans] of [[-10, [[-20, 12]]], [10, [[cz, -14.3], [-6.4, 12]]]]) {
-    const s = Math.sign(x);
-    for (const [a, b] of spans) {
-      const g = new THREE.BufferGeometry().setFromPoints([[x, 8.9, a], [x - s * 0.9, 9.8, a], [x - s * 0.9, 9.8, b], [x, 8.9, b]].map((q) => V(q)));
-      g.setIndex(s > 0 ? [0, 2, 1, 0, 3, 2] : [0, 1, 2, 0, 2, 3]);
+  const rnd = rng(seedOf('lamps')), [z0, z1] = [HALL.min[2], HALL.max[2]], yTop = HALL.max[1];
+  const S = Object.fromEntries(SURFACES.map((q) => [q.id, q]));
+  // [surface, spans along it]: the long walls (east from the corner to the window, and from past the
+  // arm's mount on) and, round the lab block, its east and north faces; the north face's cove
+  // stops short of the ceiling tear over the pit.
+  const west = CUT ? [[z0, CUT.min[2]]] : [[z0, z1]];
+  const tearX = ceil.filter((r) => CUT && r[1] > CUT.min[2] - 1.2).map((r) => [r[2] - 0.3, r[3] + 0.3]);
+  const blockN = CUT ? [[CUT.min[0], CUT.max[0]]].flatMap(([a, b]) => tearX.reduce((runs, [p, q]) => runs.flatMap(([u, v]) => (q < u || p > v ? [[u, v]] : [[u, p], [q, v]])), [[a, b]])) : [];
+  const walls = (eastSpans) => [[S.west, west], [S.east, eastSpans], ...(CUT ? [[S['block.e'], [[CUT.min[2], CUT.max[2]]]], [S['block.n'], blockN]] : [])];
+  // cove: a 45° plate from 1.1 m under the ceiling on the wall to 0.9 m in, a dim seam along its
+  // foot. Where the west wall meets the block's north face the two coves meet on a mitre.
+  const mitre = (Sf, h) => (CUT && ((Sf.id === 'west' && Math.abs(h - CUT.min[2]) < 1e-6) || (Sf.id === 'block.n' && Math.abs(h - CUT.min[0]) < 1e-6)) ? (Sf.id === 'west' ? -0.9 : 0.9) : 0);
+  for (const [Sf, spans] of walls([[cz, -14.3], [-6.4, z1]])) {
+    for (const [a0, b] of spans) {
+      const a = Sf.id === 'block.e' ? Math.max(a0, CUT.min[2] + 0.4) : a0; // the block's corner: clear of the tear over the pit
+      if (b - a < 0.2) continue;
+      const q = [at(Sf, a, yTop - 1.1, 0), at(Sf, a + mitre(Sf, a), yTop - 0.2, -0.9), at(Sf, b + mitre(Sf, b), yTop - 0.2, -0.9), at(Sf, b, yTop - 1.1, 0)];
+      const g = new THREE.BufferGeometry().setFromPoints(q.map((p) => V(p)));
+      const n = V(q[1]).sub(V(q[0])).cross(V(q[2]).sub(V(q[0]))), want = V(outV(Sf)).multiplyScalar(-1).add(V([0, -1, 0]));
+      g.setIndex(n.dot(want) > 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2]);
       g.computeVertexNormals();
       put('plate', g);
-      put('lamp', lit(box([s > 0 ? x - 0.03 : x, 8.86, a], [s > 0 ? x : x + 0.03, 8.92, b]), LAMP));
+      put('lamp', lit(sbox(Sf, a, b, yTop - 1.14, yTop - 1.08, 0, 0.03), LAMP.clone().multiplyScalar(0.25)));
     }
   }
-  // trim line at 3.2 m on the long walls: a thin teal light in a dark channel, broken by the window
-  for (const [x, spans] of [[-10, [[-20, 12]]], [10, [[-20, -14.3], [-8.7, 12]]]]) {
-    const s = Math.sign(x);
-    for (const [a, b] of spans) {
-      put('frame', box([s > 0 ? x - 0.022 : x, 3.14, a], [s > 0 ? x : x + 0.022, 3.26, b])); // under 3 cm proud: it runs past the ledge
-      put('lamp', lit(box([s > 0 ? x - 0.026 : x, 3.185, a], [s > 0 ? x : x + 0.026, 3.215, b]), TRIM));
+  // trim line at 3.2 m: emergency teal in a dark channel (under 3 cm proud: it runs past the
+  // ledge), broken by the window
+  for (const [Sf, spans] of walls([[z0, -14.3], [-8.7, z1]])) {
+    for (const [a, b] of Sf.id === 'block.n' && CUT ? [[CUT.min[0], CUT.max[0]]] : spans) {
+      put('frame', sbox(Sf, a, b, 3.14, 3.26, 0, 0.022));
+      put('lamp', lit(sbox(Sf, a, b, 3.185, 3.215, 0, 0.026), TRIM.clone().multiplyScalar(0.3)));
     }
   }
-  // ceiling light panels: two rows between the stringers, skipping the beams and the tears
-  for (const x of [-5, 5]) {
-    for (let z = -18.5; z < 11; z += 3) {
+  // ceiling light panels: three rows between the stringers, skipping the beams, the tears and the
+  // block. The mains are still on: most burn, some dim, a few dead near the blast, and a run of them
+  // stutters with the failing supply ('flicker', animated in createHull).
+  for (const x of [-5, 0, 5]) {
+    for (let z = z0 + 1.5; z < z1 - 1; z += 3) {
       if (RINGS.some((r) => Math.abs(r - z) < 0.9)) continue;
       if (ceil.some((r) => z > r[0] - 0.9 && z < r[1] + 0.9 && x > r[2] - 1.3 && x < r[3] + 1.3)) continue;
-      put('frame', box([x - 1.3, 9.93, z - 0.7], [x + 1.3, 10, z + 0.7]));
-      put('lamp', lit(box([x - 1.2, 9.92, z - 0.6], [x + 1.2, 9.93, z + 0.6]), LAMP));
+      if (inCut(x, z, 1.4) || (corner && x > corner.min[0] - 1.3 && z < corner.max[2] + 0.9)) continue;
+      put('frame', box([x - 1.3, yTop - 0.07, z - 0.7], [x + 1.3, yTop, z + 0.7]));
+      const diffuser = box([x - 1.2, yTop - 0.08, z - 0.6], [x + 1.2, yTop - 0.07, z + 0.6]);
+      if (FLICKER_PANELS.some(([fx, fz]) => fx === x && Math.abs(z - fz) < 1.5)) { put('flicker', lit(diffuser, LAMP)); continue; }
+      const dmg = damageAt(level, [x, yTop, z]), roll = rnd();
+      put('lamp', lit(diffuser, LAMP.clone().multiplyScalar(roll < dmg * 0.5 ? 0.02 : roll < 0.3 ? 0.35 : 0.8))); // dead by the blast, dim, burning
     }
   }
-  // observation booth: a control room behind sloped glass, high on the west wall over the landing
-  const [z0, z1, y0, y1, d] = [-17.2, -11.6, 5.4, 7.8, 1.1];
-  const shell = (a, b) => put('frame', box(a, b));
-  shell([-10, y0 - 0.25, z0 - 0.2], [-10 + d, y0, z1 + 0.2]); // sill slab
-  shell([-10, y1, z0 - 0.2], [-10 + d * 0.55, y1 + 0.3, z1 + 0.2]); // roof
-  for (const z of [z0 - 0.2, z1]) shell([-10, y0, z], [-10 + d, y1, z + 0.2]); // cheeks
-  const pane = new THREE.BufferGeometry().setFromPoints([[-10 + d, y0, z0], [-10 + d * 0.55, y1, z0], [-10 + d * 0.55, y1, z1], [-10 + d, y0, z1]].map((q) => V(q)));
-  pane.setIndex([0, 2, 1, 0, 3, 2]);
-  pane.computeVertexNormals();
-  put('lamp', paint(pane, (v) => BOOTH.clone().multiplyScalar(0.6 + 0.8 * ((v.y - y0) / (y1 - y0))))); // lit from inside, brighter under the roof
-  for (let i = 0; i <= 4; i++) { // mullions
-    const z = lerp(z0, z1, i / 4), t = Math.atan2(d * 0.45, y1 - y0);
-    put('frame', new THREE.BoxGeometry(0.06, Math.hypot(d * 0.45, y1 - y0), 0.08).rotateZ(t).translate(-10 + d * 0.775 + 0.02, (y0 + y1) / 2, z));
+}
+
+// ---------- TEST CONTROL: the glass room hung in the north-east corner, torn open ----------
+// The operators' room overlooked the hall from over the ledge. The impact peeled the hull off
+// behind it (the corner breach), blew its glass front out and left its floor slab sagging at the
+// free corner: frames bowed and empty or holding crazed panes, slivers hanging from the head,
+// the control desk tipped, chairs gone over, cables and a torn deck plate dangling from the slab
+// edge (never below 4.45 m: the ledge's walkable air stops at 4.4), glass all over the ledge.
+export const CTRL = { sag: 0.4, hinge: 0.3, crack: [7.47, 6.6], roof: 9.42, alarm: [2.62, 9.0, -17.4], torn: [3.3, 3.0] }; // torn: the slab's missing corner (x, z radii); crack: x where it meets the south and north edges; hinge: east piece's drop per metre
+function controlRoom(level, put, glass) {
+  const floor = level.solids.find((s) => s.id === 'ctrl.floor');
+  if (!floor) return;
+  const rnd = rng(seedOf('ctrl')), [x0, y0, z0] = floor.min, [x1, y1, z1] = floor.max;
+  // The impact came in at the north-east corner. The slab cracked right through on a jagged
+  // north-south line; the east part (on the rip) hinges down, the west part sags off its free
+  // corner. Everything above 4.4 m stays out of the ledge's walkable air (clamped at 4.46).
+  const crackJ = Array.from({ length: 9 }, (_, i) => { const t = i / 8; return [lerp(CTRL.crack[1], CTRL.crack[0], t) + (i % 8 ? (rnd() - 0.5) * 0.35 : 0), lerp(z0, z1, t)]; });
+  const crackX = (z) => { const t = clamp((z - z0) / (z1 - z0), 0, 1) * 8, i = Math.min(7, Math.floor(t)); return lerp(crackJ[i][0], crackJ[i + 1][0], t - i); };
+  const sagAt = (x, z) => CTRL.sag * clamp((x1 - x) / (x1 - x0), 0, 1.1) ** 1.5 * clamp((z - z0) / (z1 - z0), 0, 1.1) ** 1.5 + Math.max(0, x - crackX(z)) * CTRL.hinge;
+  const crumple = (x, z) => { // the impact's dent from the north-east, a fold across, and the free south-west corner dropped
+    const e = clamp((x - x0) / (x1 - x0), 0, 1), n = clamp((z1 - z) / (z1 - z0), 0, 1);
+    return 0.55 * (e * n) ** 1.4 + 0.08 * Math.sin(x * 2.3 + z * 1.1) * Math.sin(z * 3.1) + 0.16 * Math.max(0, 1 - Math.abs(x - 0.6 * z - 15.3) / 0.6)
+      + 0.45 * Math.max(0, 1 - Math.hypot(x - x0, z - z1) / 2.6) ** 2;
+  };
+  // the roof's crumple carries down the glass front's head and mullion tops
+  const drop = (v) => {
+    const y = v.y;
+    v.y -= sagAt(v.x, v.z) * (y < y1 + 0.05 ? 1 : 1 - 0.35 * clamp((y - y1) / 3.8, 0, 1)) + (y > y1 + 0.1 && y < CTRL.roof - 0.05 ? crumple(v.x, v.z) * clamp((y - y1) / (CTRL.roof - y1), 0, 1) ** 2 : 0);
+    if (y > 4.4 && v.y < 4.46 && v.z > -20 && v.z < -14) v.y = Math.max(v.y, Math.min(y, 4.46));
+  };
+  const W = (g) => warp(g, drop);
+  // the slab: its north-east corner (over the rip) torn away along a ragged edge; deck plate on top,
+  // a dark soffit and steel ribs under it, hot metal along the tear and the crack
+  const [RX, RZ] = CTRL.torn, N = 30, tear = [];
+  for (let i = 0; i <= N; i++) {
+    const a = (i / N) * (Math.PI / 2), f = 1 + 0.16 * Math.sin(a * 9 + 1.3) + 0.1 * Math.sin(a * 23) + (i % N ? (rnd() - 0.5) * 0.22 : 0);
+    tear.push([x1 - RX * f * Math.cos(a), z0 + RZ * f * Math.sin(a)]);
   }
-  put('lamp', lit(box([-10 + d - 0.02, y0 - 0.06, z0], [-10 + d + 0.01, y0 - 0.02, z1]), TRIM)); // sill light
+  const GAP = 0.09; // the east piece pulled towards the rip: the crack stands open
+  const shift = (g) => g.translate(GAP, 0, 0);
+  const dense = (poly) => poly.flatMap((p, i) => { const q = poly[(i + 1) % poly.length], k = Math.max(1, Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1]) / 0.3)); return Array.from({ length: k }, (_, j) => [lerp(p[0], q[0], j / k), lerp(p[1], q[1], j / k)]); });
+  // free edges bitten ragged (south and west), so the slab never reads as a clean box
+  const bite = () => (rnd() < 0.35 ? 0.08 + rnd() * 0.3 : rnd() * 0.05);
+  const southW = Array.from({ length: 14 }, (_, i) => [lerp(crackJ.at(-1)[0], x0, (i + 1) / 15), z1 - bite()]);
+  const westE = Array.from({ length: 12 }, (_, i) => [x0 + bite(), lerp(z1, z0, (i + 1) / 13)]);
+  const southE = Array.from({ length: 6 }, (_, i) => [lerp(x1, crackJ.at(-1)[0], (i + 1) / 7), z1 - bite()]);
+  for (const [outline, east] of [[[[x0, z0], ...crackJ, ...southW, [x0, z1 - bite()], ...westE], false], [[...tear, [x1, z1 - bite()], ...southE, ...[...crackJ].reverse()], true]]) {
+    const shape = new THREE.Shape(dense(outline).map(([x, z]) => new THREE.Vector2(z, x)));
+    const top = slab(shape, 1, y1 - 0.03, 0.03), body = slab(shape, 1, y0, y1 - y0 - 0.03);
+    put('deck', W(east ? shift(top) : top)); put('frame', W(east ? shift(body) : body));
+  }
+  for (let x = x0 + 0.6; x < x1 - 0.3; x += 1.2) { // ribs under it, cut at the tear and bent down
+    const zc = tear.reduce((m, [tx, tz]) => (Math.abs(tx - x) < 0.25 ? Math.max(m, tz) : m), z0);
+    const g = new THREE.BoxGeometry(0.08, 0.14, z1 - zc, 1, 1, 12).translate(x, y0 - 0.07, (zc + z1) / 2);
+    if (zc > z0) bend(g, [x, y0, zc + 0.5], [1, 0, 0], 0.5 + rnd() * 0.4, (v) => v.z < zc + 0.5);
+    put('frame', W(x > crackX((zc + z1) / 2) ? shift(g) : g));
+  }
+  const hot = heatRun(N + 1, 0.9, rnd);
+  put('glow', W(shift(ribbon(tear.map(([x, z]) => [x, y1 + 0.002, z]), tear.map(([x, z]) => { const d = Math.hypot(x - x1, z - z0) || 1; return [((x - x1) / d) * 0.12, 0, ((z - z0) / d) * 0.12]; }), hot))));
+  for (const [side, dx] of [[-1, 0], [1, GAP]]) { // hot lips either side of the crack
+    const h2 = heatRun(crackJ.length, 0.7, rnd);
+    put('glow', W(ribbon(crackJ.map(([x, z]) => [x + dx, y1 + 0.003, z]), crackJ.map(() => [side * 0.1, 0, 0]), h2)));
+  }
+  for (let i = 0; i < 10; i++) { // rebar and conduit still bridging the crack, pulled taut or sagging
+    const z = lerp(z0 + 0.2, z1 - 0.2, (i + rnd()) / 10), x = crackX(z), y = lerp(y0 + 0.05, y1 - 0.05, rnd());
+    put('wire', W(wire([[x - 0.15, y, z], [x + GAP / 2, y - 0.03 - rnd() * 0.12, z + (rnd() - 0.5) * 0.1], [x + GAP + 0.15, y, z + (rnd() - 0.5) * 0.1]], 0.008 + rnd() * 0.008, WIRE_COLORS[i % 2 ? 4 : 2])));
+  }
+  for (let i = 1; i < N - 2; i += 3 + Math.floor(rnd() * 2)) { // deck plate and soffit petals curling down into the rip
+    const base = tear.slice(i, i + 4).map(([x, z]) => [x, y1 - 0.015, z]), mid = tear[i + 2] ?? tear[i];
+    if (rnd() < 0.75) put('deck', W(shift(petal(base, [x1 - mid[0], 0, z0 - mid[1]], [0, -1, 0], 0.25 + rnd() * 0.6, 1.2 + rnd() * 1.4, rnd))));
+    else put('wire', W(shift(wire([[mid[0], y0, mid[1]], [mid[0] + (rnd() - 0.5) * 0.3, y0 - 0.4, mid[1] + 0.1], [mid[0] + (rnd() - 0.5) * 0.4, y0 - 0.7, mid[1] + 0.25]], 0.012, WIRE_COLORS[Math.floor(rnd() * WIRE_COLORS.length)]))));
+  }
+  for (let x = x0 + 0.3; x < CTRL.crack[0] - 0.3;) { // the slab's south edge shredded: plate torn and hanging
+    const w = 0.3 + rnd() * 0.5;
+    if (rnd() < 0.6) put('deck', W(petal([[x, y0 + 0.05, z1 - 0.12], [x + w / 2, y0 + 0.05, z1 - 0.12], [x + w, y0 + 0.05, z1 - 0.12]], [0, -1, 0], [0, 0, 1], 0.25 + rnd() * 0.45, 0.3 + rnd() * 0.8, rnd)));
+    x += w + rnd() * 0.6;
+  }
+  // the roof: crumpled in (a dent from the impact side, folds across it), torn open over the rip
+  // in a bigger ragged bite, a beam snapped and hanging, one roof panel hanging by a corner
+  const ry = CTRL.roof, rTear = tear.map(([x, z]) => [x1 - (x1 - x) * 1.45, z0 + (z - z0) * 1.5]);
+  const roofPoly = [[x0, z0], ...rTear, [x1, z1], [x0, z1]], cell = 0.2, rpos = [];
+  for (let x = x0; x < x1 - 1e-6; x += cell) for (let z = z0; z < z1 - 1e-6; z += cell) {
+    if (!pointIn(roofPoly, x + cell / 2, z + cell / 2)) continue;
+    const q = [[x, z], [x + cell, z], [x + cell, z + cell], [x, z + cell]].map(([a, c]) => [a, ry - crumple(a, c), c]);
+    rpos.push(...q[0], ...q[1], ...q[2], ...q[0], ...q[2], ...q[3]); // faces down
+  }
+  const roof = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(rpos, 3));
+  roof.computeVertexNormals();
+  put('plate', W(roof));
+  const rHot = heatRun(rTear.length, 0.6, rnd);
+  put('glow', W(ribbon(rTear.map(([x, z]) => [x, ry - crumple(x, z) - 0.01, z]), rTear.map(([x, z]) => { const d = Math.hypot(x - x1, z - z0) || 1; return [((x - x1) / d) * 0.1, 0, ((z - z0) / d) * 0.1]; }), rHot)));
+  for (let i = 2; i < rTear.length - 3; i += 4 + Math.floor(rnd() * 3)) { // roof skin curling down into the room
+    const base = rTear.slice(i, i + 4).map(([x, z]) => [x, ry - crumple(x, z), z]), mid = rTear[i + 2];
+    put('plate', W(petal(base, [x1 - mid[0], 0, z0 - mid[1]], [0, -1, 0], 0.4 + rnd() * 0.9, 0.6 + rnd() * 1.2, rnd)));
+  }
+  for (const [k, z] of [[0, lerp(z0, z1, 0.3)], [1, lerp(z0, z1, 0.68)]]) { // roof beams; the second snapped at the crack
+    const xa = x0, xb = Math.max(...rTear.filter(([, tz]) => Math.abs(tz - z) < 0.4).map(([tx]) => tx), x0 + 2);
+    const g = new THREE.BoxGeometry(xb - xa, 0.16, 0.1, 24, 1, 1).translate((xa + xb) / 2, ry - 0.08, z);
+    warp(g, (v) => { v.y -= crumple(v.x, v.z); });
+    if (k) bend(g, [crackX(z), ry - 0.2, z], [0, 0, 1], -0.75, (v) => v.x > crackX(z));
+    put('frame', W(g));
+  }
+  { // a roof panel hanging by one corner outside the south glass
+    const px = lerp(x0, x1, 0.27), g = box([px, ry - 0.02, z1 - 0.95], [px + 1.1, ry, z1]);
+    g.applyMatrix4(new THREE.Matrix4().makeTranslation(px, ry, z1).multiply(new THREE.Matrix4().makeRotationX(1.25)).multiply(new THREE.Matrix4().makeRotationZ(-0.7)).multiply(new THREE.Matrix4().makeTranslation(-px, -ry, -z1)));
+    put('plate', W(g.translate(0, -crumple(px, z1), 0.04)));
+    put('wire', wire([[px + 0.05, ry - 0.05, z1 + 0.03], [px - 0.02, ry - 0.3, z1 + 0.08], [px - 0.1, ry - 0.55, z1 + 0.06]], 0.008, WIRE_COLORS[2]));
+  }
+  { // a cable bundle torn out of the roof, dropping through the crack and trailing over the slab edge
+    const cx = crackX(lerp(z0, z1, 0.55)) + GAP / 2, cz = lerp(z0, z1, 0.55);
+    for (let i = 0; i < 7; i++) {
+      const o = [(rnd() - 0.5) * 0.12, (rnd() - 0.5) * 0.12], col = WIRE_COLORS[i % WIRE_COLORS.length];
+      put('wire', wire([[cx + o[0], ry - 0.2, cz + o[1]], [cx + o[0] * 1.5 + 0.1, lerp(ry, y1, 0.5), cz + o[1] * 1.5], [cx + o[0] * 2, y1 + 0.1, cz + o[1] * 2 + 0.2],
+        [cx + o[0] * 3, y0 - 0.1, cz + 0.4 + o[1] * 3], [cx + 0.1 + o[0] * 4, 4.6 + i * 0.03, cz + 0.6 + o[1] * 4]], 0.013 + rnd() * 0.01, col));
+    }
+  }
+  // the glass front: frames and what is left of the panes, riding the sag
+  for (const id of ['glass.ctrl.w', 'glass.ctrl.s']) {
+    const s = level.solids.find((q) => q.id === id);
+    if (!s) continue;
+    const tmp = { caps: [], edges: [], lines: [], shade: [] };
+    glassPartition(s, (role, g) => put(role === 'trim' ? 'frame' : role, W(g)), tmp, { level, fall: 0 });
+    for (const g of [...tmp.caps, ...tmp.edges]) warp(g, drop);
+    const v = new THREE.Vector3();
+    tmp.lines = tmp.lines.map((q) => { v.fromArray(q); drop(v); return v.toArray(); });
+    glass.caps.push(...tmp.caps); glass.edges.push(...tmp.edges); glass.lines.push(...tmp.lines); glass.shade.push(...tmp.shade);
+  }
+  { // east of the crack the front is gone: the sill and head rails end torn and bent, a mullion
+    // hangs from the head stub, glass teeth on the sill
+    const xs = CTRL.crack[0], z = z1 - 0.05, ax = [0, 0, 1];
+    const sill = box([xs, y1, z - 0.05], [xs + 1.3, y1 + 0.09, z + 0.05]); bend(sill, [xs + 0.2, y1, z], ax, -0.45, (v) => v.x > xs + 0.2);
+    const head = box([xs, ry - 0.06, z - 0.05], [xs + 0.9, ry, z + 0.05]); bend(head, [xs + 0.15, ry, z], [0.3, 0, 1], 0.7, (v) => v.x > xs + 0.15);
+    const mull = box([xs + 0.5, ry - 2.1, z - 0.03], [xs + 0.56, ry - 0.05, z + 0.03]); bend(mull, [xs + 0.53, ry - 0.05, z], [0.2, 0, 1], -0.5, () => true);
+    for (const g of [sill, head, mull]) put('frame', W(shift(g)));
+  }
+  // the room's surround: plating ripped off the walls and ceiling along its edges, bent towards the
+  // hall the way the blast went (all over 5.8 m: clear of the ledge's and landing's air)
+  const sheet = (base, inward, out, len, curl) => put('plate', petal(base, inward, out, len, curl, rnd));
+  for (const [ya, yb] of [[5.9, 7.6], [7.4, 9.7]]) sheet(Array.from({ length: 4 }, (_, k) => [x0 - 0.03, lerp(ya, yb, k / 3), z0 + 0.03]), [-1, 0, 0], [0, 0, 1], 1.1 + rnd() * 0.8, 1.0 + rnd() * 0.8);
+  sheet(Array.from({ length: 4 }, (_, k) => [x1 - 0.03, lerp(7.6, 9.8, k / 3), z1 + 0.06]), [0, 0, 1], [-1, 0, 0], 1.2 + rnd() * 0.6, 0.8 + rnd() * 0.8);
+  for (const [xa, xb] of [[x0 + 0.4, x0 + 2.2], [x0 + 3.0, x0 + 5.4]]) sheet(Array.from({ length: 5 }, (_, k) => [lerp(xa, xb, k / 4), 9.97, z1 + 0.1]), [0, 0, 1], [0, -1, 0], 1.0 + rnd() * 0.8, 0.9 + rnd() * 0.9);
+  // inside: the control desk along the south glass and down the west one, thrown about
+  const { bench, chair, monitor, colored: col } = fittings;
+  const place = (list, x, z, yaw, tilt = 0, y = 0) => {
+    for (const [c, g] of list) {
+      g.rotateY(yaw);
+      if (tilt) g.rotateZ(tilt);
+      g.translate(x, y1 + y, z);
+      put('furn', W(col(g, c)));
+    }
+  };
+  const xm = lerp(x0, x1, 0.62);
+  place(bench(4.2, { shelf: false }), xm, z1 - 0.75, Math.PI, 0.04);
+  place(bench(3.0, { shelf: false }), x0 + 0.75, -17.9, -Math.PI / 2, -0.06);
+  for (const [x, z, yaw, on] of [[xm - 1.3, z1 - 0.9, Math.PI, true], [xm + 0.6, z1 - 0.82, Math.PI - 0.2, false], [x0 + 0.9, -17.2, -Math.PI / 2 + 0.3, true]]) {
+    const m = monitor(on);
+    place(m.g, x, z, yaw, 0, 0.9);
+    if (m.screen) { m.screen.rotateY(yaw).translate(x, y1 + 0.9, z); put('screen', W(col(m.screen, new THREE.Color(0.9, 0.12, 0.08)))); }
+  }
+  place(monitor(false).g.map(([c, g]) => [c, g.rotateX(1.35)]), x1 - 0.8, z1 - 0.7, 0.4, 0, 0.02); // knocked flat
+  place(chair(true), xm - 0.6, -17.2, 0.7);
+  place(chair(false), x1 - 1.3, -17.8, 2.3);
+  place(chair(true), x0 + 0.6, z1 - 0.45, -0.6); // rolled to the broken corner, on its side
+  // knee braces from the walls under the slab (above the ledge's walkable air); the one nearest
+  // the free corner snapped and hangs
+  const brace = (a, b, r = 0.05) => { const d = V(b).sub(V(a)); return new THREE.CylinderGeometry(r, r, d.length(), 8).applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize())).translate(...V(a).add(V(b)).multiplyScalar(0.5).toArray()); };
+  put('frame', W(brace([x1 - 0.02, 4.5, -15.6], [x1 - 1.3, y0 - 0.01, -15.6])));
+  for (const x of [x0 + 1.4, x0 + 3.2]) {
+    const g = brace([x, 4.5, z0 + 0.02], [x, y0 - 0.01, z0 + 1.3]);
+    put('frame', x > x0 + 2 ? bend(g, [x, 4.5, z0 + 0.02], [1, 0, 0], -0.55, () => true) : W(g)); // one snapped
+  }
+  // a deck plate torn up from the slab edge, hanging off the corner, and cables from the soffit
+  const hp = gridGeo(6, 4, (s, t) => [x0 + 0.3 + s * 1.1, y1, z1 - 0.05 - t * 0.7], [0, 1, 0]);
+  bend(hp, [x0 + 0.3, y1, z1 - 0.05], [1, 0, 0], 1.1, () => true);
+  put('deck', W(hp));
+  for (let i = 0; i < 9; i++) {
+    const onWest = i % 2, t = lerp(0.25, 0.95, rnd()), x = onWest ? x0 + 0.08 : lerp(x0, x1, t), z = onWest ? lerp(z0, z1, t) : z1 - 0.08;
+    const top = y0 - sagAt(x, z) + 0, bottom = Math.max(4.47, top - 0.25 - rnd() * 0.5), dx = (rnd() - 0.5) * 0.3;
+    put('wire', wire([[x, top + 0.02, z], [x + dx * 0.4, lerp(top, bottom, 0.6), z + (rnd() - 0.5) * 0.2], [x + dx, bottom, z + (rnd() - 0.5) * 0.3]], 0.01 + rnd() * 0.01, WIRE_COLORS[Math.floor(rnd() * WIRE_COLORS.length)]));
+  }
+  // the alarm beacon on the north wall, its lens animated (role 'alarm')
+  const [ax, ay, az] = CTRL.alarm;
+  put('frame', W(box([ax - 0.02, ay - 0.14, az - 0.2], [ax + 0.2, ay + 0.14, az + 0.2])));
+  put('alarm', W(new THREE.SphereGeometry(0.12, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2).rotateZ(-Math.PI / 2).translate(ax + 0.2, ay, az)));
+  // glass all over the ledge under the front (flat, under 1 cm), and on the slab
+  const ledge = level.solids.find((s) => s.id === 'deck.ledge');
+  for (let i = 0; i < 70; i++) {
+    const r = i < 6 ? 0.08 + rnd() * 0.12 : 0.015 + rnd() ** 2 * 0.05, k = i < 6 ? 4 : 3 + Math.floor(rnd() * 3), a0 = rnd() * TAU;
+    const nearWest = rnd() < 0.45, x = nearWest ? x0 - rnd() ** 1.6 * 1.8 + 0.4 : lerp(x0, x1 - 0.3, rnd()), z = nearWest ? lerp(z0 + 0.3, z1, rnd()) : clamp(z1 + rnd() ** 1.6 * 1.4 - 0.3, z0, (ledge?.max[2] ?? -14) - 0.1);
+    const pts = Array.from({ length: k }, (_, j) => { const a = a0 + (j / k) * TAU + (rnd() - 0.5) * 0.7, rr = r * (0.35 + rnd() * 0.65); return new THREE.Vector2(z + Math.sin(a) * rr, x + Math.cos(a) * rr); });
+    const [caps, edges] = splitGroups(slab(new THREE.Shape(pts), 1, (ledge?.max[1] ?? 2.2) + 0.001, 0.006));
+    glass.caps.push(caps); glass.edges.push(edges);
+  }
 }
 
 // Pit side walls: the hull's lower edge torn, petals curling out and down.
@@ -991,10 +1239,12 @@ function addSoot(m, u, holes) {
 }
 
 /**
- * createHull(level, { materials, loadTexture, low }) → { root, update(dt), dispose() }.
+ * createHull(level, { materials, loadTexture, low, handoff }) → { root, update(dt), dispose(), handoff }.
+ * handoff: roles (e.g. 'furn', 'screen', 'wire', 'lamp', 'glass') not meshed here but returned as
+ * { parts, glass } for the lab kit to merge into its own meshes (fewer draw calls).
  * materials: the chamber's (deck, machine and seam maps are shared, not reloaded).
  */
-export function createHull(level, { materials: mats, loadTexture = defaultLoader(), low = false } = {}) {
+export function createHull(level, { materials: mats, loadTexture = defaultLoader(), low = false, calm = low, handoff = [] } = {}) {
   const root = new THREE.Group();
   root.name = 'hull';
   const textures = [];
@@ -1032,12 +1282,18 @@ export function createHull(level, { materials: mats, loadTexture = defaultLoader
     wire: std({ name: 'hull.wire', vertexColors: true, roughness: 0.55, metalness: 0.1 }),
     crack: new THREE.MeshBasicMaterial({ name: 'hull.crack', color: 0x020202, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
     glow: new THREE.MeshBasicMaterial({ name: 'hull.glow', vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
-    lamp: new THREE.MeshBasicMaterial({ name: 'hull.lamp', vertexColors: true, toneMapped: false }), // light panels, trim, booth glass
+    lamp: new THREE.MeshBasicMaterial({ name: 'hull.lamp', vertexColors: true, toneMapped: false }), // light panels, trim
+    flicker: new THREE.MeshBasicMaterial({ name: 'hull.flicker', vertexColors: true, toneMapped: false }), // the failing panel
+    alarm: new THREE.MeshBasicMaterial({ name: 'hull.alarm', color: 0xff2a14, toneMapped: false }), // TEST CONTROL's beacon
+    screen: new THREE.MeshBasicMaterial({ name: 'hull.screen', vertexColors: true, toneMapped: false }),
+    furn: std({ name: 'hull.furn', vertexColors: true, roughness: 0.55, metalness: 0.15 }),
     seam: mats.seam,
   };
   M.foil.normalScale.setScalar(2.5);
 
-  const { parts, glass } = hullParts(level, { low });
+  const all = hullParts(level, { low }), give = new Set(handoff);
+  const parts = all.parts.filter(([r]) => !give.has(r)), glass = give.has('glass') ? { caps: [] } : all.glass;
+  const out = { parts: all.parts.filter(([r]) => give.has(r)), glass: give.has('glass') ? all.glass : null };
   const geos = [];
   const merge = (list, tile) => {
     const flat = list.map((g) => {
@@ -1055,7 +1311,7 @@ export function createHull(level, { materials: mats, loadTexture = defaultLoader
   for (const [role, list] of Map.groupBy(parts, ([r]) => r)) {
     const mesh = new THREE.Mesh(merge(list.map(([, g]) => g), HULL_TILE[role] ?? 1), M[role]);
     mesh.name = `hull.${role}`;
-    mesh.castShadow = !['glow', 'crack', 'wire', 'foil', 'hazard', 'lamp'].includes(role);
+    mesh.castShadow = !['glow', 'crack', 'wire', 'foil', 'hazard', 'lamp', 'flicker', 'alarm', 'screen', 'deck', 'furn'].includes(role);
     mesh.receiveShadow = role !== 'glow';
     root.add(mesh);
   }
@@ -1079,15 +1335,27 @@ export function createHull(level, { materials: mats, loadTexture = defaultLoader
   pit.name = 'light.pitFire';
   pit.position.set(level.blast.position[0], -1.8, level.blast.position[2]);
   root.add(pit);
+  // TEST CONTROL's alarm: a red pulse in the torn room (smooth, under 1 Hz; calm: a slow glow)
+  const alarm = new THREE.PointLight(0xff2a14, 0, 11, 2);
+  alarm.name = 'light.ctrlAlarm';
+  alarm.position.set(CTRL.alarm[0] + 1.6, CTRL.alarm[1] - 1.2, CTRL.alarm[2]);
+  if (level.solids.some((s) => s.id === 'ctrl.floor')) root.add(alarm);
 
   let t = 0;
   return {
     root,
+    handoff: out,
     update(dt = 0) {
       t += dt;
       const f = 0.82 + 0.1 * Math.sin(t * 2.1) * Math.sin(t * 0.73 + 1) + 0.08 * Math.sin(t * 11.3) * Math.sin(t * 3.7);
       M.glow.color.setScalar(f);
       pit.intensity = 90 * f;
+      // failing panels: steady, then a short stutter of smooth dips (<= 3 a second)
+      M.flicker.color.setScalar(0.04 + 0.86 * flickerLevel(t, 1, calm));
+      // alarm: a smooth red pulse at 0.8 Hz, never fully dark
+      const a = calm ? 0.55 : 0.5 - 0.5 * Math.cos(t * TAU * 0.8);
+      M.alarm.color.setRGB(0.25 + 1.1 * a, 0.03 + 0.1 * a, 0.02);
+      alarm.intensity = 4 + 26 * a;
     },
     dispose() {
       for (const g of geos) g.dispose();
