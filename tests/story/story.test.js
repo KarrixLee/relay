@@ -3,15 +3,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {level} from '../../src/level.js';
 import {level as breach} from '../../src/level2.js';
+import {level as overload} from '../../src/level4.js';
 import {STORY, createStory} from '../../src/story.js';
 import {controls} from '../sim/rig.js';
 
 const host = id => level.hosts.find(h => h.id === id).center;
 
 test('every line has a unique, stable id and short text', () => {
-  const ids = Object.values(STORY).flatMap(d => [...d.lines, ...(d.crashLines ?? [])].map(l => l.id));
+  const ids = Object.values(STORY).flatMap(d => [...d.lines, ...(d.barks ?? []), ...(d.crashLines ?? [])].map(l => l.id));
   assert.equal(new Set(ids).size, ids.length);
-  for (const d of Object.values(STORY)) for (const l of [...d.lines, ...(d.crashLines ?? [])]) {
+  for (const d of Object.values(STORY)) for (const l of [...d.lines, ...(d.barks ?? []), ...(d.crashLines ?? [])]) {
     assert.ok(l.text.length <= 80, l.id);
     assert.doesNotMatch(l.text, /portal 2|aperture|glados|cake/i);
   }
@@ -86,4 +87,26 @@ test('Breach boarding replaces any queued tutorial advice with the descent line'
   s.won = true;
   for (let i = 0; i < 60; i++) story.update(s, {dt: 0.1}, null, true);
   assert.deepEqual(story.played, ['br.01.restore', 'br.08.done']);
+});
+
+test('Overload: the core escalates with each hit, cuts in on a hit, and mocks a death', () => {
+  const story = createStory(overload, {reduced: true});
+  const s = {lifts: {arrival: {phase: 'open'}}, boss: {phase: 'idle', hp: 3, scorch: 0}, won: false};
+  const run = (secs, events = []) => { story.update(s, {dt: 0.1, events}, null, true); for (let t = 0.1; t < secs; t += 0.1) story.update(s, {dt: 0.1}, null, true); };
+  run(30);
+  s.boss.phase = 'aim'; run(0.1);
+  assert.equal(story.played.at(-1), 'ov.03.start', 'the fight line cuts in');
+  run(8);
+  s.boss.phase = 'recharge'; run(8);
+  run(8, [{kind: 'shocked', by: 'boss'}]);
+  s.boss = {phase: 'hit', hp: 2}; run(0.1);
+  assert.equal(story.played.at(-1), 'ov.04.hit1', 'a hit interrupts whatever was playing');
+  run(8); s.boss.phase = 'aim'; run(8);
+  s.boss = {phase: 'hit', hp: 1}; run(8); s.boss.phase = 'aim'; run(8);
+  s.boss = {phase: 'dead', hp: 0}; run(12);
+  s.won = true; run(8);
+  for (const id of ['ov.01.arrive', 'ov.02.room', 'ov.b1.hint', 'ov.b4.died', 'ov.b2.file', 'ov.05.hit2', 'ov.b3.why', 'ov.06.dead', 'ov.07.rate', 'ov.08.star'])
+    assert.ok(story.played.includes(id), id + ' in ' + story.played.join());
+  const main = STORY[overload.id].lines.map(l => l.id), at = story.played.filter(id => main.includes(id)).map(id => main.indexOf(id));
+  assert.deepEqual(at, [...at].sort((a, b) => a - b), 'main lines in order');
 });

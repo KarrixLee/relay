@@ -4,6 +4,8 @@ export const PRESETS = {
   'relay-spillway': { hp: 170, lp: 7200, peak: 3, drive: 0, dropouts: 0, room: [1.7, 0.3, 0.25] },
   'relay-breach': { hp: 380, lp: 3300, peak: 7, drive: 3, dropouts: 0.45, room: [2.8, 0.36, 0.6] },
   'relay-lockdown': { hp: 480, lp: 2700, peak: 9, drive: 6, dropouts: 0.9, room: [2.1, 0.32, 0.5] },
+  // the core speaks for itself: fuller, louder, breaking up, in the big dome
+  'relay-overload': { hp: 140, lp: 5200, peak: 5, drive: 4, dropouts: 0.6, room: [3.6, 0.42, 0.4] },
 };
 
 // tanh-like soft clip; drive 0 is a straight line
