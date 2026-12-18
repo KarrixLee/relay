@@ -9,6 +9,8 @@ const DT = 1/120, EPS = 1e-7;
 const G = 15, JUMP = 5.4, RUN = 5, GROUND_ACCEL = 32, AIR_ACCEL = 4, LAND_SPEED = 2;
 // Free cube: Coulomb ground friction, restrained bounce above a threshold, light air drag.
 const FRICTION = 0.8, RESTITUTION = 0.2, BOUNCE_SPEED = 1, IMPACT_SPEED = 1, AIR_DRAG = 0.1, SETTLE_RATE = 8;
+// Walking into the free cube pushes it at up to PUSH m/s (a heavy crate: you slow to its pace).
+const PUSH = 1.6;
 // Held cube: spring-damper toward the hold point, a = w^2(target-x) - 2*zeta*w*v, clamped.
 const HOLD = { distance: 1.5, near: 0.6, omega: 2*Math.PI*5, zeta: 0.9, accel: 150, turn: 18, release: 6,
   trapDistance: 1, trapTime: 0.25, grace: 0.35 };
@@ -410,6 +412,10 @@ export function createSimulation(level, options={}) {
         // A body that hits a robot hard enough knocks it over; so does a robot landing or hitting hard.
         if(!isPlayer&&hit.box?.body?.def&&Math.abs(vn)>KNOCK.speed) knock(hit.box.body,b.velocity);
         if(free&&b.def&&(hit.axis==='y'?vn< -KNOCK.land||(vn<0&&Math.hypot(b.velocity.x,b.velocity.z)>KNOCK.slide):Math.abs(vn)>KNOCK.speed)) knock(b,b.velocity);
+        if(isPlayer&&hit.axis!=='y'&&hit.box?.body===cell&&cell.phase==='free'){
+          const push=clamp(vn,-PUSH,PUSH);
+          if(Math.abs(cell.velocity[hit.axis])<Math.abs(push)) cell.velocity[hit.axis]=push;
+        }
         b.velocity[hit.axis]=free&&Math.abs(vn)>BOUNCE_SPEED?-RESTITUTION*vn:0;
         step[hit.axis]=0;
       }else break;
