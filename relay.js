@@ -80,6 +80,8 @@ const CHAMBERS = [
   { level: overload, title: 'Overload', brief: 'Link the two walls as they pulse cyan. Throw a cell through the wall portal by the lit stripe when the core opens. Each launch wall takes five hits. Protect at least one.',
     done: 'Reactor offline. The evacuation lift is clear.', preview: {position:[3.8,2.7,6.6], target:[-1.8,4,0]},
     objective: ({boss, powered, player, held, dispenser, slots, cell}) => {
+      if(boss.collapsed) return 'The ceiling came down.';
+      if(boss.escape!=null) return 'The ceiling is coming down · reach the exit lift';
       if(powered) return 'Core offline. Reach the exit lift across the arena.';
       if(boss.failed) return 'All four launch walls are gone.';
       const station=overload.stations[boss.station];
@@ -367,7 +369,7 @@ function frame(now) {
     }
     if (state.boss?.failed) {
       failureTime += elapsed;
-      if (failureTime >= 1.2) pause();
+      if (failureTime >= (state.boss.collapsed ? .9 : 1.2)) pause(); // a crush pauses on its black
     }
     if (runOver(state)) { pause(); if (chamberDef.next) moveOn(story.crashLeft ? story.crashLeft * 1000 + 300 : 1800); }
   }

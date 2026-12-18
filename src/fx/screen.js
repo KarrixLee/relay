@@ -31,8 +31,10 @@ import { muzzleWorld } from '../tool.js';
 // `shocked` (shot down by a robot) is its own death, not the beam's burn-out: the last bolt knocks
 // you back and you go down sideways, the rim charged cold blue, the view greying into black
 // (no white flash, no picture collapse); reduced motion keeps the colours and the fade.
+// `crushed` (Overload's ceiling comes down on you): a hard slam to the floor under a heavy shake,
+// onto your side, and black; reduced motion keeps only the fade.
 
-export const DIE = 0.7, BURN = 1, SHOT = 0.9, HOLD = 0.15, FADE = 0.5;
+export const DIE = 0.7, BURN = 1, SHOT = 0.9, CRUSH = 0.8, HOLD = 0.15, FADE = 0.5;
 const FLASH_GAP = 0.34; // seconds between full-screen flashes: under 3 a second
 
 // paint on the lens: a soft tinted vignette with a few runs at the rim, no hard edges
@@ -153,11 +155,11 @@ export function createScreenEffects({ low = false, reducedMotion } = {}) {
   // electric state, re-rolled on each crackle tick
   const z = { gun: false, flick: 0.5, charge: 0, tick: 0, beat: 0, flash: 0, lastFlash: -9, kick: 0, tear: 0, torn: false, arcs: 0, flashes: 0,
     jx: 0, jy: 0, jp: 0, jr: 0, kx: 0, ky: 0 };
-  const dieTime = () => cause === 'burned' ? BURN : cause === 'shot' ? SHOT : DIE;
+  const dieTime = () => cause === 'burned' ? BURN : cause === 'shot' ? SHOT : cause === 'crushed' ? CRUSH : DIE;
 
   function start(event) {
     phase = 1; t = 0;
-    cause = event.kind === 'burned' ? 'burned' : event.kind === 'shocked' ? 'shot' : event.cause === 'water' ? 'water' : 'pit';
+    cause = event.kind === 'burned' ? 'burned' : event.kind === 'shocked' ? 'shot' : event.kind === 'crushed' ? 'crushed' : event.cause === 'water' ? 'water' : 'pit';
     z.tick = 0; // first convulsion frame at once
     const f = event.from;
     if (f) {
@@ -320,6 +322,10 @@ export function createScreenEffects({ low = false, reducedMotion } = {}) {
       } else if (cause === 'pit') { // free fall into space, tumbling forward and over
         drop = 4.9 * t * t; pitch = -1.15 * k * k; roll = 1.4 * k * k;
         amp = 0.004;
+      } else if (cause === 'crushed') { // slammed flat: down hard, onto your side, shaking
+        const c = smooth(0, 0.3, k);
+        drop = 1.3 * c; pitch = -0.45 * c; roll = 0.9 * c * c;
+        amp = 0.11 * Math.exp(-t / 0.12) + 0.008;
       } else if (cause === 'shot') { // the bolt knocks you back, a stagger, then down onto your side
         const hit = Math.exp(-t / 0.08), c = smooth(0.15, 0.85, k);
         drop = 1.25 * c * c; pitch = 0.35 * smooth(0, 0.25, k) - 0.15 * c; roll = -1.25 * c * c;
@@ -412,7 +418,7 @@ export function createScreenEffects({ low = false, reducedMotion } = {}) {
       const events = frame.events;
       if (events) for (let i = 0; i < events.length; i++) {
         const kind = events[i].kind;
-        if (kind === 'fall' || kind === 'burned' || kind === 'shocked') start(events[i]);
+        if (kind === 'fall' || kind === 'burned' || kind === 'shocked' || kind === 'crushed') start(events[i]);
         else if (kind === 'drenched') { const c = events[i].coat; coat[c] = Math.min(1, coat[c] + 0.2); }
         else if (kind === 'fieldPass' || kind === 'fieldCleared') { ion = 1; ionT = 0; ionDir = Math.random() < 0.5 ? -1 : 1; }
       }

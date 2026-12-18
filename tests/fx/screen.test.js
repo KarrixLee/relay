@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { createScreenEffects, DIE, BURN, SHOT, HOLD, FADE } from '../../src/fx/screen.js';
+import { createScreenEffects, DIE, BURN, SHOT, CRUSH, HOLD, FADE } from '../../src/fx/screen.js';
 
 const from = { position: [1, 2, 3], quaternion: [0, 0.38268, 0, 0.92388] };
 const fall = (cause = 'water') => ({ kind: 'fall', position: [0, 0.9, 0], from, cause });
@@ -183,4 +183,13 @@ test('passing an ion field: a violet vignette and a quick shake, both gone withi
   for (let i = 0; i < 90; i++) step();
   assert.equal(fx.stats().layers.ion, 0);
   assert.ok(camera.quaternion.angleTo(new THREE.Quaternion()) < 1e-6, 'camera settled');
+});
+
+test('crushed by the ceiling: the view slams down from the death pose and holds through the black', () => {
+  const { step, run, camera } = setup();
+  assert.equal(step([{ kind: 'crushed', position: [0, 0.9, 0], from }]).holding, true);
+  run(CRUSH * 0.5);
+  assert.ok(camera.position.y < from.position[1] - 0.8, `down to ${camera.position.y}`);
+  assert.ok(run(CRUSH * 0.5 + HOLD - 0.03).holding, 'black hold');
+  assert.equal(run(0.05).holding, false);
 });

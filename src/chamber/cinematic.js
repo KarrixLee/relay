@@ -617,6 +617,19 @@ function collapse(low,calm){
       return;
     }
   }
+  // Out of time: the last of the ceiling lands on the player, one piece right in front of the view.
+  function bury(player,forward){
+    for(const [kd,side,ahead,s,h] of [[kinds[1],0,1.3,2.4,3.2],[kinds[0],-1.1,.5,1.2,2.6],[kinds[2],.9,.2,1.4,3.6]]){
+      const it=kd.items[kd.next];kd.next=(kd.next+1)%kd.count;
+      it.alive=true;it.hits=0;it.s=s;
+      it.p.set(player.x+forward.x*ahead-forward.z*side,h,player.z+forward.z*ahead+forward.x*side);
+      it.v.set(0,-9,0);
+      it.axis.set(rnd()-.5,rnd()-.5,rnd()-.5).normalize();it.spin=2;
+      it.q.setFromAxisAngle(it.axis,rnd()*6.3);
+      it.rest.setFromAxisAngle(THREE.Object3D.DEFAULT_UP,rnd()*6.3);
+    }
+    quake=1.4;
+  }
   function reset(){
     for(const k of kinds){for(const it of k.items)it.alive=false;for(let i=0;i<k.count;i++)k.mesh.setMatrixAt(i,hidden);k.mesh.instanceMatrix.needsUpdate=true;}
     birth.fill(-99);g.attributes.birth.needsUpdate=true;
@@ -625,6 +638,7 @@ function collapse(low,calm){
   }
   reset();
   return {group,reset,
+    bury(player,camera){camera?.getWorldDirection(look);look.y=0;if(look.lengthSq()<1e-6)look.set(0,0,-1);bury(player,look.normalize());},
     get shake(){return calm?0:Math.min(1.4,quake+rumble);},
     jolt(v){quake=Math.min(1.4,quake+v);},
     // escape: seconds left (null until the escape starts); age: seconds since it started; player: Vector3
@@ -716,7 +730,7 @@ export function createCinematic(root,m,{low=false,calm=false}={}){
   const warn=new THREE.Color(1,.2,.13);
   const red=new THREE.Color(0xff2a14), dim=new THREE.Color(0x6a2620);
   const sunBase=sunLight.intensity;
-  let time=0, age=-1, escAt=-1;
+  let time=0, age=-1, escAt=-1, buried=false;
   function reset(){
     age=-1;
     glassMat.uniforms.shatter.value=0;
@@ -734,6 +748,7 @@ export function createCinematic(root,m,{low=false,calm=false}={}){
     lamps.update(time,0,calm,0);
     fall.reset();
     escAt=-1;
+    buried=false;
   }
   return {
     // events: frame events (bossHit with hp 0 starts the finale); dt: game time.
@@ -777,6 +792,7 @@ export function createCinematic(root,m,{low=false,calm=false}={}){
       if(guide)guide.color.copy(guideColor).lerp(red,alarm).multiplyScalar(.35+.65*throb);
       domeLamps?.color.setRGB(1,1,1).lerp(warn,alarm).multiplyScalar(.5+.5*throb);
       if(snapshot.player?.position)player.fromArray(snapshot.player.position);
+      if(snapshot.boss.collapsed&&!buried){buried=true;fall.bury(player,cam);}
       fall.update(escape,since,snapshot.player?.position?player:null,cam,won,dt,realDt,pulse*alarm);
       sunLight.intensity=sunBase*(1-.7*alarm);
       shaft.material.uniforms.power.value=1+alarm*.6;

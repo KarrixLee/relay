@@ -1001,11 +1001,15 @@ export function createSimulation(level, options={}) {
     // Check the unheld projectile before the dispenser advances. A hit can
     // cancel the shield and the next cell follows the normal replacement cycle.
     if(boss&&!died){
-      const killed=boss.step(DT,player.p,dims,solids);
+      const killed=boss.step(DT,player.p,dims,solids,won);
       checkLasers();
       // Let the last wall collapse in view. A simultaneous death would
       // otherwise leave the respawn blackout frozen behind the retry menu.
-      if(boss.failed) return snapshot();
+      if(boss.failed){
+        // Out of time: the ceiling comes down on the player (the screen plays it; there is no respawn).
+        if(boss.collapsed){if(held) release();event('crushed','player',player.p,{from:lastSight()});}
+        return snapshot();
+      }
       if(killed){
         if(held) release();
         const from=lastSight();

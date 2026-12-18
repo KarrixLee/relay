@@ -4,10 +4,13 @@ import { Vector3 } from 'three';
 // sideways. The same clipped ray drives the rendered beam and player damage.
 // Contact scorches: the player slows (up to SCORCH.slow) and recovers over SCORCH.fade s.
 export const SCORCH = { slow: .55, fade: 1.1 };
+// Once the core dies the room comes down: ESCAPE_DELAY s later (its explosion, then a quiet beat)
+// the alarm starts, and the player has ESCAPE s to reach the exit lift or the chamber fails.
+export const ESCAPE = 10, ESCAPE_DELAY = 8;
 export function createBoss({ center, radius, activateZ, strikeRadius, sequence }, { event, segmentBox, breakCover, stations, supplies }) {
   const origin = new Vector3(...center), lock = new Vector3(), end = new Vector3();
   const ray = new Vector3(), up = new Vector3(0, 1, 0);
-  let hp, phase, time, shock, grace, scorch = 0;
+  let hp, phase, time, shock, grace, scorch = 0, escape = ESCAPE, collapsed = false;
   const strikes = [];
   let discharge, firing;
   const durability = stations?.map(() => 5) ?? [];
@@ -101,7 +104,8 @@ export function createBoss({ center, radius, activateZ, strikeRadius, sequence }
     durability.fill(5);
     struck.clear();
     targetSupply = null;
-    failed = false;
+    failed = collapsed = false;
+    escape = ESCAPE;
     flightEnd = 0;
     hp = 3;
     phase = 'idle';
@@ -115,7 +119,8 @@ export function createBoss({ center, radius, activateZ, strikeRadius, sequence }
     if (hp && phase !== 'idle') transition('idle');
   }
   const locked = () => phase === 'fire' || (phase === 'aim' && time >= duration() - .8);
-  function step(dt, player, half, solids) {
+  // safe: the player has reached the exit, which stops the escape clock.
+  function step(dt, player, half, solids, safe) {
     discharge = null;
     firing = false;
     grace = Math.max(0, grace - dt);
@@ -125,6 +130,11 @@ export function createBoss({ center, radius, activateZ, strikeRadius, sequence }
       transition(phase === 'aim' ? 'fire' : phase === 'fire' ? 'recharge' : 'aim');
     }
     scorch = Math.max(0, scorch - dt / SCORCH.fade);
+    if (!hp) {
+      shock = Math.max(0, shock - dt * 1.5);
+      if (!safe && !failed && time >= ESCAPE_DELAY && (escape -= dt) <= 0) { escape = 0; failed = collapsed = true; }
+      return false;
+    }
     if (updateStrikes(player, half, solids)) return 'strike';
     let contact = false;
     if (phase === 'aim' || phase === 'fire') {
@@ -190,11 +200,12 @@ export function createBoss({ center, radius, activateZ, strikeRadius, sequence }
   return {
     reset, recover, step, launch, impact, laserHits, damagePanel,
     get failed() { return failed; },
+    get collapsed() { return collapsed; },
     get shock() { return shock; },
     slow: () => 1 - SCORCH.slow * scorch,
     get station() { return station(); },
     get dead() { return hp === 0; },
-    view: () => ({phase, hp, scorch, targetSupply, failed, durability: durability.slice(), station: station(), feed: feed(),
+    view: () => ({phase, hp, scorch, targetSupply, failed, collapsed, escape: hp || time < ESCAPE_DELAY ? null : escape, durability: durability.slice(), station: station(), feed: feed(),
       strikes: strikes.filter(s => s.remaining > -.24).map(({x,y,z,radius,remaining}) => ({x,y,z,radius,remaining})),
       outlet: sequence?.[3-hp], target: end.toArray(), locked: locked(), progress: phase === 'recharge' ? Math.min(1,time / rechargeTime()) : hp ? time / duration() : 1}),
   };

@@ -29,8 +29,9 @@ export function createHUD(chamber = SPILLWAY) {
       if (active && !won) return;
       if (snapshot.boss?.failed) {
         show(phase, 'Chamber failed');
-        show(title, 'Walls destroyed');
-        show(brief, 'All four launch walls are gone. Draw the beam away from them on your next run.');
+        const collapsed = snapshot.boss.collapsed;
+        show(title, collapsed ? 'Buried' : 'Walls destroyed');
+        show(brief, collapsed ? 'The core room came down on you. Once the core dies, run for the exit lift: you have ten seconds.' : 'All four launch walls are gone. Draw the beam away from them on your next run.');
         show(action, 'Click or press R to retry');
         return;
       }
