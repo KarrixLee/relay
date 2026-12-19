@@ -3,7 +3,7 @@
 // Keys marked `reload` are read once while the chamber is built, so changing one reloads the page.
 
 const KEY = 'relay.settings';
-export const DEFAULTS = { sensitivity: 1, invertY: false, fov: 70, preset: 'high', scale: 1.5, shadows: true, lowEffects: false, reduceMotion: false, showFps: false };
+export const DEFAULTS = { sensitivity: 1, padSensitivity: 1, vibration: true, invertY: false, fov: 70, preset: 'high', scale: 1.5, shadows: true, lowEffects: false, reduceMotion: false, showFps: false };
 export const PRESETS = {
   low: { scale: 0.75, shadows: false, lowEffects: true },
   medium: { scale: 1, shadows: true, lowEffects: false },
@@ -65,6 +65,8 @@ const CSS = `
 const ROWS = [
   ['Controls'],
   ['sensitivity', 'Look sensitivity', 'How fast the camera turns with the mouse', { min: 0.2, max: 3, step: 0.05, fmt: (v) => `${v.toFixed(2)}×` }],
+  ['padSensitivity', 'Controller look speed', 'How fast the right stick turns you', { min: 0.3, max: 2.5, step: 0.05, fmt: (v) => `${v.toFixed(2)}×` }],
+  ['vibration', 'Controller vibration'],
   ['invertY', 'Invert look up / down'],
   ['fov', 'Field of view', null, { min: 60, max: 100, step: 1, fmt: (v) => `${v}°` }],
   ['Graphics'],

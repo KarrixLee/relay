@@ -28,7 +28,7 @@ NASA imagery is not under copyright in the United States (NASA media guidelines)
 | `models/modularAirductRectangular01/…glb`, nodes `single_01`, `bend_01` | 2.6 MB | Tumbling torn-out duct (Poly Haven "Modular Airduct Rectangular 01", James Ray Cock, CC0) |
 | `materials/metalPlates004/` base colour, normal, roughness | 1.2 MB | Exterior hull, keel truss, station module, torn plate (ambientCG "Metal Plates 004", CC0) |
 
-Their credit lines are already in `game/credits.txt` and `docs/asset-ledger.md`.
+Their credit lines are already in `game/CREDITS.md` and `docs/asset-ledger.md`.
 
 Download for this module: 2.8 MB of its own, plus 5.9 MB of the shared kits and plate maps (cached when another module already loaded them). 8.7 MB in all.
 

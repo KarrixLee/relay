@@ -130,7 +130,7 @@ export function createSfx(level, { base = 'assets/relay/sfx/' } = {}) {
   const bufs = new Map(), last = new Map(), live = new Map(), mono = new Map();
   let paused = true, stride = 0, wasGrounded = true;
   const wake = () => { if (ctx.state === 'suspended') ctx.resume(); };
-  for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, wake, { capture: true });
+  for (const ev of ['pointerdown', 'keydown', 'relay:wake']) addEventListener(ev, wake, { capture: true });
   fetch(`${base}manifest.json`).then((r) => r.json()).then((ids) => Promise.all(ids.map((id) =>
     fetch(`${base}${id}.mp3`).then((r) => r.arrayBuffer()).then((a) => ctx.decodeAudioData(a)).then((b) => bufs.set(id, b)).catch(() => {})))).catch(() => {});
 
@@ -142,6 +142,7 @@ export function createSfx(level, { base = 'assets/relay/sfx/' } = {}) {
     const b = e.target.closest?.(BTN);
     if (b && !b.contains(e.relatedTarget)) play('ui_click', null, 1.5, 0.35, ui);
   }, { capture: true });
+  addEventListener('relay:focus', () => play('ui_click', null, 1.5, 0.35, ui)); // the same tick, moving with a controller
   function play(id, at, rate = 1, gain = 1, bus = out, when = 0) {
     const buf = bufs.get(id), now = ctx.currentTime;
     if (!buf || (paused && bus === out) || (!when && now - (last.get(id) ?? -1) < (id === 'gel_splash' ? 1.2 : 0.06))) return; // the same sound twice in a frame is one sound

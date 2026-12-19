@@ -38,6 +38,9 @@ import { createMusic } from './src/audio/music.js';
 import { createSfx } from './src/audio/sfx.js';
 import { createStory } from './src/story.js';
 import { zoneAt } from './src/level.js';
+import { createCredits } from './src/credits.js';
+import { createPad, menuStep, padWords } from './src/pad.js';
+import { createHaptics, rumbleFor, steadyRumble } from './src/haptics.js';
 import { loadSettings, createSettingsPanel, createFpsMeter, installReducedMotion } from './src/settings.js';
 
 // One chamber per page: ?chamber=2 loads Breach. Moving on reloads the page behind the loading
@@ -130,6 +133,7 @@ DefaultLoadingManager.onProgress = (url, done, total) => { if (!loaded) setLoad(
 const renderer = new WebGLRenderer({ antialias: true });
 // Player settings (src/settings.js). Low-detail effects and reduced motion are read while the chamber is built.
 const settings = loadSettings();
+let padMode = false; // the device used last decides the prompts
 installReducedMotion(settings);
 const motionPreference = matchMedia('(prefers-reduced-motion: reduce)');
 const low = new URLSearchParams(location.search).has('lowq') || settings.lowEffects;
@@ -167,7 +171,7 @@ for (const part of [dispenser, lifts, signage]) if (part.group) scene.add(part.g
 const updateAccents = isSpillway ? addAccents(chamber, level) : () => {};
 const sim = createSimulation(level, { arrival: hasLifts });
 const views = createViews(renderer, scene, camera, { low });
-const hud = createHUD(chamberDef);
+const hud = createHUD(chamberDef, (text) => (padMode ? padWords(text) : text));
 const bossHud = level.boss && createBossHud(level);
 const voice = createVoice(level); // the Concierge through the intercom (src/audio/voice.js)
 const sfx = createSfx(level); // ElevenLabs effects on the sim's events, placed where they happen
@@ -203,12 +207,19 @@ const settingsPanel = createSettingsPanel(settings, { onChange(key) {
   if (key === 'fov') { camera.fov = settings.fov; camera.updateProjectionMatrix(); }
   else if (key === 'scale') resize();
   else if (key === 'shadows') { renderer.shadowMap.enabled = settings.shadows; scene.traverse((o) => { for (const m of [o.material].flat()) if (m) m.needsUpdate = true; }); }
+  else if (key === 'vibration') { if (settings.vibration) { haptics.add([0.5, 0.5, 150], performance.now()); haptics.update(gamepad, performance.now()); } else haptics.stop(gamepad); }
   else if (key === 'showFps') fps.set(settings.showFps);
 } });
-document.getElementById('settingsOpen')?.addEventListener('click', () => { pause(); settingsPanel.open(); });
+const credits = createCredits();
+document.getElementById('settingsOpen').addEventListener('click', () => { pause(); settingsPanel.open(); });
+document.getElementById('credits').addEventListener('click', () => { pause(); credits.open(); });
+document.getElementById('restart').addEventListener('click', () => { reset(); start(); });
+document.getElementById('action').addEventListener('click', () => primary());
+const dialog = () => [settingsPanel, credits].find((d) => d.isOpen());
 
 let preview = true, active = false, dragMode = false, dragging = false;
 let dx = 0, dy = 0, lastTime = 0, accumulator = 0;
+let walk = [0, 0], turnX = 0, turnY = 0; // the controller's sticks: walking, and radians to turn
 const keys = new Set(), presses = [];
 // Every simulation event of every tick since the last rendered frame, delivered once.
 const frameEvents = [];
@@ -223,7 +234,7 @@ function notify(text, ms = 1500) {
 function clearInput() {
   keys.clear();
   presses.length = 0;
-  dx = dy = accumulator = 0;
+  dx = dy = turnX = turnY = accumulator = 0;
   dragging = false;
 }
 // A finished run fades to black and loads the next chamber; that page fades back in from black.
@@ -247,6 +258,7 @@ function pause() {
   voice.pause(true);
   music.pause(true);
   sfx.pause(true);
+  haptics.stop(gamepad);
   clearInput();
   if (document.pointerLockElement === canvas) document.exitPointerLock();
 }
@@ -264,6 +276,10 @@ function start() {
   music.pause(false);
   sfx.pause(false);
   dragMode = false;
+  if (padMode) return; // a controller never needs the mouse
+  lockPointer();
+}
+function lockPointer() {
   if (!canvas.requestPointerLock) return dragFallback();
   try { canvas.requestPointerLock()?.catch(dragFallback); }
   catch { dragFallback(); }
@@ -276,15 +292,19 @@ document.addEventListener('pointerlockchange', () => {
 window.addEventListener('blur', pause);
 document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
 canvas.addEventListener('contextmenu', e => e.preventDefault());
+// The main button of the title, pause and end screens: enter, resume, retry or go on.
+function primary() {
+  if (state.boss?.failed) reset();
+  if (runOver(state)) {
+    if (chamberDef.next) return void moveOn(0);
+    reset();
+  }
+  start();
+}
 canvas.addEventListener('mousedown', e => {
-  if (!active) {
-    if (state.boss?.failed) reset();
-    if (runOver(state)) {
-      if (chamberDef.next) return void moveOn(0);
-      reset();
-    }
-    start();
-  } else if (dragMode) dragging = true;
+  if (!active) primary();
+  else if (dragMode) dragging = true;
+  else if (document.pointerLockElement !== canvas) lockPointer(); // back to the mouse after a controller
   else if (e.button === 0 || e.button === 2) presses.push(e.button ? 'KeyF' : 'KeyQ');
 });
 window.addEventListener('mouseup', () => { dragging = false; });
@@ -294,8 +314,58 @@ window.addEventListener('mousemove', e => {
     dy += e.movementY;
   }
 });
+// ---------- controller (src/pad.js, src/haptics.js) ----------
+const readPad = createPad(), haptics = createHaptics();
+let gamepad = null;
+function setDevice(isPad) {
+  if (padMode === isPad) return;
+  padMode = isPad;
+  document.body.classList.toggle('pad', isPad);
+}
+for (const ev of ['keydown', 'mousedown']) window.addEventListener(ev, () => setDevice(false), { capture: true });
+const menuItems = () => [...(document.querySelector('#settings.on, #creditsPanel.on') ?? document.getElementById('hud'))
+  .querySelectorAll('button,a,input')].filter((el) => el.offsetParent !== null && !el.disabled);
+function controller(now, elapsed) {
+  if (!document.hasFocus()) return void (walk = [0, 0]);
+  const pad = readPad(navigator.getGamepads?.(), now);
+  gamepad = pad.pad;
+  walk = pad.move;
+  if (pad.used) {
+    if (!padMode && !active) document.getElementById('action').focus();
+    setDevice(true);
+  }
+  if (pad.play.length || pad.menu.length) dispatchEvent(new Event('relay:wake')); // a press may start the sound
+  if (active) {
+    if (pad.menu.includes('pause')) return pause();
+    turnX += pad.look[0] * elapsed * settings.padSensitivity;
+    turnY += pad.look[1] * elapsed * settings.padSensitivity * (settings.invertY ? -1 : 1);
+    presses.push(...pad.play);
+    return;
+  }
+  if (!loaded || leaving) return;
+  const open = dialog();
+  for (const step of pad.menu) {
+    if (step === 'back' || step === 'pause') { if (open) open.dismiss(); else if (!preview) primary(); return focusMenu(); }
+    if (step === 'pick') {
+      const el = menuItems().includes(document.activeElement) ? document.activeElement : document.getElementById('action');
+      el.click();
+      if (active && !navigator.userActivation?.hasBeenActive) notify('No sound? Click or press any key once', 5000); // browsers may not count a controller press
+      return void (!active && focusMenu());
+    }
+    if (open === credits && (step === 'up' || step === 'down')) { credits.scroll(step === 'up' ? -140 : 140); continue; }
+    const next = menuStep(menuItems(), document.activeElement, step);
+    if (next && next !== document.activeElement) { next.focus(); next.scrollIntoView({ block: 'nearest' }); dispatchEvent(new Event('relay:focus')); }
+  }
+}
+// Opening or closing a panel, or pausing, puts the highlight on the first control there.
+function focusMenu() {
+  const items = menuItems();
+  if (padMode && !items.includes(document.activeElement)) (items.find((el) => el.id === 'action') ?? items[0])?.focus();
+}
 window.addEventListener('keydown', e => {
-  if (settingsPanel.isOpen()) { if (e.code === 'Escape') settingsPanel.dismiss(); return; }
+  const open = dialog();
+  if (open) { if (e.code === 'Escape') open.dismiss(); return; }
+  if (!active && document.activeElement?.matches('button,a') && (e.code === 'Enter' || e.code === 'Space')) return; // the button takes it
   if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.code === 'Escape') return pause();
   if (e.code === 'KeyR') {
@@ -344,15 +414,15 @@ const feedback = {
 function advance() {
   const edge = presses.shift();
   sim.step({
-    moveX: Number(keys.has('KeyD')) - Number(keys.has('KeyA')),
-    moveZ: Number(keys.has('KeyW')) - Number(keys.has('KeyS')),
-    yawDelta: -dx * 0.002 * settings.sensitivity, pitchDelta: -dy * 0.002 * settings.sensitivity * (settings.invertY ? -1 : 1),
+    moveX: Number(keys.has('KeyD')) - Number(keys.has('KeyA')) + walk[0],
+    moveZ: Number(keys.has('KeyW')) - Number(keys.has('KeyS')) + walk[1],
+    yawDelta: turnX - dx * 0.002 * settings.sensitivity, pitchDelta: turnY - dy * 0.002 * settings.sensitivity * (settings.invertY ? -1 : 1),
     usePressed: edge === 'KeyE', jumpPressed: edge === 'Space',
     fireSlot: edge === 'KeyQ' ? 0 : edge === 'KeyF' ? 1 : null,
     closePressed: edge === 'KeyC',
     resetPressed: false,
   });
-  dx = dy = 0;
+  dx = dy = turnX = turnY = 0;
   state = sim.snapshot();
   for (const event of state.events) {
     frameEvents.push(event);
@@ -377,6 +447,8 @@ function frame(now) {
   renderer.info.reset();
   const elapsed = Math.max(0, Math.min((now - lastTime) / 1000, 12 * dt));
   lastTime = now;
+  const playing = active;
+  controller(now, elapsed);
   // A death plays in slow motion (DEATH_SLOW of real time): the fall, the world around it, the black.
   const gameDt = (active && level.boss ? impact.advance(elapsed, motionPreference.matches) : elapsed) * (dying ? DEATH_SLOW : 1);
   if (active) {
@@ -456,12 +528,17 @@ function frame(now) {
   paint.update(state, frameInfo);
   views.render(state, frameInfo);
   if (active) tool.render(state, frameInfo, active);
+  if (active && gamepad && padMode && settings.vibration) {
+    for (const e of frameEvents) haptics.add(rumbleFor(e, state.eye.position), now);
+    haptics.update(gamepad, now, steadyRumble(state, { kick: frameInfo.kick, crash: story.crashing }));
+  }
   frameEvents.length = 0;
   // Riding locks the controls: say why, and hold the completion screen until the cab has gone.
   const over = runOver(state), riding = state.lifts.arrival.phase === 'arriving' || (state.won && !over);
   const hint = state.lifts.arrival.phase === 'arriving' ? 'Lift arriving' : riding ? 'Transfer complete · descending' : '';
   const shown = state.won && !over ? Object.assign(hudView, state, NOT_WON) : state;
   hud.update(shown, active, hint || (now < until ? message : ''));
+  if (playing && !active) focusMenu(); // paused, failed or finished: the menu is up now, its main button lit
   if (bossHud) bossHud(state,camera,active);
   fps.tick(now);
   requestAnimationFrame(frame);

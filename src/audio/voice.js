@@ -86,7 +86,7 @@ export function createVoice(level, { base = 'assets/relay/voice/', preset } = {}
   const clips = new Map();
   // browsers start audio suspended until a gesture; the click that starts the game is one
   const wake = () => { if (ctx.state === 'suspended' && !paused) ctx.resume(); };
-  for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, wake, { capture: true });
+  for (const ev of ['pointerdown', 'keydown', 'relay:wake']) addEventListener(ev, wake, { capture: true });
 
   // the intercom: highpass → lowpass → presence peak → drive → dropout gate → the speaker (panned)
   // and a send into the room (reverb, everywhere)

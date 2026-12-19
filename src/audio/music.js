@@ -24,7 +24,7 @@ export function createMusic(level, { base = 'assets/relay/music/', voice, sfx } 
   out.connect(ctx.destination);
   let paused = true, name, deck = null; // held until the game starts (a click, so the browser lets it play)
   const wake = () => { if (ctx.state === 'suspended' && !paused) ctx.resume(); };
-  for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, wake, { capture: true });
+  for (const ev of ['pointerdown', 'keydown', 'relay:wake']) addEventListener(ev, wake, { capture: true });
 
   function play(next) {
     const t = ctx.currentTime;

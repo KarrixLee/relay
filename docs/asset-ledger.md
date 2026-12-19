@@ -2,13 +2,13 @@
 
 Owner: environment art. Reviewer: Codex (lead). Status: Integrated in the first playable build.
 
-Relay retains its original puzzle, chamber layout, UI and markings. The local build now integrates six user-supplied Sketchfab GLBs. See [model sources](model-sources.json) for original filenames, SHA-256 checksums, embedded credits and byte counts. [Game credits](../game/credits.txt) include both the supplied Animase collection attribution and each file's own metadata. The gun lists Sam54123 and the weighted cube lists Kostr under CC BY, the door lists 7093 under Sketchfab Standard, and the other three list David & 3D under CC BY-NC. Keep this build local pending rights review.
+Relay retains its original puzzle, chamber layout, UI and markings. The local build now integrates six user-supplied Sketchfab GLBs. See [model sources](model-sources.json) for original filenames, SHA-256 checksums, embedded credits and byte counts. [Game credits](../game/CREDITS.md) include both the supplied Animase collection attribution and each file's own metadata. The gun lists Sam54123 and the weighted cube lists Kostr under CC BY, the door lists 7093 under Sketchfab Standard, and the other three list David & 3D under CC BY-NC. Keep this build local pending rights review.
 
 The six imports in `game/assets/relay/imports/` total 8.72 MB. The gun and door use embedded WebP textures capped at 2048 and 1536 pixels respectively. Geometry and skinning were retained. No source included animation clips. Runtime code drives the moving parts. The cracked concrete around the service bay and trench comes from [Poly Haven](https://polyhaven.com/a/cracked_concrete_wall) through Patch.
 
 ## Sourced assets from Patch
 
-All found through `pch assets search` and added with `pch assets add` into a scratch folder. Only the maps we use were copied into `game/assets/relay/`. Every file is CC0-1.0. Credit lines are verbatim from `pch assets view`. These credit lines are included in `game/credits.txt`.
+All found through `pch assets search` and added with `pch assets add` into a scratch folder. Only the maps we use were copied into `game/assets/relay/`. Every file is CC0-1.0. Credit lines are verbatim from `pch assets view`. These credit lines are included in `game/CREDITS.md`.
 
 ### Materials · `game/assets/relay/materials/` (15 MB, 1K JPEG, OpenGL normals)
 

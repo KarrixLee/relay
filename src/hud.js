@@ -5,13 +5,15 @@ const SPILLWAY = {
     : slots[0] && slots[1] ? 'Carry the cell to the pressure pad.'
     : 'Fire both portals at white panels.',
 };
-export function createHUD(chamber = SPILLWAY) {
+// words(text) rewrites prompts for the device in use (src/pad.js).
+export function createHUD(chamber = SPILLWAY, words = (text) => text) {
   const get = id => document.getElementById(id);
   const hud = get('hud'), lamps = hud.querySelectorAll('#aim path');
   const phase = get('phase'), title = get('title'), brief = get('brief');
   const action = get('action'), goal = get('goal'), notice = get('notice');
   const initialBrief = brief.textContent;
-  const show = (node, value) => {
+  const show = (node, text) => {
+    const value = words(text);
     if (node.textContent !== value) node.textContent = value;
   };
   let entered = false;
@@ -20,6 +22,7 @@ export function createHUD(chamber = SPILLWAY) {
       const { slots, held, powered, won } = snapshot;
       entered ||= active;
       hud.classList.toggle('running', active && !won);
+      hud.classList.toggle('entered', entered);
       hud.classList.toggle('done', !!won);
       hud.classList.toggle('failed', !active && !!snapshot.boss?.failed);
       lamps.forEach((lamp, i) => lamp.classList.toggle('on', !!slots[i]));
