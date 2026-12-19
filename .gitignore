@@ -1,3 +1,5 @@
 node_modules/
 .DS_Store
 game/main.js
+# Local secrets written by `elevenlabs onboard`
+/.env
