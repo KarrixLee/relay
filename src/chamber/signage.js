@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createGlassMaterial, GLASS_RENDER_ORDER } from './glass.js';
+import { shatterLayout, drawDamage, shardGeometry, debrisGeometry } from './shatter.js';
 import { level as spillway, zoneAt } from '../level.js';
 import { level as lockdown } from '../level3.js';
 
@@ -512,6 +513,10 @@ uniform vec4 uInset, uTick; // metres x, y, w, h
 uniform vec2 uFace, uPitch; // face size; LED pitch (objective, ticker)
 uniform vec3 uTeal, uAmber;
 varying vec2 vUv;
+#ifdef BROKEN
+uniform sampler2D uDmg; // shatter.js drawDamage: R crack seams, G shard id, B ink / cavity
+uniform vec2 uHit; // impact, face metres
+#endif
 ${COMMON}
 float on(float d, float w) { return step(d, w); }
 
@@ -679,8 +684,12 @@ vec3 distantScreen(vec2 p) {
     lit = texelFetch(uLed, ivec2(int(cell.x), int(128.0 + obj * 8.0 + cell.y)), 0).r;
   return vec3(0.009, 0.016, 0.019) + uTeal * lit * 1.7;
 }
-void main() {
-  vec2 uv = vUv, p = vec2(uv.x, 1.0 - uv.y) * uFace;
+#ifdef BROKEN
+float vnoise(vec2 x) { vec2 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y); }
+#endif
+vec3 face(vec2 uv) {
+  vec2 p = vec2(uv.x, 1.0 - uv.y) * uFace;
   vec3 film = texture2D(uMap, vec2(uv.x * uFaceU, uv.y)).rgb;
   float bl = backlit(uv) * uBright;
   // rolling dark band of a failing tube, sweeping down once per roll burst
@@ -696,22 +705,63 @@ void main() {
     col = mix(col, led, mi);
   }
   if (mt > 0.0) col = mix(col, screen(p, true), mt);
-#ifdef BROKEN
-  // Struck low on the screen: a dead patch of LEDs round the impact, one dead column, the bottom
-  // tube gone dim, and the cover glass starred with radial and ring cracks (face metres, y down).
-  vec2 d = p - vec2(1.5, 2.12);
-  float r = length(d), a = atan(d.y, d.x) + 0.22 * sin(r * 11.0 + atan(d.y, d.x) * 3.0);
-  float dead = 1.0 - smoothstep(0.24, 0.44, r + 0.12 * hash(floor(p * 44.0)));
-  dead = max(dead, mi * step(abs(p.x - 0.78), 0.025));
-  col *= 1.0 - 0.94 * dead;
-  col *= mix(0.45, 1.0, smoothstep(2.95, 2.3, p.y));
-  float id = floor(a / 6.2832 * 11.0 + 0.5), arm = abs(a - id * 6.2832 / 11.0) * r;
-  float crack = (1.0 - smoothstep(0.0015, 0.0045, arm)) * step(r, 0.3 + 1.2 * hash(vec2(id, 4.0)));
-  crack = max(crack, (1.0 - smoothstep(0.0015, 0.0045, abs(r - 0.11))) * step(0.35, hash(vec2(floor(a * 1.6), 9.0))));
-  crack = max(crack, (1.0 - smoothstep(0.0015, 0.0045, abs(r - 0.27 - 0.02 * sin(a * 5.0)))) * step(0.55, hash(vec2(floor(a * 2.1), 2.0))));
-  crack *= step(0.025, r);
-  col = mix(col, vec3(0.5, 0.56, 0.6) * (0.4 + 0.6 * uBright), crack * 0.85); // fractured glass catches the light
-  col *= mix(0.15, 1.0, smoothstep(0.02, 0.05, r)); // the hole
+  return col;
+}
+void main() {
+#ifndef BROKEN
+  vec3 col = face(vUv);
+#else
+  vec2 uv = vUv, p0 = vec2(uv.x, 1.0 - uv.y) * uFace;
+  vec4 dm = texture2D(uDmg, vUv);
+  float hitR = length(p0 - uHit), near = 1.0 - smoothstep(0.08, 0.7, hitR), shard = step(0.02, dm.g);
+  float ragged = hitR + 0.3 * vnoise(p0 * 3.5) + 0.08 * vnoise(p0 * 14.0) - 0.15;
+  float zone = 1.0 - smoothstep(0.35, 0.9, ragged); // the failing part of the panel round the strike
+  // each shard of the starred cover glass sits at its own angle: the image behind it jumps across every crack
+  vec2 jump = vec2(hash(vec2(dm.g * 97.0, 1.0)), hash(vec2(dm.g * 97.0, 2.0))) - 0.5;
+  uv += jump * vec2(0.034, -0.024) * near * shard / uFace;
+  // the damaged panel tears: bands of the image slip sideways, re-rolled 3 times a second
+  float tick = floor(uTime * 3.0), band = floor(p0.y / 0.035);
+  float slip = (hash(vec2(band, tick)) - 0.5) * step(0.5, hash(vec2(band + 7.0, tick)));
+  float burst = max(uGlitch.y, uGlitch.z); // the whole board joins in during a scheduled burst
+  uv.x += slip * (0.16 * zone + 0.06 * burst) / uFace.x;
+  // chroma split: red and blue torn apart, widest in the damaged zone and in bursts
+  // (the red ghost takes the left copy's brightness, so even teal text throws a red fringe)
+  float ca = (0.024 + 0.04 * abs(slip)) * zone + 0.03 * burst;
+  vec3 col = face(uv);
+  if (ca > 0.0005) {
+    vec3 l = face(uv + vec2(ca / uFace.x, 0.0)), r = face(uv - vec2(ca / uFace.x, 0.004 * zone / uFace.y));
+    col = vec3(max(l.r, dot(l, vec3(0.2, 0.5, 0.3)) * 0.9), col.g, max(r.b, dot(r, vec3(0.3, 0.5, 0.2)) * 0.6));
+  }
+  // the backlight behind the strike is dead: dark round it, ragged at the edge
+  float lit = smoothstep(0.15, 1.3, ragged);
+  col *= lit * lit * lit * lit; // AgX lifts the darks: it has to go nearly black to read as dead
+  // dead LEDs: one dead column, one stuck magenta, the bottom tube gone dim
+  float mi0 = inRect(p0, uInset);
+  col *= 1.0 - 0.9 * mi0 * step(abs(p0.x - 0.78), 0.012);
+  col = mix(col, vec3(0.75, 0.04, 0.62) * (0.3 + 0.7 * uBright), mi0 * step(abs(p0.x - 1.86), 0.008) * 0.9);
+  col *= mix(0.45, 1.0, smoothstep(2.95, 2.3, p0.y));
+  // corrupt blocks in the failing zone: stuck teal, magenta, green cells, re-rolled 3 times a second
+  vec2 blk = floor(p0 / vec2(0.07, 0.035));
+  float bad = step(0.88, hash(blk + tick * 1.7)) * zone;
+  col = mix(col, (0.5 + 0.5 * cos(6.2832 * (hash(blk + 3.1 + tick) + vec3(0.0, 0.33, 0.67)))) * 0.55 * (0.4 + 0.6 * uBright), bad * 0.85);
+  // crushed LCD ink spreads from the cracks, an oily fringe at its edge
+  float cav = smoothstep(0.88, 0.97, dm.b), ink = clamp(dm.b * 1.9, 0.0, 1.0) * (1.0 - cav);
+  col = mix(col, vec3(0.004, 0.002, 0.007), ink * 0.96);
+  col += (0.5 + 0.5 * cos(6.2832 * (dm.b * 2.5 + vec3(0.0, 0.33, 0.67)))) * ink * (1.0 - ink) * 0.22 * uBright;
+  // every shard catches the room a little differently; the ones round the strike flutter (2 Hz, small, dim)
+  float sh = hash(vec2(dm.g * 53.0, 5.0));
+  col *= mix(1.0, 0.65 + 0.6 * sh, shard * (0.35 + 0.65 * near));
+  col += vec3(0.42, 0.5, 0.55) * 0.08 * sh * sh * shard * (0.3 + 0.7 * near);
+  col *= 1.0 - 0.4 * (1.0 - smoothstep(0.1, 0.4, hitR)) * step(0.6, hash(vec2(floor(uTime * 2.0), 11.0)));
+  // crack seams: a shadow cast down-right, then the bright chipped edge (lit by the room, not the panel)
+  float shade = texture2D(uDmg, vUv + vec2(-0.0024, 0.0016)).r;
+  float seam = clamp(dm.r * 1.15, 0.0, 1.0);
+  col *= 1.0 - 0.75 * shade * (1.0 - seam);
+  col = mix(col, vec3(0.8, 0.86, 0.9) * (0.6 + 0.4 * uBright), seam);
+  // where the glass and panel are gone: a dark cavity with a few board components, one dying ember
+  float comp = step(0.82, hash(floor(p0 * 90.0))) * 0.035;
+  float ember = (1.0 - smoothstep(0.0, 0.012, length(p0 - uHit - vec2(0.05, 0.04)))) * step(0.5, hash(vec2(floor(uTime * 2.5), 3.0)));
+  col = mix(col, vec3(0.006, 0.007, 0.008) + vec3(0.25, 0.4, 0.3) * comp + vec3(1.0, 0.35, 0.08) * ember * 0.6, cav);
 #endif
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
@@ -825,6 +875,38 @@ function frame(parts, x, y, w, h, lip) {
   for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1], [0, -1], [0, 1], [-1, 0], [1, 0]]) screw(parts, x + a * sx, y + b * sy, PROUD.lip);
 }
 
+// Broken board: the bezel's bottom-right corner torn off its screws and sprung out from the wall,
+// its bracket sheared and hanging, and cables pulled out of the corner. Edits frame()'s parts.
+function breakFrame(parts, { x, y }) {
+  const w = FACE.w, h = FACE.h, L = LIP + 0.012, z0 = PROUD.housing - 0.004;
+  for (const i of [12, 9, 6, 4, 1]) parts.splice(i, 1)[0].dispose(); // screws (1,0) (0,-1) (1,-1); right and bottom lips
+  const bent = (build, hinge, rot) => {
+    const tmp = [];
+    build(tmp);
+    for (const g of tmp) parts.push(g.translate(-hinge[0], -hinge[1], -hinge[2]).applyMatrix4(rot).translate(...hinge));
+  };
+  const R = (ax, ay, az) => new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(ax, ay, az));
+  const by = y - (h / 2 + LIP - L / 2 + 0.012), rx = x + (w / 2 + LIP - L / 2 + 0.012), x0 = x - w / 2 - LIP, x1 = x + w / 2 + LIP;
+  const xs = x + 0.32, ys = y - 0.62, yb = y - h / 2 - LIP + L, yt = y + h / 2 + LIP - L;
+  slab(parts, (x0 + xs) / 2, by, xs - x0, L, z0, PROUD.lip, FIN.lip, 0.005); // bottom lip, intact run
+  slab(parts, rx, (ys + yt) / 2, L, yt - ys, z0, PROUD.lip, FIN.lip, 0.005); // right lip, intact run
+  bent((p) => slab(p, (xs + x1) / 2, by, x1 - xs, L, z0, PROUD.lip, FIN.lip, 0.005), [xs, by, PROUD.lip], R(0, -0.14, -0.07));
+  bent((p) => slab(p, rx, (yb + ys) / 2, L, ys - yb, z0, PROUD.lip, FIN.lip, 0.005), [rx, ys, PROUD.lip], R(-0.16, 0.04, 0.03));
+  // the sheared bracket swings off its last screw
+  const bx = x + 0.7, byk = y - (h / 2 + LIP + 0.06);
+  bent((p) => { slab(p, bx, byk, 0.16, 0.1, 0, 0.008, FIN.bracket, 0.003); screw(p, bx - 0.045, byk - 0.015, 0.008); }, [bx - 0.045, byk - 0.015, 0], R(0, 0, -1.1));
+  // cables pulled out of the corner, bare copper at the ends
+  const out = [[0.06, -0.32, 0.12, 0x1c1e21], [0.0, -0.45, 0.06, 0x7a2a22], [0.1, -0.24, 0.2, 0x9c8526]];
+  out.forEach(([dx, dy, dz, hex], i) => {
+    const a = new THREE.Vector3(x1 - 0.12 - i * 0.04, yb + 0.06, 0.012);
+    const c = new THREE.CatmullRomCurve3([a, a.clone().add(new THREE.Vector3(dx * 0.4, -0.06, 0.06 + dz * 0.3)), a.clone().add(new THREE.Vector3(dx, dy * 0.7, dz)), a.clone().add(new THREE.Vector3(dx * 0.8, dy, dz * 0.9))]);
+    parts.push(colored(new THREE.TubeGeometry(c, 14, 0.0055, 5), hex));
+    const e = c.getPoint(1), d = c.getTangent(1);
+    const tip = new THREE.CylinderGeometry(0.0025, 0.0025, 0.03, 4).applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d)).translate(...e.addScaledVector(d, 0.012).toArray());
+    parts.push(colored(tip, 0xc07a3a));
+  });
+}
+
 /**
  * createSignage(level, { low, materials }) → { group, update(snapshot, frame), dispose(), state, forceGlitch(kind) }
  * frame = { events, dt, time }; the effect clock advances by frame.dt only.
@@ -850,7 +932,9 @@ export function createSignage(level, { low = false, sign = SIGNS[level.id] ?? SI
   // hardware: housings, frames, screws, brackets, conduit to the overhead duct
   const parts = [], boardParts = [];
   frame(boardParts, board.x, board.y, FACE.w, FACE.h, LIP);
+  if (sign.broken) breakFrame(boardParts, board);
   for (const sy of [-1, 1]) for (const sx of [-0.7, 0.7]) {
+    if (sign.broken && sx > 0 && sy < 0) continue; // sheared off: see breakFrame
     const y = board.y + sy * (FACE.h / 2 + LIP + 0.06);
     slab(boardParts, board.x + sx, y, 0.16, 0.1, 0, 0.008, FIN.bracket, 0.003);
     for (const dx of [-0.045, 0.045]) screw(boardParts, board.x + sx + dx, y + sy * 0.015, 0.008);
@@ -888,9 +972,18 @@ export function createSignage(level, { low = false, sign = SIGNS[level.id] ?? SI
   const ledTex = new THREE.DataTexture(led.data, LED_W, LED_H, THREE.RedFormat, THREE.UnsignedByteType);
   ledTex.needsUpdate = true;
   disposables.push(film, ledTex);
+  const shatter = sign.broken ? shatterLayout({ w: FACE.w, h: FACE.h }) : null;
+  let damage = null;
+  if (shatter) {
+    damage = browser ? new THREE.CanvasTexture(drawDamage(shatter, FACE.w, FACE.h)) : new THREE.DataTexture(new Uint8Array(4), 1, 1);
+    damage.anisotropy = 8;
+    damage.needsUpdate = true;
+    disposables.push(damage);
+  }
 
   // board face
   const fu = {
+    ...(sign.broken ? { uDmg: { value: damage }, uHit: { value: new THREE.Vector2(...shatter.hit) } } : {}),
     uMap: { value: film }, uLed: { value: ledTex }, uTime: { value: 0 }, uBright: { value: 1 }, uSeed: { value: 0 },
     uTicker: { value: 0 }, uTickLen: { value: led.tickerLen }, uStep: { value: 1 }, uMix: { value: 1 }, uFaceU: { value: FACE_U },
     uGlitch: { value: new THREE.Vector4() }, uObj: { value: new THREE.Vector2() }, uPicto: { value: new THREE.Vector2() }, uDist: { value: new THREE.Vector2(4, 4) },
@@ -923,7 +1016,7 @@ export function createSignage(level, { low = false, sign = SIGNS[level.id] ?? SI
 
   // cover glass: shared Relay glass, diffuse reflections to keep the sign legible from the entry
   const glassGeo = mergeGeometries([
-    new THREE.PlaneGeometry(FACE.w + 0.03, FACE.h + 0.03).translate(board.x, board.y, PROUD.glass).applyMatrix4(mount.matrix),
+    ...(sign.broken ? [] : [new THREE.PlaneGeometry(FACE.w + 0.03, FACE.h + 0.03).translate(board.x, board.y, PROUD.glass).applyMatrix4(mount.matrix)]),
     new THREE.PlaneGeometry(plate.w, plate.h).translate(plate.x, plate.y, 0.026),
   ]);
   const glassMat = createGlassMaterial();
@@ -936,6 +1029,27 @@ export function createSignage(level, { low = false, sign = SIGNS[level.id] ?? SI
   const glass = add(new THREE.Mesh(glassGeo, glassMat), 'signage.glass');
   glass.renderOrder = GLASS_RENDER_ORDER;
   disposables.push(glassGeo, glassMat);
+
+  // broken: the cover glass is starred into shards (one draw, with the glass fallen on the floor)
+  if (sign.broken) {
+    const toPlane = (fx, fy) => [board.x - FACE.w / 2 + fx, board.y + FACE.h / 2 - fy];
+    const level0 = new THREE.Matrix4().makeRotationY(at.board.rotY).setPosition(bx, 0, bz - wz); // the mount without its tilt
+    const [hx] = toPlane(shatter.hit[0], 0);
+    const shardGeo = mergeGeometries([
+      shardGeometry(shatter, { toPlane, z: PROUD.glass + 0.001 }).applyMatrix4(mount.matrix),
+      debrisGeometry((u, v) => new THREE.Vector3(hx - 0.5 + 1.1 * u, 0, 0.06 + 0.7 * v * v).applyMatrix4(level0), 18),
+    ]);
+    const shardMat = createGlassMaterial();
+    shardMat.name = 'signage.shards';
+    shardMat.opacity = 0.05;
+    shardMat.roughness = 0.08;
+    shardMat.color.set(0xb8d0da);
+    shardMat.userData.glass.specBoost.value = 0.9;
+    shardMat.userData.glass.fresnelAlpha.value = 0.45;
+    const shards = add(new THREE.Mesh(shardGeo, shardMat), 'signage.shards');
+    shards.renderOrder = GLASS_RENDER_ORDER;
+    disposables.push(shardGeo, shardMat);
+  }
 
   // halo + light (skipped on low)
   let haloMat = null, light = null;

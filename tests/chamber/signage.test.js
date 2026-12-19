@@ -242,3 +242,23 @@ test('Breach board: one light, on the east wall above head height, clear of prop
   chamber.root.traverse((o) => { if (o.isMesh && !o.isInstancedMesh) for (const v of verts(o)) assert.ok(!behind.containsPoint(v), `${o.name} pokes through the board at ${v.toArray()}`); });
   props.dispose(); chamber.dispose();
 });
+
+test('Overload board: smashed cover glass in one extra draw, no light, shards stay on the face and the fallen glass on the floor', async () => {
+  const { level: overload } = await import('../../src/level4.js');
+  const s = createSignage(overload, {});
+  const draws = [], lights = [];
+  s.group.traverse((o) => { if (o.isMesh || o.isPoints) draws.push(o.name); if (o.isLight) lights.push(o.name); });
+  assert.ok(draws.length <= 7, draws.join());
+  assert.deepEqual(lights, []);
+  const shards = s.group.getObjectByName('signage.shards');
+  assert.ok(shards.geometry.attributes.position.count > 300);
+  const pane = overload.solids.find((o) => o.id === 'lab.glass.-1');
+  for (const v of verts(shards)) {
+    const onFace = v.x > pane.max[0] + 0.025 && v.x < pane.max[0] + 0.13 && v.y > 0.3 && v.y < 3.8; // board stands off the glass; a sprung shard reaches ~12 cm
+    const onFloor = v.y >= -1e-6 && v.y < 0.03 && v.x > pane.max[0];
+    assert.ok(onFace || onFloor, `shard vertex adrift at ${v.toArray()}`);
+  }
+  assert.equal(s.group.getObjectByName('signage.board').material.defines.BROKEN, 1);
+  // the other boards keep their flat cover glass and no shards
+  assert.equal(createSignage(level, {}).group.getObjectByName('signage.shards'), undefined);
+});
