@@ -106,6 +106,9 @@ Palette: a clean, warm sci-fi lab that decays stage by stage. Mechanism stingers
 | core_open | one | Huge metal petals opening with hydraulic groans, then a clear resonant tone | |
 | shield_open | one | Heavy armored shield plates on a reactor core sliding open, mechanical clunk, hydraulic hiss, then a rising electric hum as the core is exposed | |
 | shield_close | one | Heavy armored shield plates slamming shut over a reactor core, fast hydraulic whoosh, a hard metal lock clang and a falling electric hum | |
+| duct_rattle | one | Sheet metal air duct violently rattling and banging from something moving inside it, hollow metallic thumps getting closer |  |
+| duct_burst | one | Metal vent grate blasted off an air duct, sharp bang, the grate clattering across a metal floor, a short burst of electric sparks |  |
+| robot_roll | one | Small two-wheeled security robot rolling out of a metal duct onto a metal floor, motor whir, wheels rumbling, then a servo click as it stops |  |
 | boss_servo | loop | Huge industrial machine turning on its mount, heavy servo motors whirring, deep hydraulic whine and grinding gears, steady, seamless | gain follows turn speed |
 | core_shield | one | Object bouncing off an energy shield, ringing deflect clang | wrong route |
 | core_hit | one | Massive impact on a reactor core, explosive crack and a distorted electronic shriek | |

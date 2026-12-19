@@ -152,10 +152,12 @@ void main() {
 const yawOf = (q) => { const f = new THREE.Vector3(0, 0, -1).applyQuaternion(q); return Math.atan2(-f.x, -f.z); };
 
 /**
- * createSentries(level, { materials, low, calm }) → { root, ready, nodes, update(robots, dt, camera), zap(event), dispose() }
+ * createSentries(level, { materials, low, calm, spots }) → { root, ready, nodes, update(robots, dt, camera), zap(event), dispose() }
+ * spots: false leaves out each robot's spotlight (chamber 4: no extra lights); its cone and iris stay.
+ * A dormant robot (robots[i].dormant) is hidden; set `n.wake` true to show it anyway (in its duct).
  * nodes: per robot { id, group, def } (lockdown.js files each group under the zone it is in).
  */
-export function createSentries(level, { materials: mats, low = false, calm = false } = {}) {
+export function createSentries(level, { materials: mats, low = false, calm = false, spots = true } = {}) {
   const root = new THREE.Group();
   root.name = 'sentries';
   const owned = [];
@@ -234,12 +236,15 @@ export function createSentries(level, { materials: mats, low = false, calm = fal
       cone = new THREE.Mesh(coneGeo(def.fov), coneMat);
       cone.position.z = SLIT[2];
       cone.renderOrder = 4;
+      pitch.add(cone);
       // fixed at load; only colour and intensity change
-      spot = new THREE.SpotLight(AMBER, 0, def.range + 2, def.fov * 1.1, 0.5, 2);
-      spot.name = `robot.spot.${def.id}`;
-      spot.position.set(0, 0, SLIT[2] - 0.05);
-      spot.target.position.set(0, 0, -6);
-      pitch.add(cone, spot, spot.target);
+      if (spots) {
+        spot = new THREE.SpotLight(AMBER, 0, def.range + 2, def.fov * 1.1, 0.5, 2);
+        spot.name = `robot.spot.${def.id}`;
+        spot.position.set(0, 0, SLIT[2] - 0.05);
+        spot.target.position.set(0, 0, -6);
+        pitch.add(spot, spot.target);
+      }
     }
     root.add(group);
     return { id: def.id, def, group, shields, flare: 0, lod, wheels, sway, yaw, pitch, lampMat, hull, iris, cone, coneMat, spot,
@@ -256,8 +261,7 @@ export function createSentries(level, { materials: mats, low = false, calm = fal
     g.setIndex(idx);
     const m = new THREE.MeshBasicMaterial({ name: 'robot.bolt', color: BOLT, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
     const b = new THREE.Mesh(g, m);
-    b.frustumCulled = false;
-    b.visible = false;
+    b.frustumCulled = false; // visible (spent) until the first update, so the load-time compile covers it
     b.name = 'robot.bolt';
     root.add(b);
     owned.push(g, m);
@@ -319,6 +323,8 @@ export function createSentries(level, { materials: mats, low = false, calm = fal
       for (const n of nodes) {
         const r = robots?.find((x) => x.id === n.id);
         if (!r) continue;
+        n.group.visible = !r.dormant || !!n.wake;
+        if (!n.group.visible) continue;
         if (r.position) n.group.position.fromArray(r.position);
         if (r.quaternion) n.group.quaternion.fromArray(r.quaternion);
         const body = yawOf(n.group.quaternion);
@@ -363,8 +369,10 @@ export function createSentries(level, { materials: mats, low = false, calm = fal
             n.coneMat.uniforms.uSweep.value = t * (calm ? 0.14 : 0.68) + n.seed;
             n.coneMat.uniforms.uOpacity.value = 0.08 + 0.12 * lock;
             n.cone.visible = armed;
-            n.spot.color.copy(n.coneMat.uniforms.uColor.value);
-            n.spot.intensity = armed ? SPOT * (lock > 0 ? 1.4 : 1) : SPOT * 0.3;
+            if (n.spot) {
+              n.spot.color.copy(n.coneMat.uniforms.uColor.value);
+              n.spot.intensity = armed ? SPOT * (lock > 0 ? 1.4 : 1) : SPOT * 0.3;
+            }
           }
         } else {
           // dead: slit out, head lolls, a weak twitch now and then for a while
@@ -372,7 +380,7 @@ export function createSentries(level, { materials: mats, low = false, calm = fal
           n.yaw.rotation.y = 0.35 + twitch;
           n.pitch.rotation.x = -0.35 + twitch * 0.5;
           n.lampMat.color.copy(DEAD);
-          if (n.cone) { n.iris.visible = false; n.cone.visible = false; n.spot.intensity = 0; }
+          if (n.cone) { n.iris.visible = false; n.cone.visible = false; if (n.spot) n.spot.intensity = 0; }
           if (!n.scorched) { n.scorched = true; n.hull.color.multiplyScalar(0.6); }
           if (!calm && n.downFor < 20 && (!sparkFrom || sparkFrom.downFor > n.downFor)) sparkFrom = n;
         }
@@ -405,6 +413,7 @@ export function createSentries(level, { materials: mats, low = false, calm = fal
         p.needsUpdate = true;
         sparkMat.opacity = Math.max(0, 1 - sparkT / 0.6);
       }
+      sparks.visible = sparkMat.opacity > 0; // no draw while there is nothing to see
     },
     dispose() {
       root.removeFromParent();

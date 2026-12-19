@@ -18,6 +18,7 @@ export const ON = {
   fieldPass: 'field_pass', won: 'won',
   lift: (e) => ({ open: 'lift_chime', closing: 'lift_doors', departing: 'lift_hiss' })[e.phase] ?? null,
   spotted: 'robot_spotted', zap: 'robot_fire', robotDown: 'robot_down',
+  ductWarn: 'duct_rattle', ductBurst: 'duct_burst', // Stage 4's last-HP reinforcements (src/sim/index.js)
   panelHit: (e) => (e.remaining ? 'wall_hit' : 'wall_break'), coverBreak: 'wall_break', pillarDisabled: 'pillar_down',
   bossStrike: 'strike', bossShield: 'core_shield', bossRoute: 'core_shield', bossHit: (e) => (e.hp ? 'core_hit' : 'core_death'),
   bossPhase: (e) => ({ fire: 'laser_fire', recharge: 'shield_open', aim: 'laser_lock' })[e.phase] ?? null,
@@ -82,7 +83,7 @@ export function sourceOf(id, level, s, e) {
 }
 
 // Set-piece sounds: heard across the whole arena (they still pan), louder than the rest.
-export const BIG = { debris_land: 1.3, shield_open: 1.5, shield_close: 1.6, core_hit: 1.8, core_death: 1.8, core_shield: 1.3, core_open: 1.3, laser_fire: 2, strike: 2, wall_break: 1.3, pillar_down: 1.3, dome_shatter: 1.8, secondary_blast: 1.6 };
+export const BIG = { debris_land: 1.3, duct_burst: 1.4, shield_open: 1.5, shield_close: 1.6, core_hit: 1.8, core_death: 1.8, core_shield: 1.3, core_open: 1.3, laser_fire: 2, strike: 2, wall_break: 1.3, pillar_down: 1.3, dome_shatter: 1.8, secondary_blast: 1.6 };
 
 // Per-sound trims on top of the levelled files.
 export const GAIN = { portal_fail: 0.5, portal_blocked: 0.45, portal_fire: 0.7 };
@@ -190,6 +191,7 @@ export function createSfx(level, { base = 'assets/relay/sfx/' } = {}) {
           play('strike', e.position, 1.05, 1); play('secondary_blast', e.position, 0.9, 1.1, out, 0.04); play('rumble', null, 1, 1.2);
           play('sparks', null, 1, 0.9, out, 0.45); play('sparks', null, 0.85, 0.8, out, 1.0);
         }
+        if (e.kind === 'ductBurst') play('robot_roll', e.position, 1, 1, out, 0.3);
         if (DEATH.has(e.kind)) later.push([clock + 0.9, 'respawn', null]);
         if (e.kind === 'checkpoint') play('ui_notice', null, 1, 1, ui);
       }

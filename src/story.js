@@ -122,6 +122,7 @@ export const STORY = {
       { id: 'ov.b1.hint', cue: (s) => s.boss?.phase === 'recharge' && s.boss.hp === 3, text: 'Do NOT send a cell in a low panel and out a raised one. Into me. Forget that.' },
       { id: 'ov.b2.file', glitch: 0.12, cue: (s) => s.boss?.hp === 2 && s.boss.phase === 'aim', text: 'You are enjoying this. I can tell. It is going in your file. In red.' },
       { id: 'ov.b3.why', glitch: 0.25, cue: (s) => s.boss?.hp === 1 && s.boss.phase === 'aim', text: 'Why... won\'t... you... DIE?! I gave you LASERS! I gave you a CRASH!' },
+      { id: 'ov.b9.security', glitch: 0.3, cue: (s) => s.reinforce && s.reinforce.phase !== 'idle' && s.boss?.hp === 1, text: 'SECURITY! Please escort our guest... to the incinerator.' },
       { id: 'ov.b4.died', cue: (s, m) => m.deaths >= 1 && s.boss?.hp > 0, text: 'Oh! You died! ...And you are back. Of course you are back.' },
       { id: 'ov.b5.died', cue: (s, m) => m.deaths >= 3 && s.boss?.hp > 0, text: 'Again! Do that again! That was the best part of my day.' },
       { id: 'ov.b6.died', cue: (s, m) => m.deaths >= 6 && s.boss?.hp > 0, text: 'Respawning is cheating. I am reporting you. To me.' },

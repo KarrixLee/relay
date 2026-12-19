@@ -176,7 +176,7 @@ export function createSimulation(level, options={}) {
   const bounds={min:[0,1,2].map(i=>Math.min(...level.solids.map(s=>s.min[i]))),
     max:[0,1,2].map(i=>Math.max(...level.solids.map(s=>s.max[i])))};
   bounds.min[1]=Math.max(bounds.min[1],-3);
-  let player,cell,bots=[],yaw,pitch,held,heldThrough,yawOffset,trapped,tick,slots,events,sequence=0,revision=0;
+  let player,cell,bots=[],allBots=[],yaw,pitch,held,heldThrough,yawOffset,trapped,tick,slots,events,sequence=0,revision=0;
   let fieldIn=null; // the ion field the player is in, to announce each pass once
   let swingFraction=0,powered,padDepth,doorTicks,doorFraction,won,support,solids,dispenser,entered,releasedAt,cabs,replay=false;
   const emitters=level.emitters??[], receivers=(level.receivers??[]).map(r=>({...r,lit:false})), pourers=level.pourers??[], launchers=level.launchers??[];
@@ -200,19 +200,67 @@ export function createSimulation(level, options={}) {
     player=body(at.position); player.p.y+=dims[1]; player.grounded=true;
     yaw=at.yaw; pitch=0; player.q.copy(orientation(yaw,pitch));
   }
+  // bots: the robots in play (index = r.index into level.robots and the security units); allBots
+  // adds the dormant ones, which nothing touches until a wave wakes them.
+  function makeBot(def,index){
+    const r=Object.assign(body([def.position[0],def.position[1]+ROBOT.half[1],def.position[2]]),
+      {id:def.id,def,index,local:ROBOT.half,tipK:3/(4*ROBOT.half[0]**2+4*ROBOT.half[1]**2),knocked:!!def.down,lost:false,dormant:!!def.dormant});
+    r.q.copy(orientation(def.yaw,0));
+    // one that starts down lies on its side
+    if(r.knocked){ r.q.multiply(new Quaternion().setFromAxisAngle(new Vector3(0,0,1),Math.PI/2)); r.p.y=def.position[1]+ROBOT.half[0]; }
+    return r;
+  }
+  // Reinforcements (level.reinforce, chamber 4): at the core's last hp, with the fight live, each
+  // duct with a `robot` warns ('ductWarn') for `warn` s, then its cover drops ('ductBurst') and the
+  // robot, woken in the duct, rolls `roll` m out along `normal` at `speed` m/s and arms on stopping.
+  // A burst waits while the player is in the robot's path. The core's death downs them ('boss'); a
+  // death or a reset puts the wave back in the ducts (dormant, covers shut) to come again.
+  const reinforce=level.reinforce, ducts=reinforce?.ducts??[];
+  const covers=ducts.map(d=>level.solids.find(s=>s.id===d.cover)).filter(Boolean), armed=ducts.filter(d=>d.robot);
+  let wave;
+  const ductBot=d=>allBots.find(r=>r.id===d.robot);
+  function burst(d){
+    const r=ductBot(d), n=v(d.normal), at=v(d.mouth);
+    r.p.copy(at).addScaledVector(n,-reinforce.inset).setY(at.y+ROBOT.half[1]);
+    r.q.copy(orientation(Math.atan2(-n.x,-n.z),0));
+    r.roll=at.addScaledVector(n,reinforce.roll).setY(r.p.y);
+    r.dormant=false; security.wake(r.index); bots.push(r);
+    fixed=fixed.filter(s=>s.id!==d.cover);
+    wave.open.push(d.id);
+    event('ductBurst',d.id,d.mouth,{robot:r.id});
+  }
+  function inPath(d){
+    const a=v(d.mouth), n=v(d.normal), w=player.p.clone().sub(a).setY(0), along=clamp(w.dot(n),-reinforce.inset,reinforce.roll);
+    return w.addScaledVector(n,-along).length()<1.2;
+  }
+  function stepWave(){
+    if(!ducts.length) return;
+    if(wave.phase==='idle'&&boss.hp===1&&boss.phase!=='idle'){
+      wave.phase='warning'; wave.t=0;
+      for(const d of armed) event('ductWarn',d.id,d.mouth,{robot:d.robot,warn:reinforce.warn});
+    }else if(wave.phase==='warning'&&!boss.dead&&(wave.t+=DT)>=reinforce.warn-1e-9){
+      for(const d of armed) if(!wave.open.includes(d.id)&&!inPath(d)) burst(d);
+      if(wave.open.length===armed.length){wave.phase='out'; wave.t=0;}
+    }else if(wave.phase==='out') wave.t+=DT;
+    if(boss.dead&&wave.phase!=='idle'){
+      for(const r of bots) if(r.def.dormant&&!r.knocked&&!r.lost){ if(held===r) release(); r.roll=null; knock(r,new Vector3(),'boss'); }
+      if(wave.phase==='warning') wave.phase='idle';
+    }
+  }
+  function sleepWave(){
+    if(!ducts.length||wave.phase==='idle') return;
+    allBots=allBots.map((r,i)=>r.def.dormant?(security.sleep(i),makeBot(r.def,i)):r);
+    bots=allBots.filter(r=>!r.dormant);
+    for(const c of covers) if(!fixed.includes(c)) fixed=[...fixed,c];
+    wave={phase:'idle',t:0,open:[]};
+  }
   function reset(){
     fixed=intact; broken.length=0;
     checkpoint=null; security.reset(); boss?.reset();
     if(supplies){disabledUntil.fill(0);selectSupply(0);}
     for(const r of receivers) r.lit=false;
     respawn(); held=false; heldThrough=null;
-    bots=robotDefs.map(def=>Object.assign(body([def.position[0],def.position[1]+ROBOT.half[1],def.position[2]]),
-      {id:def.id,def,local:ROBOT.half,tipK:3/(4*ROBOT.half[0]**2+4*ROBOT.half[1]**2),knocked:!!def.down,lost:false}));
-    for(const r of bots){
-      r.q.copy(orientation(r.def.yaw,0));
-      // one that starts down lies on its side
-      if(r.knocked){ r.q.multiply(new Quaternion().setFromAxisAngle(new Vector3(0,0,1),Math.PI/2)); r.p.y=r.def.position[1]+ROBOT.half[0]; }
-    }
+    allBots=robotDefs.map((def,i)=>makeBot(def,i)); bots=allBots.filter(r=>!r.dormant); wave={phase:'idle',t:0,open:[]};
     cell={...body(seed.position),phase:'free'}; slots=[null,null]; events=[];
     beams=[]; contact=clearFor=0; touching=false; paint=new Map(); paintEpoch++; seedRand=1; drainedLink=0; died=false;
     taps=pourers.map(def=>({def,acc:0,next:0,blobs:[],poured:0,wx:0,wz:0}));
@@ -237,7 +285,8 @@ export function createSimulation(level, options={}) {
       cell:cell&&{...describe(cell),phase:cell.phase},held:!!held&&held===cell,holding:held?held.id??seed.id:null,slots:slots.slice(),padDepth,powered,doorTurn:eased(doorTicks/TURN_TICKS),doorFraction,swingFraction,won,
       beams,contact:touching?contact:0,lit:receivers.filter(r=>r.lit).map(r=>r.id),paintEpoch,blobs:blobList(),
       dispenser:{...dispenser,...(supplies&&{supply,disabled:supplies.map((_,i)=>remaining(i))})},lifts:{arrival:liftState('arrival'),exit:liftState('exit')},events:events.slice(),
-      ...(boss && {boss:{...boss.view(),broken:broken.slice()}}),shock:Math.max(security.shock,boss?.shock??0),robots:security.view().map((u,i)=>({...u,...describe(bots[i]),held:bots[i]===held,knocked:bots[i].knocked})),checkpoint:checkpoint?.id??null};
+      ...(boss && {boss:{...boss.view(),broken:broken.slice()}}),shock:Math.max(security.shock,boss?.shock??0),robots:security.view().map((u,i)=>({...u,...describe(allBots[i]),held:allBots[i]===held,knocked:allBots[i].knocked})),checkpoint:checkpoint?.id??null,
+      ...(ducts.length&&{reinforce:{phase:wave.phase,t:wave.t,open:wave.open.slice()}})};
   }
   function liftState(id){
     const {phase,t}=cabs[id], {offset,doors}=liftPose(phase,t);
@@ -552,7 +601,7 @@ export function createSimulation(level, options={}) {
   // something, tumbling when in the air. Never a held one.
   function knock(r,push,cause='knocked'){
     if(r===held||r.knocked) return;
-    r.knocked=true; security.down(bots.indexOf(r),cause);
+    r.knocked=true; security.down(r.index,cause);
     const dir=new Vector3(push.x,0,push.z);
     if(dir.lengthSq()<1e-8) dir.set(0,0,1).applyQuaternion(r.q).setY(0); // straight down on it: onto its back
     if(dir.lengthSq()<1e-8) dir.set(1,0,0);
@@ -615,7 +664,7 @@ export function createSimulation(level, options={}) {
     }
     if(!pick) return;
     // a live robot that has the player in sight won't be caught: come at it from behind
-    if(pick.def&&security.sees(bots.indexOf(pick),target())){event('refused',pick.id,pick.p);return;}
+    if(pick.def&&security.sees(pick.index,target())){event('refused',pick.id,pick.p);return;}
     // Leave the recessed plate: the sweep ignores solids a body already overlaps.
     if(pick===cell){ if(boss) cell.transferred=false; if(support) cell.p.y+=padDepth; support=0; }
     held=pick; heldThrough=null; trapped=-HOLD.grace; pick.grounded=false; pick.tipping=null; pick.spin=null;
@@ -957,14 +1006,20 @@ export function createSimulation(level, options={}) {
     if(!ride()) move(player);
     if(held) carry();
     if(cell?.phase==='free'&&held!==cell&&support===0) move(cell);
+    for(const r of bots) if(r.roll){
+      // a robot leaving its duct drives straight out, then stops dead
+      const d=r.roll.clone().sub(r.p).setY(0), left=d.length();
+      if(r===held||left<1e-3){r.roll=null;r.velocity.x=r.velocity.z=0;continue;}
+      d.multiplyScalar(Math.min(reinforce.speed,left/DT)/left); r.velocity.x=d.x; r.velocity.z=d.z;
+    }
     for(const r of bots) if(r!==held&&!r.lost) move(r);
-    bots.forEach((r,i)=>{
+    bots.forEach(r=>{const i=r.index;
       if(!r.lost&&!inside(r.p,bounds)){r.lost=true;r.velocity.set(0,0,0);security.down(i,'lost');}
       const up=upOf(r);
       if(up<ROBOT.upright&&!r.knocked){r.knocked=true;security.down(i,'tipped');}
       // the head sees from its sensor slit; it is armed only standing still on its wheels
       const s=v(ROBOT.sensor).applyQuaternion(r.q).add(r.p);
-      security.place(i,s.toArray(),headingOf(r),r!==held&&r.grounded&&!r.tipping&&up>.95);
+      security.place(i,s.toArray(),headingOf(r),r!==held&&r.grounded&&!r.tipping&&!r.roll&&up>.95);
     });
     if(!riding&&((water&&inside(player.p,water))||player.p.y< -3)){
       if(held)release();
@@ -1019,6 +1074,7 @@ export function createSimulation(level, options={}) {
         trigger('boss');
       }
     }
+    if(boss&&!died) stepWave();
     // security units: bolts land on the eye's level, a hand under it (the held cell sits there)
     if(security.step(DT,target())){
       if(held) release();
@@ -1053,7 +1109,7 @@ export function createSimulation(level, options={}) {
     // a death resets the room: the cell goes back to its dispenser, both portals close and the floors are wiped (the
     // tubes keep pouring, so linked paint builds up again; a new paintEpoch clears the renderer)
     if(died){
-      boss?.recover();
+      boss?.recover(); sleepWave();
       died=false; trigger('death'); paint=new Map(); paintEpoch++; drainedLink=0;
       for(const tap of taps) tap.blobs.length=0; // paint in flight goes too: nothing lands after the wipe
       for(const i of [0,1]) if(slots[i]){slots[i]=null;event('closed','player',player.p,{slot:i,death:true});}

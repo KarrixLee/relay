@@ -4,7 +4,9 @@ import { level } from '../../src/level4.js';
 import { controls } from './rig.js';
 
 function playRoute({lateThrow=false}={}) {
-  const c = controls(level, { arrival: true });
+  // The scripted route can't dodge: leave the last-hp reinforcements in their ducts
+  // (tests/sim/reinforce.test.js covers them).
+  const c = controls({...level, reinforce: undefined, robots: []}, { arrival: true });
   c.watch(s => assert.equal(s.shock, 0, 'avoid the sweep as well as the strikes'));
   const read = () => c.sim.snapshot();
   const waitFor = (label, condition, limit = 1200) => {

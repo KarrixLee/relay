@@ -36,11 +36,15 @@ export const sensorAt = ({ position: p, yaw }) => [p[0] + Math.sin(yaw) * ROBOT.
  *     calm(), down(i, cause), sees(i, target), get shock, get by, slow() → speed factor, view() → per-unit state }
  * The simulation places each unit every tick from its body; unplaced, a unit stands where its def says.
  */
+// A def may set its own `windup` (s). `dormant: true`: the unit waits unseen and inactive until wake(i)
+// (chamber 4's reinforcements, src/sim/index.js); sleep(i) puts it back as its def left it.
 export function createSecurity(level, { blocked, event }) {
   const defs = level.robots ?? [];
   let units = [], shock = 0, since = Infinity, by = null;
+  const fresh = (def) => ({ def, yaw: def.yaw, pitch: def.pitch, t: 0, lock: 0, cool: 0, seen: false, alive: !def.down, active: !def.down && !def.dormant, dormant: !!def.dormant, last: null, p: sensorAt(def), base: def.yaw });
+  const windup = (u) => u.def.windup ?? SENTRY.windup;
   function reset() {
-    units = defs.map((def) => ({ def, yaw: def.yaw, pitch: def.pitch, t: 0, lock: 0, cool: 0, seen: false, alive: !def.down, active: !def.down, last: null, p: sensorAt(def), base: def.yaw }));
+    units = defs.map(fresh);
     shock = 0; since = Infinity; by = null;
   }
   function place(i, p, base, active) {
@@ -79,7 +83,7 @@ export function createSecurity(level, { blocked, event }) {
       if (seen && !u.seen && u.lock === 0) event('spotted', u.def.id, u.p);
       u.seen = seen;
       if (seen) {
-        u.lock = Math.min(SENTRY.windup, u.lock + dt);
+        u.lock = Math.min(windup(u), u.lock + dt);
         u.last = target.slice();
         turn(u, ...heading(u.p, target), SENTRY.track, dt);
       } else {
@@ -90,7 +94,7 @@ export function createSecurity(level, { blocked, event }) {
           turn(u, u.base + u.def.arc * Math.sin((TAU * u.t) / u.def.period + u.def.phase), u.def.pitch, SENTRY.scan, dt);
         }
       }
-      if (seen && u.lock >= SENTRY.windup - 1e-9) {
+      if (seen && u.lock >= windup(u) - 1e-9) {
         u.cool -= dt;
         if (u.cool <= 1e-9) {
           u.cool = SENTRY.interval;
@@ -117,10 +121,12 @@ export function createSecurity(level, { blocked, event }) {
   reset();
   return {
     reset, place, step, calm, down,
+    wake: (i) => { units[i].dormant = false; },
+    sleep: (i) => { units[i] = fresh(defs[i]); },
     sees: (i, target) => units[i].alive && units[i].active && sees(units[i], target),
     slow: () => 1 - SHOCK.slow * Math.min(1, shock),
     get shock() { return shock; },
     get by() { return by; }, // the robot that fired the last bolt
-    view: () => units.map((u) => ({ id: u.def.id, alive: u.alive, active: u.active, yaw: u.yaw, pitch: u.pitch, lock: u.lock / SENTRY.windup, seen: u.seen, target: u.last, sensor: u.p })),
+    view: () => units.map((u) => ({ id: u.def.id, alive: u.alive, active: u.active, yaw: u.yaw, pitch: u.pitch, lock: u.lock / windup(u), seen: u.seen, dormant: u.dormant, target: u.last, sensor: u.p })),
   };
 }

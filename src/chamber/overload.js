@@ -20,6 +20,7 @@ import {createOverloadFX} from '../fx/overload.js';
 import {createCinematic} from './cinematic.js';
 import {floorGlow} from '../fx/floorGlow.js';
 import {addBrokenFloor} from './brokenFloor.js';
+import {createDucts} from './ducts.js';
 
 export function createOverload(scene,level,opts={}) {
   // Replace only the visual boxes. The simulation keeps their cover volumes.
@@ -27,7 +28,7 @@ export function createOverload(scene,level,opts={}) {
   const feeds=new Map(stations.map((s,i)=>[s.feed,i]));
   const panels=new Set(level.hosts.filter(h=>feeds.has(h.id)).map(h=>h.solid));
   // boss.base is collision only: as a drawn solid it would hide the square of deck under the round drum.
-  const solids=level.solids.filter(s=>!panels.has(s.id)&&!s.id.startsWith('baffle.')&&!s.id.startsWith('shield.')&&s.id!=='boss.base')
+  const solids=level.solids.filter(s=>!panels.has(s.id)&&!s.id.startsWith('baffle.')&&!s.id.startsWith('shield.')&&!s.id.startsWith('duct.')&&s.id!=='boss.base')
     .flatMap(turbineOpenings)
     .map(s=>s.id==='ceiling'?{...s,surface:'prop'}:s)
     // The curved arena stands in for the flat north wall, so the exit lobby's walls and roof run on
@@ -144,18 +145,20 @@ export function createOverload(scene,level,opts={}) {
   root.getObjectByName('light.start').color.setHex(0xff5130);
   root.getObjectByName('light.corridor').intensity=22;
   const wreck=addBrokenFloor(root,{sun});
+  const ducts=createDucts(root,level,{low,calm,load:opts.loadModel});
   const cine=createCinematic(root,m,{low,calm:!!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches});
   const bodies=[{half:[.3,.9,.3]},{half:[.31,.31,.31]}];
   // Behind the observation glass, show a safe warning shot across the
   // upper bulkhead. Real attacks always use the simulation's clipped ray.
   const demo={boss:{phase:'idle',target:[-5,5,14],progress:0,hp:3}};
   let clock=0, visual;
-  return {...base,ready:Promise.all([base.ready,turbines.ready]),
+  return {...base,ready:Promise.all([base.ready,turbines.ready,ducts.ready]),
     update(s,dt=0){
       base.update(s,dt);
       if(!s?.boss)return;
       bodies[0].position=s.player.position;bodies[1].position=s.cell?.position;
       turbines.update(s,dt);
+      ducts.update(s,dt);
       updateWalls(s.boss.broken);
       strike.update(s);
       fields.update(dt,bodies);
@@ -185,12 +188,13 @@ export function createOverload(scene,level,opts={}) {
       trail.update(s,frame.dt);
       craters.update(s,frame);
       blast.update(s,frame);
+      ducts.fx(s,frame,camera);
       cine.update(s,frame.events,frame.dt,frame.realDt??frame.dt);
       cine.burn(s,frame,camera);
       for(const e of frame.events)if(e.kind==='fieldPass'||e.kind==='fieldCleared'||e.reason==='field')fields.impact(null,e.position,1);
     },
     dispose(){
-      targetLight.dispose();wreck.dispose();cine.dispose();stripeGlow?.dispose();turbines.dispose();rubble.dispose();craters.dispose();trail.dispose();
+      targetLight.dispose();wreck.dispose();ducts.dispose();cine.dispose();stripeGlow?.dispose();turbines.dispose();rubble.dispose();craters.dispose();trail.dispose();
       fields.dispose();blast.dispose();strike.dispose();laser.dispose();breach.dispose();gantry.dispose();boss.dispose();base.dispose();
     }};
 }

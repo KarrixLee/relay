@@ -99,3 +99,4 @@ Speaker: Relay · CORE
 | ov.b6.died | bark | Respawning is cheating. I am reporting you. To me. | [sarcastic] [annoyed] Respawning is cheating. I am reporting you. [short pause] [smug] To me. |
 | ov.b7.miss | bark | Wrong panel! Ha! Keep doing that. That is my favourite. | [laughs] [mischievously] Wrong panel! Ha! Keep doing that. That is my favourite. |
 | ov.b8.burn | bark | Warm, is it not? Stand still. It gets warmer. | [whispers] [menacing] Warm, is it not? Stand still. [short pause] It gets warmer. |
+| ov.b9.security | bark | SECURITY! Please escort our guest... to the incinerator. | [furious] [shouting] SECURITY! [short pause] [sinister] [sweetly] Please escort our guest... to the incinerator. |

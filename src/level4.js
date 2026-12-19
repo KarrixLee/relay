@@ -84,6 +84,33 @@ panel('right',[5.5,5.6,0],[-1,0,0]);
 panel('left',[-5.5,5.6,0],[1,0,0]);
 panel('rear',[0,5.6,-5.5],[0,0,1]);
 box('boss.base','prop',[-2,0,-2],[2,1,2]);
+// Reinforcement ducts: a floor-level return box (the boot) under a riser that drops down the wall
+// from y DUCT.top. mouth = the floor point at the grille face, normal into the room. Solids: the
+// riser, the boot's roof, the boot's side cheeks, and a cover over the mouth that the sim drops when the duct bursts.
+// Drawn by src/chamber/ducts.js; the boot is 1.44 m wide and 1.45 m high inside, room for a robot.
+export const DUCT={depth:1.4,half:.78,inner:.72,mouth:1.45,top:4.85,riser:[.56,.95]};
+// wall = the wall-face point under the duct, normal = into the room (axis-aligned) → {solids, duct}
+export function ductParts(id,[wx,wz],[nx,nz],robot){
+  const at=(x,y,z)=>[wx+Math.abs(nz)*x+nx*z,y,wz+Math.abs(nx)*x+nz*z], solids=[];
+  const part=(name,[x0,x1],[y0,y1],[z0,z1])=>{const a=at(x0,y0,z0),b=at(x1,y1,z1);
+    solids.push({id:id+'.'+name,surface:'prop',min:a.map((v,i)=>Math.min(v,b[i])),max:a.map((v,i)=>Math.max(v,b[i]))});};
+  const {depth:D,half:H,inner:I,mouth:M,top:T}=DUCT;
+  part('riser',[-DUCT.riser[0],DUCT.riser[0]],[M,T],[0,DUCT.riser[1]]);
+  part('roof',[-H,H],[M,M+.1],[0,D]);
+  part('cheek.l',[-H,-I],[0,M],[0,D]);
+  part('cheek.r',[I,H],[0,M],[0,D]);
+  part('cover',[-I,I],[0,M],[D-.06,D]);
+  return {solids,duct:{id,mouth:at(0,0,D),normal:[nx,0,nz],cover:id+'.cover',...(robot&&{robot})}};
+}
+// The robot an armed duct holds, waiting inside it. Slower to lock than chamber 3's (windup 1.6 s, SENTRY 1.1).
+export const ductRobot=(d,i,extra)=>({id:d.robot,position:[d.mouth[0]-d.normal[0]*.6,0,d.mouth[2]-d.normal[2]*.6],
+  yaw:Math.atan2(-d.normal[0],-d.normal[2]),pitch:0,arc:1.35,period:7,phase:i*2,fov:.42,range:24,windup:1.6,dormant:true,...extra});
+const ducts=[['duct.north',[4.5,-14],[0,1],'R0'],['duct.east',[14,-6],[-1,0],'R1'],['duct.south',[14,9],[-1,0]]].map(a=>{
+  const {solids:parts,duct}=ductParts(...a);
+  solids.push(...parts);
+  return duct;
+});
+const robots=ducts.filter(d=>d.robot).map((d,i)=>ductRobot(d,i));
 export const level={
   id:'relay-overload',title:'Overload',solids,hosts,
   boss:{center:[0,4,0],radius:2.3,activateZ:13,strikeRadius:1.5,sequence:['right','left','rear']},
@@ -96,6 +123,7 @@ export const level={
   checkpoints:[{id:'cp.bay',min:[-14,0,-14],max:[14,12,13],position:[0,0,12],yaw:0}],
   fields:[-1,1].map(s=>({id:'recycle.'+s,min:[s*4.7-.12,0,5.2],max:[s*4.7+.12,3.5,7.7]})),
   pourers,
+  robots,reinforce:{warn:1,inset:.6,roll:1.9,speed:1.4,ducts},
   launchers:[{id:'flight',position:[10.6,0,12.2],radius:.75,target:[10.6,0,-9],time:1.65},
     {id:'return',position:[-10.6,0,-12.2],radius:.75,target:[-10.6,0,9],time:1.65}],
   triggers:[{id:'exit',kind:'exit',min:[-1,0,-18],max:[1,2,-16.5]}],

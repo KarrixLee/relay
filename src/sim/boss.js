@@ -205,6 +205,8 @@ export function createBoss({ center, radius, activateZ, strikeRadius, sequence }
     slow: () => 1 - SCORCH.slow * scorch,
     get station() { return station(); },
     get dead() { return hp === 0; },
+    get hp() { return hp; },
+    get phase() { return phase; },
     view: () => ({phase, hp, scorch, targetSupply, failed, collapsed, escape: hp || time < ESCAPE_DELAY ? null : escape, durability: durability.slice(), station: station(), feed: feed(),
       strikes: strikes.filter(s => s.remaining > -.24).map(({x,y,z,radius,remaining}) => ({x,y,z,radius,remaining})),
       outlet: sequence?.[3-hp], target: end.toArray(), locked: locked(), progress: phase === 'recharge' ? Math.min(1,time / rechargeTime()) : hp ? time / duration() : 1}),
