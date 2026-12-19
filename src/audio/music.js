@@ -16,7 +16,7 @@ export function pick(level, s) {
   return STAGE[level.id] ?? null;
 }
 
-export function createMusic(level, { base = 'assets/relay/music/', voice } = {}) {
+export function createMusic(level, { base = 'assets/relay/music/', voice, sfx } = {}) {
   const AC = globalThis.AudioContext ?? globalThis.webkitAudioContext;
   if (!AC || typeof Audio === 'undefined') return { update() {}, pause() {} };
   const ctx = new AC();
@@ -43,7 +43,7 @@ export function createMusic(level, { base = 'assets/relay/music/', voice } = {})
     update(state) {
       const next = pick(level, state);
       if (next !== name) { name = next; play(next); }
-      out.gain.setTargetAtTime(voice?.speaking?.() ? 0.5 : 1, ctx.currentTime, 0.15); // about −6 dB under the voice
+      out.gain.setTargetAtTime(sfx?.busy?.() ? 0.3 : voice?.speaking?.() ? 0.5 : 1, ctx.currentTime, 0.15); // −6 dB under the voice, −10 under a set piece
     },
     pause(on) {
       if (on === paused) return;

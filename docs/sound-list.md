@@ -104,6 +104,9 @@ Palette: a clean, warm sci-fi lab that decays stage by stage. Mechanism stingers
 | strike_warn | one | Short urgent warning tone, three fast rising beeps | |
 | strike | one | Energy column slamming down from the ceiling, electric thunderclap and sizzle | |
 | core_open | one | Huge metal petals opening with hydraulic groans, then a clear resonant tone | |
+| shield_open | one | Heavy armored shield plates on a reactor core sliding open, mechanical clunk, hydraulic hiss, then a rising electric hum as the core is exposed | |
+| shield_close | one | Heavy armored shield plates slamming shut over a reactor core, fast hydraulic whoosh, a hard metal lock clang and a falling electric hum | |
+| boss_servo | loop | Huge industrial machine turning on its mount, heavy servo motors whirring, deep hydraulic whine and grinding gears, steady, seamless | gain follows turn speed |
 | core_shield | one | Object bouncing off an energy shield, ringing deflect clang | wrong route |
 | core_hit | one | Massive impact on a reactor core, explosive crack and a distorted electronic shriek | |
 | gantry | loop | Large rotating magnet rings, deep whooshing rotation and electric hum, seamless | |

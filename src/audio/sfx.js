@@ -20,7 +20,7 @@ export const ON = {
   spotted: 'robot_spotted', zap: 'robot_fire', robotDown: 'robot_down',
   panelHit: (e) => (e.remaining ? 'wall_hit' : 'wall_break'), coverBreak: 'wall_break', pillarDisabled: 'pillar_down',
   bossStrike: 'strike', bossShield: 'core_shield', bossRoute: 'core_shield', bossHit: (e) => (e.hp ? 'core_hit' : 'core_death'),
-  bossPhase: (e) => ({ fire: 'laser_fire', recharge: 'core_open', aim: 'laser_lock' })[e.phase] ?? null,
+  bossPhase: (e) => ({ fire: 'laser_fire', recharge: 'shield_open', aim: 'laser_lock' })[e.phase] ?? null,
 };
 
 // One-shots from changes in the state (things the sim has no event for): [[id, position|null, delay s]].
@@ -48,6 +48,8 @@ export function edges(level, a, s) {
     if ((b.strikes?.length ?? 0) > (pb.strikes?.length ?? 0)) { const k = b.strikes.at(-1); out.push(['strike_warn', [k.x, k.y, k.z]]); }
     if (b.hp === 0 && pb.hp > 0) out.push(['dome_shatter', null, 0.4], ['secondary_blast', null, 1.1], ['secondary_blast', null, 2.3]);
     if (b.failed && !pb.failed) out.push(['ui_failed', null]);
+    if (b.phase === 'recharge' && pb.phase !== 'recharge') out.push(['core_open', null, 0.5]); // the petals ring as the shield clears
+    if (pb.phase === 'recharge' && b.phase !== 'recharge' && b.hp > 0) out.push(['shield_close', null]);
   }
   if (s.won && !a.won) out.push(['ui_complete', null, 1.5]);
   return out;
@@ -71,6 +73,7 @@ export function sourceOf(id, level, s, e) {
     portal_hum: () => (s.slots ?? []).filter(Boolean).map((p) => p.pose?.position).filter(Boolean),
     robot_gyro: () => (s.robots ?? []).filter((r) => r.alive && r.active).map((r) => r.position),
     robot_scan: () => (s.robots ?? []).filter((r) => r.alive && r.seen).map((r) => r.position),
+    boss_servo: () => (level.boss?.center ? [level.boss.center] : []),
     robot_panic: () => (s.robots ?? []).filter((r) => r.held).map((r) => r.position),
   }[id]?.();
   if (!pts?.length) return null;
@@ -79,7 +82,7 @@ export function sourceOf(id, level, s, e) {
 }
 
 // Set-piece sounds: heard across the whole arena (they still pan), louder than the rest.
-export const BIG = { core_hit: 1.8, core_death: 1.8, core_shield: 1.3, core_open: 1.3, laser_fire: 1.3, strike: 1.4, wall_break: 1.3, pillar_down: 1.3, dome_shatter: 1.8, secondary_blast: 1.6 };
+export const BIG = { shield_open: 1.5, shield_close: 1.6, core_hit: 1.8, core_death: 1.8, core_shield: 1.3, core_open: 1.3, laser_fire: 2, strike: 2, wall_break: 1.3, pillar_down: 1.3, dome_shatter: 1.8, secondary_blast: 1.6 };
 
 // Which loops the moment wants, and how loud.
 export function loops(level, s) {
@@ -89,7 +92,7 @@ export function loops(level, s) {
   if (L?.arrival?.phase === 'arriving' || L?.exit?.phase === 'departing') out.lift_ride = 0.6;
   if (s.held) out.cell_carry = 0.35;
   if (s.holding) out.device_idle = 0.25;
-  if (b && b.hp > 0) { out.turbines = 0.3; out.gantry = 0.25; if (b.phase === 'fire') out.laser_beam = 0.6; }
+  if (b && b.hp > 0) { const q = b.phase === 'fire' ? 0.4 : 1; out.core_hum *= q; out.turbines = 0.3 * q; out.gantry = 0.25 * q; if (b.phase === 'fire') out.laser_beam = 0.9; }
   if (s.beams?.length) out.beam = 0.5;
   if (s.contact > 0) out.beam_burn = 0.6;
   if (s.blobs?.length) out.gel_pour = 0.5;
@@ -110,10 +113,10 @@ export function loops(level, s) {
 
 export function createSfx(level, { base = 'assets/relay/sfx/' } = {}) {
   const AC = globalThis.AudioContext ?? globalThis.webkitAudioContext;
-  if (!AC || typeof fetch === 'undefined') return { update() {}, listen() {}, pause() {} };
+  if (!AC || typeof fetch === 'undefined') return { update() {}, listen() {}, pause() {}, busy: () => false };
   const ctx = new AC(), main = new GainNode(ctx, { gain: 0.8 }), out = new GainNode(ctx, { gain: 0 }), ui = new GainNode(ctx, { gain: 0.6 });
   main.connect(new DynamicsCompressorNode(ctx, { threshold: -6, knee: 4, ratio: 12, attack: 0.002, release: 0.15 })).connect(ctx.destination); // catches stacked set pieces before they clip out.connect(main); ui.connect(main); // out: the game (muted while paused); ui: menus
-  let crashed = false, prev = {}, clock = 0, nextAmb = 8, nextDebris = 0, active = false;
+  let crashed = false, aimDir = null, turn = 0, busy = false, loudUntil = 0, prev = {}, clock = 0, nextAmb = 8, nextDebris = 0, active = false;
   const later = []; // [time, id, position]
   const DEATH = new Set(['burned', 'shocked', 'fall', 'crushed']);
   const FAULTS = level.id === 'relay-spillway' ? [] : ['light_buzz', 'sparks', 'servo_strain'];
@@ -168,7 +171,7 @@ export function createSfx(level, { base = 'assets/relay/sfx/' } = {}) {
       clock += frame.dt ?? 0;
       for (const e of frame.events ?? []) {
         const id = typeof ON[e.kind] === 'function' ? ON[e.kind](e) : ON[e.kind];
-        if (id) play(id, e.position);
+        if (id) { play(id, e.position); if (BIG[id]) loudUntil = clock + 1.5; }
         if (e.kind === 'bossHit' && e.hp) { // a hit on the core: electric thunderclap, explosion, the shriek, weight, then crackling
           play('strike', e.position, 1.05, 1); play('secondary_blast', e.position, 0.9, 1.1, out, 0.04); play('rumble', null, 1, 1.2);
           play('sparks', null, 1, 0.9, out, 0.45); play('sparks', null, 0.85, 0.8, out, 1.0);
@@ -190,6 +193,14 @@ export function createSfx(level, { base = 'assets/relay/sfx/' } = {}) {
       }
       const want = loops(level, state);
       const ear = state.eye?.position ?? [0, 0, 0];
+      const b = state.boss, c = level.boss?.center;
+      if (b?.target && c && b.hp > 0) { // the core's mount grinds as it turns to follow you
+        const d = [b.target[0] - c[0], b.target[1] - c[1], b.target[2] - c[2]], n = Math.hypot(...d) || 1, u = d.map((v) => v / n);
+        if (aimDir && frame.dt) turn += (Math.acos(Math.min(1, u[0] * aimDir[0] + u[1] * aimDir[1] + u[2] * aimDir[2])) / frame.dt - turn) * Math.min(1, frame.dt * 6);
+        aimDir = u;
+        want.boss_servo = Math.min(1, 0.15 + turn / 1.2) * 0.9;
+      } else aimDir = null;
+      busy = b?.phase === 'fire' || clock < loudUntil;
       for (const id of new Set([...Object.keys(want), ...live.keys()])) loop(id, want[id] ?? 0, want[id] ? sourceOf(id, level, state, ear) : null);
       // footsteps and jumps from the player's own motion
       const p = state.player;
@@ -207,6 +218,7 @@ export function createSfx(level, { base = 'assets/relay/sfx/' } = {}) {
         [[L.positionX, e[12]], [L.positionY, e[13]], [L.positionZ, e[14]], [L.forwardX, -e[8]], [L.forwardY, -e[9]], [L.forwardZ, -e[10]], [L.upX, e[4]], [L.upY, e[5]], [L.upZ, e[6]]].forEach(([q, v]) => q.setValueAtTime(v, t));
       } else { L.setPosition(e[12], e[13], e[14]); L.setOrientation(-e[8], -e[9], -e[10], e[4], e[5], e[6]); }
     },
+    busy: () => busy, // a set piece is going off: the music steps back
     pause(on) {
       if (on === paused) return;
       paused = on;

@@ -170,8 +170,8 @@ const views = createViews(renderer, scene, camera, { low });
 const hud = createHUD(chamberDef);
 const bossHud = level.boss && createBossHud(level);
 const voice = createVoice(level); // the Concierge through the intercom (src/audio/voice.js)
-const music = createMusic(level, { voice });
-const sfx = createSfx(level); // ElevenLabs effects on the sim's events, placed where they happen // background tracks: per stage, the lift, the fight, the escape
+const sfx = createSfx(level); // ElevenLabs effects on the sim's events, placed where they happen
+const music = createMusic(level, { voice, sfx }); // background tracks: per stage, the lift, the fight, the escape; steps back for set pieces
 const story = createStory(level, { chamber: isSpillway ? chamber : null, signage, lifts, voice,
   caption: document.getElementById('caption'), hud: document.getElementById('hud') });
 const tool = createTool(renderer, { low, environment: () => scene.environment });

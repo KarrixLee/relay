@@ -28,7 +28,7 @@ test('state changes ring once: power, door, link, core death, a thrown cell', ()
 });
 test('every sound in the list is used somewhere', async () => {
   const src = readFileSync(new URL('../../src/audio/sfx.js', import.meta.url), 'utf8');
-  const unused = [...ids].filter((id) => !src.includes(`'${id}'`) && !src.includes(`out.${id} `) && !['amb_lab', 'amb_hull', 'amb_security', 'amb_reactor'].includes(id));
+  const unused = [...ids].filter((id) => !src.includes(`'${id}'`) && !src.includes(`out.${id} `) && !src.includes(`.${id} =`) && !['amb_lab', 'amb_hull', 'amb_security', 'amb_reactor'].includes(id));
   assert.deepEqual(unused, []);
 });
 import { sourceOf } from '../../src/audio/sfx.js';
