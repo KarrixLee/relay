@@ -71,7 +71,7 @@ Palette: a clean, warm sci-fi lab that decays stage by stage. Mechanism stingers
 | beam_burn | loop | Laser burning a metal surface, sizzling and crackling sparks, seamless | portal flare |
 | receiver_charge | one | Energy receiver charging up, rising tone locking into a clean sustained note in D | |
 | zapped | loop | Electric shock crackling over a body, harsh arcs and buzz, seamless | robot shock |
-| gel_pour | loop | Thick viscous gel pouring from a pipe onto the floor, gloopy splatter, seamless | |
+| gel_pour | loop | Thick liquid paint streaming steadily from a pipe into a shallow pool, smooth continuous soft pour, gentle low bubbling, no splats, no drips, no rhythm, seamless | |
 | gel_splash | one | Small thick gel droplet splat | |
 | bounce | one | Springy bouncy gel launch, rubbery boing with a wet edge | |
 | slide | loop | Fast sliding on slippery gel, smooth slick friction, seamless | |

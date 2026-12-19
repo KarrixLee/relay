@@ -28,14 +28,22 @@ export function dropouts(seconds, rate, seed) {
   return out.sort((a, b) => a[0] - b[0]);
 }
 // A glitching line's plan: the first 0.11 s repeated (stutters: start times), the line itself after
-// lead seconds, and hard pitch steps every 0.18 s ([seconds into the line, playback rate]).
+// lead seconds, and pitch every 0.18 s ([seconds into the line, playback rate, slide?]). Up to glitch .4
+// the steps stay small; past it the voice is breaking: it dives to half pitch or squeals near double,
+// sliding there, and a fully broken line (glitch 1) winds down at the end like a dying tape.
 export function glitchPlan(seconds, glitch, seed) {
   if (!glitch) return { stutters: [], lead: 0, rates: [] };
   let s = seed >>> 0 || 1;
   const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
   const stutters = Array.from({ length: 1 + Math.round(glitch * 2) }, (_, i) => i * 0.13);
   const rates = [];
-  for (let at = 0; at < seconds; at += 0.18) rates.push([at, 1 + (rnd() - 0.5) * 0.24 * glitch]);
+  const wild = Math.max(0, (glitch - 0.4) / 0.6);
+  for (let at = 0; at < seconds; at += 0.18) {
+    const r = rnd();
+    if (r < 0.45 * wild) rates.push([at, r < 0.22 * wild ? 0.5 + rnd() * 0.15 : 1.6 + rnd() * 0.3, true]); // dive or squeal
+    else rates.push([at, 1 + (rnd() - 0.5) * 0.24 * glitch]);
+  }
+  if (glitch >= 1 && seconds > 0.5) rates.push([seconds - 0.45, 0.25, true]); // the tape dies
   return { stutters, lead: stutters.length * 0.13, rates };
 }
 // Ceiling speakers: points 7 m apart over every ceiling solid's underside (level.speakers wins).
@@ -127,7 +135,7 @@ export function createVoice(level, { base = 'assets/relay/voice/', preset } = {}
       return s;
     });
     const src = new AudioBufferSourceNode(ctx, { buffer: buf });
-    for (const [at, rate] of plan.rates) src.playbackRate.setValueAtTime(rate, t + at);
+    for (const [at, rate, slide] of plan.rates) slide ? src.playbackRate.exponentialRampToValueAtTime(rate, t + at + 0.12) : src.playbackRate.setValueAtTime(rate, t + at);
     src.connect(hp);
     src.start(t);
     for (const [at, dur] of dropouts(len - plan.lead, P.dropouts + 6 * glitch, hash(id))) {

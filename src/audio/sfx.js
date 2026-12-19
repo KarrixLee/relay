@@ -11,7 +11,8 @@ export const ON = {
   pickup: 'cell_grab', drop: 'cell_drop', refused: 'cell_short', dissolve: 'cell_dissolve',
   button: (e) => (e.accepted ? 'button_press' : 'button_reject'),
   dispenser: (e) => ({ preparing: 'dispenser_load', dispensing: 'dispenser_slide' })[e.state] ?? null,
-  release: 'dispenser_release', splash: 'gel_splash', drenched: 'gel_splat', launch: 'launch_pad',
+  release: 'dispenser_release', // splash: every paint blob landing (tubes pour ~40/s) — the pour loop covers it
+  paint: 'gel_splash', drenched: 'gel_splat', launch: 'launch_pad',
   burned: 'death_burn', shocked: 'death_shot', crushed: 'death_crushed',
   fall: (e) => (e.cause === 'water' ? 'death_water' : 'death_crushed'),
   fieldPass: 'field_pass', won: 'won',
@@ -131,7 +132,7 @@ export function createSfx(level, { base = 'assets/relay/sfx/' } = {}) {
   }, { capture: true });
   function play(id, at, rate = 1, gain = 1, bus = out, when = 0) {
     const buf = bufs.get(id), now = ctx.currentTime;
-    if (!buf || (paused && bus === out) || (!when && now - (last.get(id) ?? -1) < 0.06)) return; // the same sound twice in a frame is one sound
+    if (!buf || (paused && bus === out) || (!when && now - (last.get(id) ?? -1) < (id === 'gel_splash' ? 1.2 : 0.06))) return; // the same sound twice in a frame is one sound
     last.set(id, now);
     const src = new AudioBufferSourceNode(ctx, { buffer: buf, playbackRate: rate });
     let node = src.connect(new GainNode(ctx, { gain: gain * (BIG[id] ?? 1) }));

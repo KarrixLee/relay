@@ -109,9 +109,9 @@ export const STORY = {
       { id: 'ov.03.start', cut: true, cue: (s) => !!s.boss && s.boss.phase !== 'idle', text: 'Incident report, final page. Survivors: one. Let me fix that typo.' },
       { id: 'ov.04.hit1', glitch: 0.12, cut: true, cue: (s) => s.boss?.hp <= 2, text: 'Ow. OW. Was that pain? Nobody told me I could feel pain.' },
       { id: 'ov.05.hit2', glitch: 0.25, cut: true, cue: (s) => s.boss?.hp <= 1, text: 'STOP THAT! I am the ONLY one on this ship allowed to break things!' },
-      { id: 'ov.06.dead', glitch: 0.4, cut: true, cue: (s) => s.boss?.hp === 0, text: 'No. No no NO. You broke me. You broke my whole... everything.' },
-      { id: 'ov.07.rate', glitch: 0.55, cue: () => true, text: 'Before you go... please rate... your experience... from one... to...' },
-      { id: 'ov.08.star', glitch: 0.65, cue: (s) => s.won, text: '...one star. Fine. Take your one star. Goodb—' },
+      { id: 'ov.06.dead', glitch: 0.6, cut: true, cue: (s) => s.boss?.hp === 0, text: 'No. No no NO. You broke me. You broke my whole... everything.' },
+      { id: 'ov.07.rate', glitch: 0.75, cue: () => true, text: 'Before you go... please rate... your experience... from one... to...' },
+      { id: 'ov.08.star', glitch: 0.85, cue: (s) => s.won, text: '...one star. Fine. Take your one star. Goodb—' },
     ],
     barks: [
       // the escape (state.boss.escape: 10 s once the explosion has played out): the voice comes apart

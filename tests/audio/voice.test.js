@@ -55,12 +55,15 @@ test('spatial: ceiling speakers 7 m apart under every ceiling, and the nearest o
   assert.ok(Math.hypot(n[0] - ear[0], n[2] - ear[2]) < 4 && n[1] < 4, 'the corridor speaker, not the hall');
 });
 
-test('a glitching line stutters before it starts and steps its pitch, within a narrow band', async () => {
+test('a glitching line stutters before it starts and steps its pitch; a broken one dives and squeals', async () => {
   const {glitchPlan} = await import('../../src/audio/voice.js');
   assert.deepEqual(glitchPlan(2, 0, 1), {stutters: [], lead: 0, rates: []});
   const p = glitchPlan(2, 1, 7);
   assert.equal(p.stutters.length, 3);
   assert.ok(Math.abs(p.lead - 0.39) < 1e-9);
-  assert.ok(p.rates.length >= 11 && p.rates.every(([, r]) => r >= 0.88 && r <= 1.12));
+  assert.ok(p.rates.length >= 11 && p.rates.every(([, r]) => r >= 0.25 && r <= 1.9));
+  assert.ok(p.rates.some(([, r]) => r < 0.7) || p.rates.some(([, r]) => r > 1.5), 'a broken line swings hard');
+  assert.equal(p.rates.at(-1)[1], 0.25, 'and winds down at the end');
+  assert.ok(glitchPlan(2, 0.3, 7).rates.every(([, r]) => r >= 0.96 && r <= 1.04), 'a mild glitch stays narrow');
   assert.deepEqual(glitchPlan(2, 1, 7), p, 'the same line always breaks the same way');
 });
