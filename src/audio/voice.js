@@ -155,6 +155,7 @@ export function createVoice(level, { base = 'assets/relay/voice/', preset } = {}
   return {
     ready, play, stop, listen,
     has: (id) => clips.has(id),
+    speaking: () => !!current,
     pause(on) { // the voice holds with the game
       if (on === paused) return;
       paused = on;
