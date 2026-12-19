@@ -35,6 +35,7 @@ import { createLiftEffects } from './src/fx/lift.js';
 import { runOver } from './src/sim/lift.js';
 import { createVoice } from './src/audio/voice.js';
 import { createMusic } from './src/audio/music.js';
+import { createSfx } from './src/audio/sfx.js';
 import { createStory } from './src/story.js';
 import { zoneAt } from './src/level.js';
 import { loadSettings, createSettingsPanel, createFpsMeter, installReducedMotion } from './src/settings.js';
@@ -169,7 +170,8 @@ const views = createViews(renderer, scene, camera, { low });
 const hud = createHUD(chamberDef);
 const bossHud = level.boss && createBossHud(level);
 const voice = createVoice(level); // the Concierge through the intercom (src/audio/voice.js)
-const music = createMusic(level, { voice }); // background tracks: per stage, the lift, the fight, the escape
+const music = createMusic(level, { voice });
+const sfx = createSfx(level); // ElevenLabs effects on the sim's events, placed where they happen // background tracks: per stage, the lift, the fight, the escape
 const story = createStory(level, { chamber: isSpillway ? chamber : null, signage, lifts, voice,
   caption: document.getElementById('caption'), hud: document.getElementById('hud') });
 const tool = createTool(renderer, { low, environment: () => scene.environment });
@@ -244,6 +246,7 @@ function pause() {
   active = false;
   voice.pause(true);
   music.pause(true);
+  sfx.pause(true);
   clearInput();
   if (document.pointerLockElement === canvas) document.exitPointerLock();
 }
@@ -259,6 +262,7 @@ function start() {
   active = true;
   voice.pause(false);
   music.pause(false);
+  sfx.pause(false);
   dragMode = false;
   if (!canvas.requestPointerLock) return dragFallback();
   try { canvas.requestPointerLock()?.catch(dragFallback); }
@@ -429,6 +433,8 @@ function frame(now) {
   }
   camera.updateMatrixWorld();
   music.update(state);
+  sfx.update(state, frameInfo);
+  sfx.listen(camera);
   voice.listen(camera); // the speakers are placed in the room: your ears follow the camera
   chamber.fx?.(state, preview ? { ...frameInfo, dt: elapsed } : frameInfo, camera); // chamber 3: zone culling, bolts
   // A death holds the camera on the fall, then fades in at the respawn; the sim waits meanwhile.

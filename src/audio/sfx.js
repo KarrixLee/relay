@@ -1,0 +1,99 @@
+// Sound effects (ElevenLabs takes in assets/relay/sfx, list in docs/sound-list.md).
+// One-shots hang off the sim's frame events and play where they happened; loops follow the state.
+const AMB = { 'relay-spillway': 'amb_lab', 'relay-breach': 'amb_hull', 'relay-lockdown': 'amb_security', 'relay-overload': 'amb_reactor' };
+
+// event kind → sound id (or a function of the event; null = nothing)
+export const ON = {
+  shot: 'portal_fire', fire: 'portal_open', blocked: 'portal_blocked', transfer: 'portal_through',
+  invalid: (e) => (e.field ? 'portal_fail' : 'portal_blocked'),
+  closed: (e) => (e.death ? null : 'portal_close'),
+  land: (e) => (e.speed > 3 ? 'land' : null), coatJump: 'bounce',
+  pickup: 'cell_grab', drop: 'cell_drop', refused: 'cell_short', dissolve: 'cell_dissolve',
+  button: (e) => (e.accepted ? 'button_press' : 'button_reject'),
+  dispenser: (e) => ({ preparing: 'dispenser_load', dispensing: 'dispenser_slide' })[e.state] ?? null,
+  release: 'dispenser_release', splash: 'gel_splash', drenched: 'gel_splat', launch: 'launch_pad',
+  burned: 'death_burn', shocked: 'death_shot', crushed: 'death_crushed',
+  fall: (e) => (e.cause === 'water' ? 'death_water' : 'death_crushed'),
+  fieldPass: 'field_pass', won: 'won',
+  lift: (e) => ({ open: 'lift_chime', closing: 'lift_doors', departing: 'lift_hiss' })[e.phase] ?? null,
+  spotted: 'robot_spotted', zap: 'robot_fire', robotDown: 'robot_down',
+  panelHit: (e) => (e.remaining ? 'wall_hit' : 'wall_break'), coverBreak: 'wall_break', pillarDisabled: 'pillar_down',
+  bossStrike: 'strike', bossShield: 'core_shield', bossRoute: 'core_shield', bossHit: (e) => (e.hp ? 'core_hit' : 'core_death'),
+  bossPhase: (e) => ({ fire: 'laser_fire', recharge: 'core_open', aim: 'laser_lock' })[e.phase] ?? null,
+};
+
+// Which loops the moment wants, and how loud.
+export function loops(level, s) {
+  const out = { [AMB[level.id] ?? 'amb_lab']: 0.5 }, b = s.boss, L = s.lifts;
+  if (b && b.hp > 0) { out.core_hum = 0.45; if (b.phase === 'aim') out.laser_charge = 0.5; }
+  if (b?.escape != null && !s.won) { out.escape_alarm = 0.5; out.collapse = 0.6; }
+  if (L?.arrival?.phase === 'arriving' || L?.exit?.phase === 'departing') out.lift_ride = 0.6;
+  if (s.held) out.cell_carry = 0.35;
+  return out;
+}
+
+export function createSfx(level, { base = 'assets/relay/sfx/' } = {}) {
+  const AC = globalThis.AudioContext ?? globalThis.webkitAudioContext;
+  if (!AC || typeof fetch === 'undefined') return { update() {}, listen() {}, pause() {} };
+  const ctx = new AC(), out = new GainNode(ctx, { gain: 0.8 });
+  out.connect(ctx.destination);
+  const bufs = new Map(), last = new Map(), live = new Map();
+  let paused = true, stride = 0, wasGrounded = true;
+  const wake = () => { if (ctx.state === 'suspended' && !paused) ctx.resume(); };
+  for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, wake, { capture: true });
+  fetch(`${base}manifest.json`).then((r) => r.json()).then((ids) => Promise.all(ids.map((id) =>
+    fetch(`${base}${id}.mp3`).then((r) => r.arrayBuffer()).then((a) => ctx.decodeAudioData(a)).then((b) => bufs.set(id, b)).catch(() => {})))).catch(() => {});
+
+  function play(id, at, rate = 1, gain = 1) {
+    const buf = bufs.get(id), now = ctx.currentTime;
+    if (!buf || paused || now - (last.get(id) ?? -1) < 0.06) return; // the same sound twice in a frame is one sound
+    last.set(id, now);
+    const src = new AudioBufferSourceNode(ctx, { buffer: buf, playbackRate: rate });
+    let node = src.connect(new GainNode(ctx, { gain }));
+    if (at) node = node.connect(new PannerNode(ctx, { panningModel: 'equalpower', distanceModel: 'inverse', refDistance: 3, rolloffFactor: 1, positionX: at[0], positionY: at[1], positionZ: at[2] }));
+    node.connect(out);
+    src.start();
+  }
+  function loop(id, level) {
+    let l = live.get(id);
+    if (!l && level > 0 && bufs.has(id)) {
+      const src = new AudioBufferSourceNode(ctx, { buffer: bufs.get(id), loop: true }), g = new GainNode(ctx, { gain: 0 });
+      src.connect(g).connect(out); src.start();
+      live.set(id, (l = { src, g, level: 0 }));
+    }
+    if (!l || l.level === level) return;
+    l.level = level;
+    l.g.gain.setTargetAtTime(level, ctx.currentTime, 0.4);
+    clearTimeout(l.stop);
+    if (!level) l.stop = setTimeout(() => { l.src.stop(); live.delete(id); }, 2500);
+  }
+
+  return {
+    update(state, frame = {}) {
+      if (paused) return;
+      for (const e of frame.events ?? []) { const id = typeof ON[e.kind] === 'function' ? ON[e.kind](e) : ON[e.kind]; if (id) play(id, e.position); }
+      const want = loops(level, state);
+      for (const id of new Set([...Object.keys(want), ...live.keys()])) loop(id, want[id] ?? 0);
+      // footsteps and jumps from the player's own motion
+      const p = state.player;
+      if (p) {
+        const [vx, vy, vz] = p.velocity ?? [0, 0, 0];
+        if (p.grounded) { stride += Math.hypot(vx, vz) * (frame.dt ?? 0); if (stride > 1.9) { stride = 0; play('step', null, 0.9 + Math.random() * 0.2, 0.5); } }
+        else if (wasGrounded && vy > 1.5) play('jump', null, 1, 0.6);
+        wasGrounded = p.grounded;
+      }
+    },
+    listen(camera) { // ears at the eye, facing where you look
+      const e = camera.matrixWorld.elements, L = ctx.listener;
+      if (L.positionX) {
+        const t = ctx.currentTime;
+        [[L.positionX, e[12]], [L.positionY, e[13]], [L.positionZ, e[14]], [L.forwardX, -e[8]], [L.forwardY, -e[9]], [L.forwardZ, -e[10]], [L.upX, e[4]], [L.upY, e[5]], [L.upZ, e[6]]].forEach(([q, v]) => q.setValueAtTime(v, t));
+      } else { L.setPosition(e[12], e[13], e[14]); L.setOrientation(-e[8], -e[9], -e[10], e[4], e[5], e[6]); }
+    },
+    pause(on) {
+      if (on === paused) return;
+      paused = on;
+      if (on) ctx.suspend(); else ctx.resume();
+    },
+  };
+}
