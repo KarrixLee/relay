@@ -556,6 +556,7 @@ function collapse(low,calm){
   group.add(puffs);
   let cursor=0, clock=0;
   function burst(p,mass,glass){
+    globalThis.dispatchEvent?.(new CustomEvent('relay:landing',{detail:{p:[p.x,p.y,p.z],mass,glass}})); // src/audio/sfx.js plays the impact
     const dusts=Math.round(THREE.MathUtils.clamp(3+mass*5,3,16)), glints=glass?(low?8:16):0;
     for(let n=0;n<dusts+glints;n++){
       const i=cursor++%N, a=rnd()*Math.PI*2, isGlint=n>=dusts;

@@ -82,7 +82,10 @@ export function sourceOf(id, level, s, e) {
 }
 
 // Set-piece sounds: heard across the whole arena (they still pan), louder than the rest.
-export const BIG = { shield_open: 1.5, shield_close: 1.6, core_hit: 1.8, core_death: 1.8, core_shield: 1.3, core_open: 1.3, laser_fire: 2, strike: 2, wall_break: 1.3, pillar_down: 1.3, dome_shatter: 1.8, secondary_blast: 1.6 };
+export const BIG = { debris_land: 1.3, shield_open: 1.5, shield_close: 1.6, core_hit: 1.8, core_death: 1.8, core_shield: 1.3, core_open: 1.3, laser_fire: 1.5, strike: 1.5, wall_break: 1.3, pillar_down: 1.3, dome_shatter: 1.8, secondary_blast: 1.6 };
+
+// Rapid-fire sounds: a new shot cuts the last one short instead of piling on top of it.
+export const MONO = new Set(['robot_fire', 'laser_fire', 'strike', 'strike_warn', 'laser_lock']);
 
 // Which loops the moment wants, and how loud.
 export function loops(level, s) {
@@ -117,17 +120,19 @@ export function createSfx(level, { base = 'assets/relay/sfx/' } = {}) {
   const ctx = new AC(), main = new GainNode(ctx, { gain: 0.8 }), out = new GainNode(ctx, { gain: 0 }), ui = new GainNode(ctx, { gain: 0.6 });
   main.connect(new DynamicsCompressorNode(ctx, { threshold: -6, knee: 4, ratio: 12, attack: 0.002, release: 0.15 })).connect(ctx.destination); // catches stacked set pieces before they clip
   out.connect(main); ui.connect(main); // out: the game (muted while paused); ui: menus
-  let crashed = false, aimDir = null, turn = 0, busy = false, loudUntil = 0, prev = {}, clock = 0, nextAmb = 8, nextDebris = 0, active = false;
+  let crashed = false, aimDir = null, turn = 0, busy = false, loudUntil = 0, prev = {}, clock = 0, nextAmb = 8, active = false;
   const later = []; // [time, id, position]
   const DEATH = new Set(['burned', 'shocked', 'fall', 'crushed']);
   const FAULTS = level.id === 'relay-spillway' ? [] : ['light_buzz', 'sparks', 'servo_strain'];
-  const bufs = new Map(), last = new Map(), live = new Map();
+  const bufs = new Map(), last = new Map(), live = new Map(), mono = new Map();
   let paused = true, stride = 0, wasGrounded = true;
   const wake = () => { if (ctx.state === 'suspended') ctx.resume(); };
   for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, wake, { capture: true });
   fetch(`${base}manifest.json`).then((r) => r.json()).then((ids) => Promise.all(ids.map((id) =>
     fetch(`${base}${id}.mp3`).then((r) => r.arrayBuffer()).then((a) => ctx.decodeAudioData(a)).then((b) => bufs.set(id, b)).catch(() => {})))).catch(() => {});
 
+  const landings = []; // the ceiling coming down after the core dies (src/chamber/cinematic.js)
+  addEventListener('relay:landing', (e) => { if (landings.length < 16) landings.push(e.detail); });
   const BTN = 'button,a,[role=button]';
   addEventListener('click', (e) => { if (e.target.closest?.(BTN)) play('ui_click', null, 1, 1, ui); }, { capture: true });
   addEventListener('pointerover', (e) => { // a soft, higher tick as you move onto a button
@@ -139,7 +144,13 @@ export function createSfx(level, { base = 'assets/relay/sfx/' } = {}) {
     if (!buf || (paused && bus === out) || (!when && now - (last.get(id) ?? -1) < (id === 'gel_splash' ? 1.2 : 0.06))) return; // the same sound twice in a frame is one sound
     last.set(id, now);
     const src = new AudioBufferSourceNode(ctx, { buffer: buf, playbackRate: rate });
-    let node = src.connect(new GainNode(ctx, { gain: gain * (BIG[id] ?? 1) }));
+    const g = new GainNode(ctx, { gain: gain * (BIG[id] ?? 1) * (id === 'robot_fire' ? 0.45 : 1) });
+    let node = src.connect(g);
+    if (MONO.has(id)) {
+      const old = mono.get(id);
+      if (old) { old.g.gain.setTargetAtTime(0, now + when, 0.03); try { old.src.stop(now + when + 0.15); } catch {} }
+      mono.set(id, { src, g });
+    }
     if (at) node = node.connect(new PannerNode(ctx, { panningModel: 'equalpower', distanceModel: 'inverse', refDistance: BIG[id] ? 40 : 3, rolloffFactor: 1, positionX: at[0], positionY: at[1], positionZ: at[2] }));
     node.connect(bus);
     src.start(now + when);
@@ -168,7 +179,7 @@ export function createSfx(level, { base = 'assets/relay/sfx/' } = {}) {
       // Spillway's exit ride crashes after the run is over (the game has paused itself), so it plays past the pause
       if (state.crash && !crashed) { crashed = true; play('crash', null, 1, 1, ui); play('rumble', null, 1, 0.8, ui, 0.3); play('crash', null, 0.85, 0.6, ui, 1.1); play('crash_alarm', null, 1, 0.5, ui, 1.6); }
       if (!state.crash) crashed = false;
-      if (paused) return;
+      if (paused) { landings.length = 0; return; }
       clock += frame.dt ?? 0;
       for (const e of frame.events ?? []) {
         const id = typeof ON[e.kind] === 'function' ? ON[e.kind](e) : ON[e.kind];
@@ -188,9 +199,13 @@ export function createSfx(level, { base = 'assets/relay/sfx/' } = {}) {
         nextAmb = clock + 10 + Math.random() * 15;
         play(FAULTS[(Math.random() * FAULTS.length) | 0], [eye[0] + (Math.random() - 0.5) * 16, eye[1] + 3, eye[2] + (Math.random() - 0.5) * 16], 0.9 + Math.random() * 0.2, 0.5);
       }
-      if (eye && state.boss?.escape != null && !state.won && clock > nextDebris) { // the dome coming down around you
-        nextDebris = clock + 0.5 + Math.random();
-        play('debris_land', [eye[0] + (Math.random() - 0.5) * 12, eye[1], eye[2] + (Math.random() - 0.5) * 12], 0.85 + Math.random() * 0.3, 0.7);
+      for (const { p, mass, glass } of landings.splice(0)) { // every piece of ceiling that lands, sized by its weight
+        last.delete('debris_land'); // pieces land together; each one is heard
+        if (glass) play('dome_shatter', p, 1.5 + Math.random() * 0.3, 0.6);
+        else play('debris_land', p, 1.25 - Math.min(mass, 2.5) * 0.2 + Math.random() * 0.1, 0.6 + mass * 0.35);
+        if (mass >= 2) play('wall_break', p, 0.9, 0.7);
+        else if (mass >= 1.5) play('crash', p, 1.3, 0.5);
+        loudUntil = clock + 1;
       }
       const want = loops(level, state);
       const ear = state.eye?.position ?? [0, 0, 0];
