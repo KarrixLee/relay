@@ -2,13 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { level } from '../fixtures/spillway-box.js';
 import { level as overload, ductParts, ductRobot } from '../../src/level4.js';
-import { SENTRY } from '../../src/sim/security.js';
+import { SENTRY, ROBOT, dropPath } from '../../src/sim/security.js';
 import { controls } from './rig.js';
 
 // boss.test.js's self-feeding arena (one portal pair, the core breaks in ~40 s with the player
-// safe behind cover), with three of chamber 4's ducts on the south wall: two armed, one empty.
+// safe behind cover), with two of chamber 4's ducts high on the south wall.
 function arena(robot = { arc: 0 }) {
-  const parts = [['duct.e', [6.5, 11], [0, -1], 'R0'], ['duct.w', [-6.2, 11], [0, -1], 'R1'], ['duct.mid', [4, 11], [0, -1]]].map(a => ductParts(...a));
+  const parts = [['duct.e', [6.5, 11], [0, -1], 'R0'], ['duct.w', [-6.2, 11], [0, -1], 'R1']].map(a => ductParts(...a));
   const ducts = parts.map(p => p.duct);
   return {
     ...level, pad: undefined,
@@ -34,7 +34,7 @@ const until = (c, done, limit = 120 * 60) => {
   assert.fail('timed out');
 };
 
-test('reinforcements wait unseen in their ducts, burst 1 s after the warning at the last hp, and fall with the core', () => {
+test('reinforcements wait unseen in their ducts, burst 1 s after the warning at the last hp, drop out onto their wheels and fall with the core', () => {
   const room = arena(), c = start(room);
   const ids = room.robots.map(r => r.id);
   // dormant: inactive, not colliding, not blocking shots or sight
@@ -48,7 +48,7 @@ test('reinforcements wait unseen in their ducts, burst 1 s after the warning at 
   const warned = until(c, s => s.reinforce.phase === 'warning');
   assert.equal(warned.boss.hp, 1);
   const warns = warned.events.filter(e => e.kind === 'ductWarn');
-  assert.deepEqual(warns.map(e => e.sourceId), ['duct.e', 'duct.w'], 'the empty duct stays shut');
+  assert.deepEqual(warns.map(e => e.sourceId), ['duct.e', 'duct.w']);
   assert.ok(warned.robots.every(r => r.dormant));
   const t0 = warned.tick;
   const out = until(c, s => s.events.some(e => e.kind === 'ductBurst'));
@@ -56,21 +56,29 @@ test('reinforcements wait unseen in their ducts, burst 1 s after the warning at 
   assert.deepEqual(out.events.filter(e => e.kind === 'ductBurst').map(e => e.robot), ids);
   assert.deepEqual(out.reinforce, { phase: 'out', t: 0, open: ['duct.e', 'duct.w'] });
   assert.ok(ids.every(id => c.sim.colliders().blockers.includes(id)));
-  assert.ok(out.robots.every(r => !r.dormant && r.alive && !r.active), 'rolling out: not armed yet');
-  // each rolls 1.9 m straight out of its mouth onto the floor, stops and arms
-  const parked = c.tick({}, 240); // 2.5 m from inside the duct at 1.4 m/s
-  for (const [i, d] of room.reinforce.ducts.filter(d => d.robot).entries()) {
-    const r = parked.robots[i], p = r.position;
-    assert.ok(Math.abs(p[0] - d.mouth[0]) < 1e-6 && Math.abs(p[2] - (d.mouth[2] - 1.9)) < 1e-3, String(p));
-    assert.ok(r.active && r.alive && Math.hypot(...r.velocity) < 1e-6);
+  assert.ok(out.robots.every(r => !r.dormant && r.alive && !r.active), 'dropping out: not armed yet');
+  const burstAt = Object.fromEntries(out.events.filter(e => e.kind === 'ductBurst').map(e => [e.sourceId, e.position]));
+  for (const d of room.reinforce.ducts) assert.deepEqual(burstAt[d.id], d.mouth, 'the burst sounds at the torn mouth');
+  // each drives out, slides down the sagged end, drops to the floor upright and arms there
+  const T = Math.ceil(dropPath(room.reinforce.ducts[0], room.reinforce.speed).T * 120);
+  const mid = c.tick({}, T >> 1);
+  assert.ok(mid.robots.every(r => !r.active && r.position[1] > 2), 'still on its way down');
+  const parked = c.tick({}, T - (T >> 1) + 2);
+  assert.deepEqual(c.events.filter(e => e.kind === 'robotImpact').map(e => e.sourceId), ids);
+  for (const [i, d] of room.reinforce.ducts.entries()) {
+    const r = parked.robots[i], p = r.position, land = dropPath(d, room.reinforce.speed).land, [qx, , qz] = r.quaternion;
+    assert.ok(Math.hypot(p[0] - land[0], p[2] - land[2]) < 1e-3 && Math.abs(p[1] - ROBOT.half[1]) < .01, String(p));
+    assert.ok(1 - 2 * (qx * qx + qz * qz) > .999, 'on its wheels');
+    assert.ok(r.active && r.alive && Math.hypot(...r.velocity) < .2, JSON.stringify(r));
   }
+  assert.ok(!c.events.some(e => e.kind === 'robotDown'), 'the fall never downs it');
   assert.equal(parked.robots.filter(r => r.alive && !r.dormant).length, 2, 'never more than two');
   const dead = until(c, s => s.boss.hp === 0);
   const downs = c.events.filter(e => e.kind === 'robotDown');
   assert.deepEqual(downs.map(e => [e.sourceId, e.cause]), ids.map(id => [id, 'boss']));
   assert.ok(dead.robots.every(r => !r.alive));
   assert.ok(!c.events.some(e => e.kind === 'shocked'));
-  // a reset puts the wave back in the ducts, covers shut
+  // a reset puts the wave back in the ducts
   const reset = c.tick({ resetPressed: true });
   assert.ok(reset.robots.every(r => r.dormant && r.alive && !r.active));
   assert.equal(reset.reinforce.phase, 'idle');
@@ -114,19 +122,25 @@ test('a duct holds its robot while the player stands in its path; the core dying
   assert.ok(dead.robots[1].dormant && !dead.robots[0].alive);
   assert.ok(!c.events.some(e => e.kind === 'ductBurst' && e.sourceId === 'duct.w'));
 });
-test('Overload: two armed ducts and an empty one, robots dormant and clear of the throwing stations and launch landings', () => {
-  const { ducts } = overload.reinforce;
-  assert.equal(ducts.length, 3);
-  assert.equal(ducts.filter(d => d.robot).length, 2);
+test('Overload: two armed ducts on opposite walls, robots dormant and landing clear of the throwing stations, sumps and launch arcs', () => {
+  const { ducts, speed } = overload.reinforce;
+  assert.equal(ducts.length, 2);
+  assert.equal(ducts[0].normal[0], -ducts[1].normal[0], 'opposite walls');
   assert.equal(overload.robots.length, 2);
-  for (const d of ducts.filter(d => d.robot)) {
+  for (const d of ducts) {
     const r = overload.robots.find(r => r.id === d.robot);
     assert.ok(r.dormant && r.windup === 1.6);
-    const land = [d.mouth[0] + d.normal[0] * overload.reinforce.roll, d.mouth[2] + d.normal[2] * overload.reinforce.roll];
-    const far = (x, z, m) => assert.ok(Math.hypot(land[0] - x, land[1] - z) > m, `${d.id} near ${x},${z}`);
+    const { land } = dropPath(d, speed);
+    const far = (x, z, m) => assert.ok(Math.hypot(land[0] - x, land[2] - z) > m, `${d.id} near ${x},${z}`);
     for (const s of overload.stations) far(s.x, s.z, 2.5);
     for (const s of overload.supplies) far(s.button.position[0], 0, 3);
     for (const l of overload.launchers) { far(l.position[0], l.position[2], 2.5); far(l.target[0], l.target[2], 2.5); }
     far(overload.checkpoints[0].position[0], overload.checkpoints[0].position[2], 8);
+    for (const p of overload.pourers) assert.ok(Math.abs(land[0] - p.position[0]) > 2.5 || land[2] > 8.5 || land[2] < 3.5, `${d.id} in a sump`);
+    // the duct itself stays out of the launch arcs (a lane 1.2 m wide along each flight)
+    for (const s of overload.solids.filter(s => s.id.startsWith(d.id + '.'))) for (const l of overload.launchers) {
+      const z0 = Math.min(l.position[2], l.target[2]), z1 = Math.max(l.position[2], l.target[2]);
+      assert.ok(s.max[0] < l.position[0] - .6 || s.min[0] > l.position[0] + .6 || s.max[2] < z0 - .6 || s.min[2] > z1 + .6, `${s.id} in ${l.id}`);
+    }
   }
 });

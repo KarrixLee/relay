@@ -3,7 +3,7 @@ import { hostFrame, mapPose, mapVector } from './frames.js';
 import { raycast, tryPlace } from './placement.js';
 import { LIFT, cabBoxes, doorway, liftPose } from './lift.js';
 import { createBoss } from './boss.js';
-import { createSecurity, ROBOT } from './security.js';
+import { createSecurity, dropPath, ROBOT } from './security.js';
 
 // Tuning lives in docs/physics.md. Keep the two in step.
 const DT = 1/120, EPS = 1e-7;
@@ -211,27 +211,35 @@ export function createSimulation(level, options={}) {
     return r;
   }
   // Reinforcements (level.reinforce, chamber 4): at the core's last hp, with the fight live, each
-  // duct with a `robot` warns ('ductWarn') for `warn` s, then its cover drops ('ductBurst') and the
-  // robot, woken in the duct, rolls `roll` m out along `normal` at `speed` m/s and arms on stopping.
-  // A burst waits while the player is in the robot's path. The core's death downs them ('boss'); a
-  // death or a reset puts the wave back in the ducts (dormant, covers shut) to come again.
-  const reinforce=level.reinforce, ducts=reinforce?.ducts??[];
-  const covers=ducts.map(d=>level.solids.find(s=>s.id===d.cover)).filter(Boolean), armed=ducts.filter(d=>d.robot);
+  // duct with a `robot` warns ('ductWarn') for `warn` s, then bursts ('ductBurst'): the robot, woken
+  // in the duct, drives out, slides down the sagged end and drops to the floor (dropPath, scripted:
+  // it lands on its wheels, 'robotImpact') and arms. A burst waits while the player is under the
+  // robot's way out. The core's death downs them ('boss'); a death or a reset puts the wave back in
+  // the ducts (dormant) to come again.
+  const reinforce=level.reinforce, ducts=reinforce?.ducts??[], armed=ducts.filter(d=>d.robot);
+  const paths=new Map(armed.map(d=>[d.id,dropPath(d,reinforce.speed,G)]));
   let wave;
-  const ductBot=d=>allBots.find(r=>r.id===d.robot);
+  const ductBot=d=>allBots.find(r=>r.id===d.robot), drop={p:[0,0,0],yaw:0,pitch:0};
   function burst(d){
-    const r=ductBot(d), n=v(d.normal), at=v(d.mouth);
-    r.p.copy(at).addScaledVector(n,-reinforce.inset).setY(at.y+ROBOT.half[1]);
-    r.q.copy(orientation(Math.atan2(-n.x,-n.z),0));
-    r.roll=at.addScaledVector(n,reinforce.roll).setY(r.p.y);
+    const r=ductBot(d);
+    r.drop={path:paths.get(d.id),t:0}; r.velocity.set(0,0,0); dropTo(r);
     r.dormant=false; security.wake(r.index); bots.push(r);
-    fixed=fixed.filter(s=>s.id!==d.cover);
     wave.open.push(d.id);
     event('ductBurst',d.id,d.mouth,{robot:r.id});
   }
+  // the scripted drop, one tick on; lands it (upright, still, on its wheels) at the end
+  function dropTo(r){
+    const D=r.drop, o=D.path.at(Math.min(D.t,D.path.T),drop);
+    r.p.fromArray(o.p); r.q.copy(orientation(o.yaw,o.pitch));
+    if(D.t<D.path.T-1e-9) return;
+    r.drop=null; r.velocity.set(0,0,0); r.grounded=true;
+    event('robotImpact',r.id,r.p,{speed:D.path.hit});
+  }
+  // the player is under its way out: within 1.2 m of the line from the wall to where it lands
   function inPath(d){
-    const a=v(d.mouth), n=v(d.normal), w=player.p.clone().sub(a).setY(0), along=clamp(w.dot(n),-reinforce.inset,reinforce.roll);
-    return w.addScaledVector(n,-along).length()<1.2;
+    const a=v(d.start), b=v(paths.get(d.id).land), ab=b.clone().sub(a).setY(0), w=player.p.clone().sub(a).setY(0);
+    const k=clamp(w.dot(ab)/ab.lengthSq(),0,1);
+    return w.sub(ab.multiplyScalar(k)).length()<1.2+ROBOT.half[0];
   }
   function stepWave(){
     if(!ducts.length) return;
@@ -243,7 +251,7 @@ export function createSimulation(level, options={}) {
       if(wave.open.length===armed.length){wave.phase='out'; wave.t=0;}
     }else if(wave.phase==='out') wave.t+=DT;
     if(boss.dead&&wave.phase!=='idle'){
-      for(const r of bots) if(r.def.dormant&&!r.knocked&&!r.lost){ if(held===r) release(); r.roll=null; knock(r,new Vector3(),'boss'); }
+      for(const r of bots) if(r.def.dormant&&!r.knocked&&!r.lost){ if(held===r) release(); r.drop=null; knock(r,new Vector3(),'boss'); }
       if(wave.phase==='warning') wave.phase='idle';
     }
   }
@@ -251,7 +259,6 @@ export function createSimulation(level, options={}) {
     if(!ducts.length||wave.phase==='idle') return;
     allBots=allBots.map((r,i)=>r.def.dormant?(security.sleep(i),makeBot(r.def,i)):r);
     bots=allBots.filter(r=>!r.dormant);
-    for(const c of covers) if(!fixed.includes(c)) fixed=[...fixed,c];
     wave={phase:'idle',t:0,open:[]};
   }
   function reset(){
@@ -1006,20 +1013,18 @@ export function createSimulation(level, options={}) {
     if(!ride()) move(player);
     if(held) carry();
     if(cell?.phase==='free'&&held!==cell&&support===0) move(cell);
-    for(const r of bots) if(r.roll){
-      // a robot leaving its duct drives straight out, then stops dead
-      const d=r.roll.clone().sub(r.p).setY(0), left=d.length();
-      if(r===held||left<1e-3){r.roll=null;r.velocity.x=r.velocity.z=0;continue;}
-      d.multiplyScalar(Math.min(reinforce.speed,left/DT)/left); r.velocity.x=d.x; r.velocity.z=d.z;
+    for(const r of bots) if(r.drop){
+      if(r===held){r.drop=null;continue;} // caught on the way down: carried like any robot
+      r.drop.t+=DT; dropTo(r);
     }
-    for(const r of bots) if(r!==held&&!r.lost) move(r);
+    for(const r of bots) if(r!==held&&!r.lost&&!r.drop) move(r);
     bots.forEach(r=>{const i=r.index;
       if(!r.lost&&!inside(r.p,bounds)){r.lost=true;r.velocity.set(0,0,0);security.down(i,'lost');}
       const up=upOf(r);
       if(up<ROBOT.upright&&!r.knocked){r.knocked=true;security.down(i,'tipped');}
       // the head sees from its sensor slit; it is armed only standing still on its wheels
       const s=v(ROBOT.sensor).applyQuaternion(r.q).add(r.p);
-      security.place(i,s.toArray(),headingOf(r),r!==held&&r.grounded&&!r.tipping&&!r.roll&&up>.95);
+      security.place(i,s.toArray(),headingOf(r),r!==held&&r.grounded&&!r.tipping&&!r.drop&&up>.95);
     });
     if(!riding&&((water&&inside(player.p,water))||player.p.y< -3)){
       if(held)release();

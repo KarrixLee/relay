@@ -84,28 +84,34 @@ panel('right',[5.5,5.6,0],[-1,0,0]);
 panel('left',[-5.5,5.6,0],[1,0,0]);
 panel('rear',[0,5.6,-5.5],[0,0,1]);
 box('boss.base','prop',[-2,0,-2],[2,1,2]);
-// Reinforcement ducts: a floor-level return box (the boot) under a riser that drops down the wall
-// from y DUCT.top. mouth = the floor point at the grille face, normal into the room. Solids: the
-// riser, the boot's roof, the boot's side cheeks, and a cover over the mouth that the sim drops when the duct bursts.
-// Drawn by src/chamber/ducts.js; the boot is 1.44 m wide and 1.45 m high inside, room for a robot.
-export const DUCT={depth:1.4,half:.78,inner:.72,mouth:1.45,top:4.85,riser:[.56,.95]};
-// wall = the wall-face point under the duct, normal = into the room (axis-aligned) → {solids, duct}
-export function ductParts(id,[wx,wz],[nx,nz],robot){
+// Reinforcement ducts (drawn by src/chamber/ducts.js): a trunk comes out of the wall high up and runs
+// `run` m into the room; its last section (`end` m) has torn loose along its top and hangs off its
+// bottom seam, sagged `sag` rad, and drops another `jolt` when the robot inside bursts out. Inside
+// it is `w` wide and `h` tall, its floor at y `floor`. Local frame: x along the wall, z into the room.
+export const DUCT={floor:3.7,w:1.2,h:1.32,run:2.25,end:1.5,sag:.5,jolt:.1};
+// wall = the wall point under the duct, normal = into the room (axis-aligned), face = the floor point
+// its robot turns to as it drops → {solids, duct}. Foot points for the robot's way out (dropPath in
+// src/sim/security.js): start (where it waits), hinge (the bend), lip (the torn mouth's floor edge,
+// fully sagged). mouth = the centre of the torn mouth.
+export function ductParts(id,[wx,wz],[nx,nz],robot,face=[0,0]){
   const at=(x,y,z)=>[wx+Math.abs(nz)*x+nx*z,y,wz+Math.abs(nx)*x+nz*z], solids=[];
-  const part=(name,[x0,x1],[y0,y1],[z0,z1])=>{const a=at(x0,y0,z0),b=at(x1,y1,z1);
-    solids.push({id:id+'.'+name,surface:'prop',min:a.map((v,i)=>Math.min(v,b[i])),max:a.map((v,i)=>Math.max(v,b[i]))});};
-  const {depth:D,half:H,inner:I,mouth:M,top:T}=DUCT;
-  part('riser',[-DUCT.riser[0],DUCT.riser[0]],[M,T],[0,DUCT.riser[1]]);
-  part('roof',[-H,H],[M,M+.1],[0,D]);
-  part('cheek.l',[-H,-I],[0,M],[0,D]);
-  part('cheek.r',[I,H],[0,M],[0,D]);
-  part('cover',[-I,I],[0,M],[D-.06,D]);
-  return {solids,duct:{id,mouth:at(0,0,D),normal:[nx,0,nz],cover:id+'.cover',...(robot&&{robot})}};
+  const {floor:F,w,h,run:R,end:E,sag,jolt}=DUCT, a=sag+jolt, c=Math.cos(a), s=Math.sin(a), X=w/2+.08;
+  // the sagged section, turned about its bottom seam: (y up from the seam, z along it) → [y, z]
+  const turned=(y,z)=>[F+y*c-z*s,R+y*s+z*c];
+  const part=(name,[y0,y1],[z0,z1])=>{const p=at(-X,y0,z0),q=at(X,y1,z1);
+    solids.push({id:id+'.'+name,surface:'prop',min:p.map((v,i)=>Math.min(v,q[i])),max:p.map((v,i)=>Math.max(v,q[i]))});};
+  part('trunk',[F-.12,F+h+.12],[0,R]);
+  const ends=[[-.12,0],[-.12,E],[h+.12,0],[h+.12,E]].map(([y,z])=>turned(y,z));
+  part('end',[Math.min(...ends.map(e=>e[0])),Math.max(...ends.map(e=>e[0]))],[R,Math.max(...ends.map(e=>e[1]))]);
+  const lip=turned(0,E), mouth=turned(h/2,E), m=at(0,mouth[0],mouth[1]);
+  return {solids,duct:{id,mouth:m,normal:[nx,0,nz],start:at(0,F,R-.6),hinge:at(0,F,R),lip:at(0,lip[0],lip[1]),
+    face:Math.atan2(-(face[0]-m[0]),-(face[1]-m[2])),...(robot&&{robot})}};
 }
 // The robot an armed duct holds, waiting inside it. Slower to lock than chamber 3's (windup 1.6 s, SENTRY 1.1).
-export const ductRobot=(d,i,extra)=>({id:d.robot,position:[d.mouth[0]-d.normal[0]*.6,0,d.mouth[2]-d.normal[2]*.6],
+export const ductRobot=(d,i,extra)=>({id:d.robot,position:d.start,
   yaw:Math.atan2(-d.normal[0],-d.normal[2]),pitch:0,arc:1.35,period:7,phase:i*2,fov:.42,range:24,windup:1.6,dormant:true,...extra});
-const ducts=[['duct.north',[4.5,-14],[0,1],'R0'],['duct.east',[14,-6],[-1,0],'R1'],['duct.south',[14,9],[-1,0]]].map(a=>{
+// One on each side wall, in the corners clear of the launch arcs and their landings.
+const ducts=[['duct.east',[14,-11.5],[-1,0],'R0'],['duct.west',[-14,11.5],[1,0],'R1']].map(a=>{
   const {solids:parts,duct}=ductParts(...a);
   solids.push(...parts);
   return duct;
@@ -123,7 +129,7 @@ export const level={
   checkpoints:[{id:'cp.bay',min:[-14,0,-14],max:[14,12,13],position:[0,0,12],yaw:0}],
   fields:[-1,1].map(s=>({id:'recycle.'+s,min:[s*4.7-.12,0,5.2],max:[s*4.7+.12,3.5,7.7]})),
   pourers,
-  robots,reinforce:{warn:1,inset:.6,roll:1.9,speed:1.4,ducts},
+  robots,reinforce:{warn:1,speed:1.4,ducts},
   launchers:[{id:'flight',position:[10.6,0,12.2],radius:.75,target:[10.6,0,-9],time:1.65},
     {id:'return',position:[-10.6,0,-12.2],radius:.75,target:[-10.6,0,9],time:1.65}],
   triggers:[{id:'exit',kind:'exit',min:[-1,0,-18],max:[1,2,-16.5]}],

@@ -30,6 +30,43 @@ export const aimDir = (yaw, pitch) => [-Math.sin(yaw) * Math.cos(pitch), Math.si
 // A robot def stands on `position` (the floor point under its centre) facing `yaw`: its sensor there.
 export const sensorAt = ({ position: p, yaw }) => [p[0] + Math.sin(yaw) * ROBOT.sensor[2], p[1] + ROBOT.half[1] + ROBOT.sensor[1], p[2] + Math.cos(yaw) * ROBOT.sensor[2]];
 
+// A reinforcement's scripted way out of its duct (chamber 4; d from level4's ductParts, all foot
+// points): it drives from `start` to the `hinge` at `speed`, slides down the sagged end (friction
+// `mu`) to the `lip`, then falls to the floor (y 0), righting itself and turning to `face`.
+// → { T, land (centre), hit (landing speed), at(t, out) → out = { p, yaw, pitch } } (pitch < 0: nose down).
+export function dropPath(d, speed, g = 15, mu = 0.35) {
+  const [s, h, l] = [d.start, d.hinge, d.lip], half = ROBOT.half[1];
+  const flat = Math.hypot(h[0] - s[0], h[2] - s[2]);
+  const L = Math.hypot(l[0] - h[0], l[1] - h[1], l[2] - h[2]), dir = [0, 1, 2].map((k) => (l[k] - h[k]) / L);
+  const sin = -dir[1], cos = Math.hypot(dir[0], dir[2]), tilt = Math.asin(sin);
+  const out = [dir[0] / cos, 0, dir[2] / cos], n = [out[0] * sin, cos, out[2] * sin]; // the sagged floor's normal
+  const a = g * (sin - mu * cos), t1 = flat / speed, v1 = Math.sqrt(speed * speed + 2 * a * L), t2 = t1 + (v1 - speed) / a;
+  const c0 = [0, 1, 2].map((k) => l[k] + n[k] * half), v = dir.map((x) => x * v1);
+  const t3 = (v[1] + Math.sqrt(v[1] * v[1] + 2 * g * (c0[1] - half))) / g;
+  const land = [c0[0] + v[0] * t3, half, c0[2] + v[2] * t3];
+  const yaw0 = Math.atan2(-out[0], -out[2]), turn = Math.atan2(Math.sin(d.face - yaw0), Math.cos(d.face - yaw0));
+  return {
+    T: t2 + t3, land, hit: g * t3 - v[1],
+    at(t, o) {
+      if (t < t1) { // driving out along the level trunk
+        const k = t / t1;
+        o.p[0] = s[0] + (h[0] - s[0]) * k; o.p[1] = s[1] + half; o.p[2] = s[2] + (h[2] - s[2]) * k;
+        o.yaw = yaw0; o.pitch = 0;
+      } else if (t < t2) { // over the bend and sliding down the sagged section, tipping with it
+        const u = t - t1, along = speed * u + a * u * u / 2, k = Math.min(1, along / 0.25);
+        for (let i = 0; i < 3; i++) o.p[i] = h[i] + dir[i] * along + ((i === 1 ? 1 : 0) * (1 - k) + n[i] * k) * half;
+        o.yaw = yaw0; o.pitch = -tilt * k;
+      } else { // off the lip: a short fall, righting itself and turning to face the room
+        const u = Math.min(t - t2, t3), k = u / t3;
+        for (let i = 0; i < 3; i++) o.p[i] = c0[i] + v[i] * u;
+        o.p[1] -= g * u * u / 2;
+        o.yaw = yaw0 + turn * k * k * (3 - 2 * k); o.pitch = -tilt * (1 - k);
+      }
+      return o;
+    },
+  };
+}
+
 /**
  * createSecurity(level, { blocked(from, to) → bool, event(kind, sourceId, position, extra) })
  * → { reset(), place(i, sensor, heading, active), step(dt, target) → true when the shock is lethal,

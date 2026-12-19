@@ -18,7 +18,7 @@ export const ON = {
   fieldPass: 'field_pass', won: 'won',
   lift: (e) => ({ open: 'lift_chime', closing: 'lift_doors', departing: 'lift_hiss' })[e.phase] ?? null,
   spotted: 'robot_spotted', zap: 'robot_fire', robotDown: 'robot_down',
-  ductWarn: 'duct_rattle', ductBurst: 'duct_burst', // Stage 4's last-HP reinforcements (src/sim/index.js)
+  ductWarn: 'duct_rattle', ductBurst: 'duct_burst', robotImpact: 'cell_impact', // a robot hitting the floor (thrown, or dropped from a duct) // Stage 4's last-HP reinforcements (src/sim/index.js)
   panelHit: (e) => (e.remaining ? 'wall_hit' : 'wall_break'), coverBreak: 'wall_break', pillarDisabled: 'pillar_down',
   bossStrike: 'strike', bossShield: 'core_shield', bossRoute: 'core_shield', bossHit: (e) => (e.hp ? 'core_hit' : 'core_death'),
   bossPhase: (e) => ({ fire: 'laser_fire', recharge: 'shield_open', aim: 'laser_lock' })[e.phase] ?? null,

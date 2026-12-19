@@ -2,19 +2,20 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createDucts } from '../../src/chamber/ducts.js';
-import { level } from '../../src/level4.js';
+import { level, DUCT } from '../../src/level4.js';
 
 // A stand-in for the CC0 duct kit: every node the ducts use, each a sheet and a flange mesh.
 function fakeKit() {
   const scene = new THREE.Group();
   const sheet = new THREE.MeshStandardMaterial({ name: 'modular_airduct_rectangular_01_parts02' });
   const flange = new THREE.MeshStandardMaterial({ name: 'modular_airduct_rectangular_01_parts01' });
-  for (const n of ['double_01', 'bend_01', 'brace_01', 'vent_01']) {
+  for (const n of ['connector_01', 'tripple_01', 'double_01', 'brace_01']) {
     const node = new THREE.Group();
     node.name = 'modular_airduct_rectangular_01_' + n;
     node.position.set(3, 1, 2);
-    node.add(new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.45, 1.2).translate(0, 0, 0.6), sheet));
-    if (n !== 'vent_01') node.add(new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.51, 0.05), flange));
+    const long = n.endsWith('_01') && n !== 'brace_01' && n !== 'connector_01';
+    if (long) node.add(new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.44, n === 'tripple_01' ? 1.8 : 1.2).translate(0, 0, n === 'tripple_01' ? 0.9 : 0.6), sheet));
+    node.add(new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.52, 0.05), flange));
     scene.add(node);
   }
   return { scene };
@@ -30,7 +31,7 @@ const snap = (phase, open = [], dormant = true) => ({
     position: [r.position[0], 0.62, r.position[2]], quaternion: [0, 0, 0, 1] })),
 });
 
-test('reinforcement ducts: three draws for every duct at rest, no lights, robots hidden until their duct wakes them', async () => {
+test('reinforcement ducts: three draws for both ducts, no lights, robots hidden until woken; the torn end jolts down at the burst', async () => {
   const root = new THREE.Group();
   const ducts = createDucts(root, level, { load: () => Promise.resolve(fakeKit()) });
   await ducts.ready;
@@ -39,25 +40,27 @@ test('reinforcement ducts: three draws for every duct at rest, no lights, robots
   let lights = 0;
   root.traverse((o) => { if (o.isLight) lights++; });
   assert.equal(lights, 0, 'no lights, not even the robots\' spotlights');
-  assert.equal(draws(group), 3, 'sheet, flanges and the instanced grilles (sparks idle, robots dormant)');
+  assert.equal(draws(group), 3, 'sheet, flanges and the dark inner sleeve (sparks idle, robots dormant)');
   assert.ok(ducts.sentries.nodes.every((n) => !n.group.visible));
-  // warning: the armed robots show in their ducts; the grilles rattle in place
+  const sleeve = group.getObjectByName('duct.sleeve').geometry.attributes.position;
+  const low = () => { let y = Infinity; for (let i = 0; i < sleeve.count; i++) y = Math.min(y, sleeve.getY(i)); return y; };
+  const rest = low();
+  // the lowest point is the torn lip, sagged DUCT.sag below the trunk's floor
+  assert.ok(Math.abs(rest - (DUCT.floor - DUCT.end * Math.sin(DUCT.sag))) < 0.03, String(rest));
+  // warning: the armed robots show in their ducts
   ducts.update(snap('warning'), 1 / 60);
-  const awake = ducts.sentries.nodes.filter((n) => n.group.visible).map((n) => n.id);
-  assert.deepEqual(awake, ['R0', 'R1']);
-  const grilles = group.getObjectByName('duct.grilles'), m = new THREE.Matrix4(), p = new THREE.Vector3();
-  grilles.getMatrixAt(0, m);
-  const shut = p.setFromMatrixPosition(m).clone();
-  // burst: the north grille blows off and comes to rest on the floor out in the room
-  const open = ['duct.north', 'duct.east'];
-  for (let i = 0; i < 180; i++) ducts.update(snap('out', open, false), 1 / 60);
-  grilles.getMatrixAt(0, m);
-  p.setFromMatrixPosition(m);
-  assert.ok(p.z - shut.z > 1 && p.y < 0.1, `grille at ${p.toArray()}`);
-  // a death puts the wave back: grilles shut, robots hidden
+  assert.deepEqual(ducts.sentries.nodes.filter((n) => n.group.visible).map((n) => n.id), ['R0', 'R1']);
+  // burst: the torn ends drop another DUCT.jolt and settle there
+  const open = level.reinforce.ducts.map((d) => d.id);
+  for (let i = 0; i < 90; i++) ducts.update(snap('out', open, false), 1 / 60);
+  const jolted = low();
+  assert.ok(Math.abs(jolted - (DUCT.floor - DUCT.end * Math.sin(DUCT.sag + DUCT.jolt))) < 0.03, String(jolted));
+  // and the robot leaves by the lip the sim uses
+  const lip = level.reinforce.ducts[0].lip;
+  assert.ok(Math.abs(jolted - lip[1]) < 0.03);
+  // a death puts the wave back: the ends hang as built, robots hidden
   ducts.update(snap('idle'), 1 / 60);
-  grilles.getMatrixAt(0, m);
-  assert.ok(p.setFromMatrixPosition(m).distanceTo(shut) < 0.05);
+  assert.ok(Math.abs(low() - rest) < 1e-4);
   assert.ok(ducts.sentries.nodes.every((n) => !n.group.visible));
   ducts.dispose();
   assert.equal(root.getObjectByName('ducts'), undefined);
