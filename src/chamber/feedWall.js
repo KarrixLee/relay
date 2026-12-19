@@ -46,9 +46,33 @@ export function addFeedWall(frame,host,m,index){
   const lights=new THREE.Mesh(mergeGeometries(bars),new THREE.MeshBasicMaterial({toneMapped:false}));
   bars.forEach(g=>g.dispose());
   lights.name='wall.health';
+  // A soft glow round each lit block, on the wall's front and back faces: worked out per pixel from
+  // the blocks' rectangles, so lost blocks go dark with no texture. One draw.
+  const y0=h/2+.115;
+  const halo=new THREE.Mesh(mergeGeometries([
+    new THREE.PlaneGeometry(3.3,1.1).translate(0,y0,.045),
+    new THREE.PlaneGeometry(3.3,1.1).rotateY(Math.PI).translate(0,y0,-1.045),
+  ]),new THREE.ShaderMaterial({
+    uniforms:{color:{value:lights.material.color},hp:{value:5}},
+    transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,
+    vertexShader:`varying vec2 q;void main(){q=position.xy-vec2(0.,${y0.toFixed(4)});gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+    fragmentShader:`uniform vec3 color;uniform float hp;varying vec2 q;
+      void main(){
+        float g=0.;
+        for(int i=0;i<5;i++){
+          if(float(i)>=hp)break;
+          vec2 d=max(abs(q-vec2((float(i)-2.)*.425,0.))-vec2(.19,.043),0.);
+          float r=length(d);
+          g+=exp(-r*14.)*.55+exp(-r*5.)*.2;
+        }
+        gl_FragColor=vec4(color*g*.6,1.);
+      }`,
+  }));
+  halo.name='wall.health.glow';
+  halo.renderOrder=2;
   const {mesh,ends}=fractures(index);
   mesh.name='wall.cracks';
-  frame.add(body,plate,lights,mesh);
+  frame.add(body,plate,lights,halo,mesh);
   let previous;
   return hp=>{
     if(previous===hp)return;
@@ -56,6 +80,7 @@ export function addFeedWall(frame,host,m,index){
     frame.visible=hp>0;
     if(!frame.visible)return;
     lights.geometry.setDrawRange(0,hp*36);
+    halo.material.uniforms.hp.value=hp;
     lights.material.color.setHex(hp<=1?0xff3316:hp<=3?0xff9a32:0x84fff6);
     mesh.visible=hp<5;
     mesh.geometry.setDrawRange(0,ends[5-hp]);
