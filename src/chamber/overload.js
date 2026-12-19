@@ -24,7 +24,8 @@ export function createOverload(scene,level,opts={}) {
   const stations=level.stations;
   const feeds=new Map(stations.map((s,i)=>[s.feed,i]));
   const panels=new Set(level.hosts.filter(h=>feeds.has(h.id)).map(h=>h.solid));
-  const solids=level.solids.filter(s=>!panels.has(s.id)&&!s.id.startsWith('baffle.')&&!s.id.startsWith('shield.'))
+  // boss.base is collision only: as a drawn solid it would hide the square of deck under the round drum.
+  const solids=level.solids.filter(s=>!panels.has(s.id)&&!s.id.startsWith('baffle.')&&!s.id.startsWith('shield.')&&s.id!=='boss.base')
     .flatMap(turbineOpenings)
     .map(s=>s.id==='ceiling'?{...s,surface:'prop'}:s);
   const base=createBlockout(scene,{...level,solids,hosts:level.hosts.filter(h=>!feeds.has(h.id))},opts);

@@ -699,6 +699,49 @@ function collapse(low,calm){
     }};
 }
 
+// A soft bloom under the reactor's floor rings, dial and chevrons (src/chamber/containment.js):
+// the meshes' own triangles drawn top-down on a canvas through a wide blur, laid on the deck as one
+// additive plane each. The dial's plane rides the dial and takes its colour as it changes. No post
+// pass: two draws and two small textures.
+function glowFrom(mesh,radius,size=512){
+  if(!mesh||typeof document==='undefined')return null;
+  const canvas=document.createElement('canvas');canvas.width=canvas.height=size;
+  const ctx=canvas.getContext('2d'), px=size/(2*radius), W=size*2;
+  const pos=mesh.geometry.attributes.position, idx=mesh.geometry.index;
+  ctx.beginPath();
+  const n=idx?idx.count:pos.count;
+  for(let i=0;i<n;i+=3){
+    for(let k=0;k<3;k++){
+      const v=idx?idx.getX(i+k):i+k, x=(pos.getX(v)+radius)*px-W, y=(pos.getZ(v)+radius)*px;
+      k?ctx.lineTo(x,y):ctx.moveTo(x,y);
+    }
+    ctx.closePath();
+  }
+  // Drawn off the canvas: only the shadow lands, so the glow is pure blur. A tight pass and a wide one.
+  ctx.fillStyle='#fff';ctx.shadowColor='#fff';ctx.shadowOffsetX=W;
+  for(const [blur,alpha] of [[size/60,.9],[size/20,.75],[size/9,.5]]){ctx.globalAlpha=alpha;ctx.shadowBlur=blur;ctx.fill();}
+  const map=new THREE.CanvasTexture(canvas);
+  map.colorSpace=THREE.NoColorSpace;
+  const material=new THREE.ShaderMaterial({transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,toneMapped:false,clipping:true,
+    uniforms:{map:{value:map},color:{value:mesh.material.color},power:{value:1}},
+    vertexShader:`varying vec2 vUv;
+      ${CLIP_V}
+      void main(){vUv=uv;vec4 mvPosition=modelViewMatrix*vec4(position,1.);
+      #include <clipping_planes_vertex>
+      gl_Position=projectionMatrix*mvPosition;}`,
+    fragmentShader:`uniform sampler2D map; uniform vec3 color; uniform float power; varying vec2 vUv;
+      ${CLIP_F}
+      void main(){
+      #include <clipping_planes_fragment>
+      float g=texture2D(map,vUv).a;
+      gl_FragColor=vec4(color*g*g*power*1.6,1.);}`});
+  const plane=new THREE.Mesh(new THREE.PlaneGeometry(2*radius,2*radius).rotateX(-Math.PI/2).translate(0,.034,0),material);
+  plane.name=mesh.name+'.glow';
+  plane.renderOrder=2;
+  mesh.add(plane);
+  return {plane,dispose(){plane.removeFromParent();plane.geometry.dispose();material.dispose();map.dispose();}};
+}
+
 export function createCinematic(root,m,{low=false,calm=false}={}){
   const sunLight=root.getObjectByName('light.sun');
   const toSun=sunLight.position.clone().sub(sunLight.target.position).normalize();
@@ -713,6 +756,7 @@ export function createCinematic(root,m,{low=false,calm=false}={}){
   const shell=shockShell();
   const lamps=beacons(m);
   const fall=collapse(low,calm);
+  const glows=[glowFrom(root.getObjectByName('reactor.markers'),5),glowFrom(root.getObjectByName('reactor.dial'),3.6,384)].filter(Boolean);
   for(const o of [shaft,motes,debris.mesh,rain.mesh,shell,lamps.group,fall.group])if(o)root.add(o);
   const bars=letterbox(), haze=heat();
   const player=new THREE.Vector3();
@@ -835,7 +879,7 @@ export function createCinematic(root,m,{low=false,calm=false}={}){
       }
     },
     dispose(){
-      bars.dispose();haze.dispose();lamps.dispose();fall.dispose();
+      bars.dispose();haze.dispose();lamps.dispose();fall.dispose();for(const g of glows)g.dispose();
       for(const o of [shaft,motes,debris.mesh,rain.mesh,shell]){
         if(!o)continue;
         o.removeFromParent();o.geometry.dispose();o.material.dispose();
