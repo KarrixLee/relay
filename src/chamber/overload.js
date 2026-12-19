@@ -19,6 +19,7 @@ import {createFracture} from './fracture.js';
 import {createOverloadFX} from '../fx/overload.js';
 import {createCinematic} from './cinematic.js';
 import {floorGlow} from '../fx/floorGlow.js';
+import {addBrokenFloor} from './brokenFloor.js';
 
 export function createOverload(scene,level,opts={}) {
   // Replace only the visual boxes. The simulation keeps their cover volumes.
@@ -142,6 +143,7 @@ export function createOverload(scene,level,opts={}) {
   root.getObjectByName('light.west').color.setHex(0x4caaff);
   root.getObjectByName('light.start').color.setHex(0xff5130);
   root.getObjectByName('light.corridor').intensity=22;
+  const wreck=addBrokenFloor(root,{sun});
   const cine=createCinematic(root,m,{low,calm:!!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches});
   const bodies=[{half:[.3,.9,.3]},{half:[.31,.31,.31]}];
   // Behind the observation glass, show a safe warning shot across the
@@ -188,7 +190,7 @@ export function createOverload(scene,level,opts={}) {
       for(const e of frame.events)if(e.kind==='fieldPass'||e.kind==='fieldCleared'||e.reason==='field')fields.impact(null,e.position,1);
     },
     dispose(){
-      targetLight.dispose();cine.dispose();stripeGlow?.dispose();turbines.dispose();rubble.dispose();craters.dispose();trail.dispose();
+      targetLight.dispose();wreck.dispose();cine.dispose();stripeGlow?.dispose();turbines.dispose();rubble.dispose();craters.dispose();trail.dispose();
       fields.dispose();blast.dispose();strike.dispose();laser.dispose();breach.dispose();gantry.dispose();boss.dispose();base.dispose();
     }};
 }
