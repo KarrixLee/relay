@@ -2,6 +2,8 @@
 
 One character, the **Concierge**: the lab's polite host AI. After the crash it counts one survivor (you), the last open line on its incident report, and it wants that report closed.
 
+**Before recording, read the delivery table in [audio-reference.md](audio-reference.md#1--voice-speed-tone-intonation)**: pace, tone, intonation and ElevenLabs stability per stage, and the rules (pause before the sting, say it flat, no breaths).
+
 To record: paste the **Say** column into ElevenLabs (v3 model, your designed voice). The [tags] are v3 audio tags. Save each clip as `game/assets/relay/voice/<id>.mp3` and add its id to `manifest.json`. Rows marked ✓ already have a matching clip. Barks are one-off reactions (deaths, mistakes) and play out of order. Escape lines play over the 10 s escape, one every ~2.7 s, so keep each under 2.5 s; the game adds the stutter and pitch glitch itself.
 
 ## 1 · Spillway: friendly host, upbeat, customer-service warm. Tiny cracks only near the end.
