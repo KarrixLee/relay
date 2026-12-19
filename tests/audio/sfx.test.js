@@ -40,3 +40,24 @@ test('a hum sits at the nearest point of its source; room sounds are everywhere'
   assert.equal(sourceOf('amb_hull', lv, {}, [0, 0, 0]), null);
   assert.equal(sourceOf('beam', lv, { beams: [] }, [0, 0, 0]), null);
 });
+
+test('every bus reaches the speakers (a fake Web Audio graph)', async () => {
+  const made = [];
+  class Node { constructor() { this.to = []; made.push(this); } connect(n) { this.to.push(n); return n; } }
+  class Param { setTargetAtTime() {} setValueAtTime() {} }
+  class Gain extends Node { constructor(c, o) { super(); this.gain = new Param(); } }
+  const dest = new Node();
+  const saved = { ...globalThis };
+  Object.assign(globalThis, {
+    AudioContext: class { constructor() { this.destination = dest; this.currentTime = 0; this.state = 'running'; this.listener = {}; } resume() {} },
+    GainNode: Gain, DynamicsCompressorNode: Node, PannerNode: Node, AudioBufferSourceNode: Node,
+    fetch: async () => ({ json: async () => [] }), addEventListener: () => {},
+  });
+  try {
+    createSfx({ id: 'relay-breach' });
+    const reaches = (n, seen = new Set()) => n === dest || (!seen.has(n) && (seen.add(n), n.to.some((m) => reaches(m, seen))));
+    const gains = made.filter((n) => n instanceof Gain);
+    assert.ok(gains.length >= 3);
+    for (const g of gains) assert.ok(reaches(g), 'a bus is cut off from the speakers');
+  } finally { for (const k of ['AudioContext', 'GainNode', 'DynamicsCompressorNode', 'PannerNode', 'AudioBufferSourceNode', 'fetch', 'addEventListener']) globalThis[k] = saved[k]; }
+});

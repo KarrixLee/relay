@@ -115,7 +115,8 @@ export function createSfx(level, { base = 'assets/relay/sfx/' } = {}) {
   const AC = globalThis.AudioContext ?? globalThis.webkitAudioContext;
   if (!AC || typeof fetch === 'undefined') return { update() {}, listen() {}, pause() {}, busy: () => false };
   const ctx = new AC(), main = new GainNode(ctx, { gain: 0.8 }), out = new GainNode(ctx, { gain: 0 }), ui = new GainNode(ctx, { gain: 0.6 });
-  main.connect(new DynamicsCompressorNode(ctx, { threshold: -6, knee: 4, ratio: 12, attack: 0.002, release: 0.15 })).connect(ctx.destination); // catches stacked set pieces before they clip out.connect(main); ui.connect(main); // out: the game (muted while paused); ui: menus
+  main.connect(new DynamicsCompressorNode(ctx, { threshold: -6, knee: 4, ratio: 12, attack: 0.002, release: 0.15 })).connect(ctx.destination); // catches stacked set pieces before they clip
+  out.connect(main); ui.connect(main); // out: the game (muted while paused); ui: menus
   let crashed = false, aimDir = null, turn = 0, busy = false, loudUntil = 0, prev = {}, clock = 0, nextAmb = 8, nextDebris = 0, active = false;
   const later = []; // [time, id, position]
   const DEATH = new Set(['burned', 'shocked', 'fall', 'crushed']);
