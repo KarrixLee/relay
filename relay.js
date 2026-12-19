@@ -8,7 +8,7 @@ import { createAtmosphere } from './src/chamber/atmosphere.js';
 import { createService } from './src/chamber/service.js';
 import { addAccents } from './src/chamber/accents.js';
 import { createTool } from "./src/tool.js";
-import { AgXToneMapping, Color, DefaultLoadingManager, PCFSoftShadowMap, PerspectiveCamera, Quaternion, Scene, WebGLRenderer } from 'three';
+import { AgXToneMapping, Color, DefaultLoadingManager, Euler, Vector3, PCFSoftShadowMap, PerspectiveCamera, Quaternion, Scene, WebGLRenderer } from 'three';
 import { level as spillway } from './src/level.js';
 import { level as breach } from './src/level2.js';
 import { createBlockout } from './src/chamber/blockout.js';
@@ -132,6 +132,10 @@ const motionPreference = matchMedia('(prefers-reduced-motion: reduce)');
 const low = new URLSearchParams(location.search).has('lowq') || settings.lowEffects;
 // Dev: ?view=px,py,pz,tx,ty,tz holds the title camera still at that pose, HUD hidden, for screenshots.
 const VIEW = new URLSearchParams(location.search).get('view')?.split(',').map(Number);
+// ?fly: a free camera for looking round a chamber. The sim stands still; WASD and the mouse move,
+// Space rises, Shift sinks, holding Tab goes fast. No collision.
+const FLY = new URLSearchParams(location.search).has('fly');
+const fly = { pos: null, look: new Euler(0, 0, 0, 'YXZ'), step: new Vector3() };
 if (VIEW?.length === 6) document.getElementById('hud').style.display = 'none';
 renderer.shadowMap.enabled = settings.shadows && !new URLSearchParams(location.search).has('lowq');
 renderer.info.autoReset = false; // reset once a frame, so the FPS meter sees every pass
@@ -289,6 +293,7 @@ window.addEventListener('keydown', e => {
     return;
   }
   if (!active) return;
+  if (FLY && e.code === 'Tab') e.preventDefault();
   keys.add(e.code);
   if (['KeyE','Space','KeyQ','KeyF','KeyC'].includes(e.code)) presses.push(e.code);
 });
@@ -365,7 +370,7 @@ function frame(now) {
   if (active) {
     if (dying) clearInput(); else accumulator += gameDt;
     // With lifts the win lets the exit cab close and drop away before the run is over.
-    while (accumulator >= dt && !runOver(state) && !dying) {
+    while (!FLY && accumulator >= dt && !runOver(state) && !dying) {
       advance();
       accumulator -= dt;
     }
@@ -388,6 +393,18 @@ function frame(now) {
   roll.slerp(UPRIGHT, 1 - Math.exp(-frameInfo.dt / 0.12)); // ~0.35 s to settle
   camera.quaternion.fromArray(state.eye.quaternion).multiply(roll);
   liftFx.update(state, frameInfo, camera); // adds the ride vibration to the camera
+  if (FLY && active) {
+    if (!fly.pos) { fly.pos = camera.position.clone(); fly.look.setFromQuaternion(camera.quaternion); fly.look.z = 0; }
+    fly.look.y -= dx * 0.002 * settings.sensitivity;
+    fly.look.x = Math.max(-1.55, Math.min(1.55, fly.look.x - dy * 0.002 * settings.sensitivity * (settings.invertY ? -1 : 1)));
+    dx = dy = 0; presses.length = 0;
+    const k = (c) => Number(keys.has(c)), speed = (keys.has('Tab') ? 18 : 6) * elapsed;
+    fly.step.set(k('KeyD') - k('KeyA'), 0, k('KeyS') - k('KeyW')).applyAxisAngle(camera.up, fly.look.y);
+    fly.step.y = k('Space') - k('ShiftLeft') - k('ShiftRight');
+    fly.pos.addScaledVector(fly.step, speed);
+    camera.position.copy(fly.pos);
+    camera.quaternion.setFromEuler(fly.look);
+  }
   // captions, the slow dimming and, leaving chamber 1, the crash (camera jolt and lights)
   if (!preview) renderer.toneMappingExposure = story.update(state, frameInfo, camera, active).exposure;
   if (active && !dying && state.boss) {
