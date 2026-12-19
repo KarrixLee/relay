@@ -33,6 +33,7 @@ import { createLifecycleEffects } from './src/fx/lifecycle.js';
 import { createLifts } from './src/chamber/lift.js';
 import { createLiftEffects } from './src/fx/lift.js';
 import { runOver } from './src/sim/lift.js';
+import { createVoice } from './src/audio/voice.js';
 import { createStory } from './src/story.js';
 import { zoneAt } from './src/level.js';
 import { loadSettings, createSettingsPanel, createFpsMeter, installReducedMotion } from './src/settings.js';
@@ -166,7 +167,8 @@ const sim = createSimulation(level, { arrival: hasLifts });
 const views = createViews(renderer, scene, camera, { low });
 const hud = createHUD(chamberDef);
 const bossHud = level.boss && createBossHud(level);
-const story = createStory(level, { chamber: isSpillway ? chamber : null, signage, lifts,
+const voice = createVoice(level); // the Concierge through the intercom (src/audio/voice.js)
+const story = createStory(level, { chamber: isSpillway ? chamber : null, signage, lifts, voice,
   caption: document.getElementById('caption'), hud: document.getElementById('hud') });
 const tool = createTool(renderer, { low, environment: () => scene.environment });
 const shots = createShotEffects(scene, camera, { low });
@@ -238,6 +240,7 @@ if (new URLSearchParams(location.search).has('arrive')) {
 } else fade.classList.remove('on');
 function pause() {
   active = false;
+  voice.pause(true);
   clearInput();
   if (document.pointerLockElement === canvas) document.exitPointerLock();
 }
@@ -251,6 +254,7 @@ function start() {
   clearInput();
   preview = false;
   active = true;
+  voice.pause(false);
   dragMode = false;
   if (!canvas.requestPointerLock) return dragFallback();
   try { canvas.requestPointerLock()?.catch(dragFallback); }
@@ -420,6 +424,7 @@ function frame(now) {
     }
   }
   camera.updateMatrixWorld();
+  voice.listen(camera); // the speakers are placed in the room: your ears follow the camera
   chamber.fx?.(state, preview ? { ...frameInfo, dt: elapsed } : frameInfo, camera); // chamber 3: zone culling, bolts
   // A death holds the camera on the fall, then fades in at the respawn; the sim waits meanwhile.
   const wasDying = dying;

@@ -8,6 +8,9 @@ export const PRESETS = {
   'relay-overload': { hp: 140, lp: 5200, peak: 5, drive: 4, dropouts: 0.6, room: [3.6, 0.42, 0.4] },
 };
 
+// each chamber loads only its own lines (ids are prefixed by stage)
+const STAGE = { 'relay-spillway': 'sp.', 'relay-breach': 'br.', 'relay-lockdown': 'ld.', 'relay-overload': 'ov.' };
+
 // tanh-like soft clip; drive 0 is a straight line
 export function shaperCurve(drive, n = 1024) {
   const c = new Float32Array(n), k = Math.max(drive, 1e-3);
@@ -97,7 +100,7 @@ export function createVoice(level, { base = 'assets/relay/voice/', preset } = {}
 
   let current = null, paused = false;
   const ready = fetch(`${base}manifest.json`).then((r) => (r.ok ? r.json() : [])).catch(() => [])
-    .then((ids) => Promise.all(ids.map((id) => fetch(`${base}${id}.mp3`).then((r) => r.arrayBuffer()).then((b) => ctx.decodeAudioData(b))
+    .then((ids) => Promise.all(ids.filter((id) => !STAGE[level.id] || id.startsWith(STAGE[level.id])).map((id) => fetch(`${base}${id}.mp3`).then((r) => r.arrayBuffer()).then((b) => ctx.decodeAudioData(b))
       .then((buf) => clips.set(id, buf)).catch(() => {}))));
 
   function stop() {
