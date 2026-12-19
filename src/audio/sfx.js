@@ -22,6 +22,36 @@ export const ON = {
   bossPhase: (e) => ({ fire: 'laser_fire', recharge: 'core_open', aim: 'laser_lock' })[e.phase] ?? null,
 };
 
+// One-shots from changes in the state (things the sim has no event for): [[id, position|null, delay s]].
+export function edges(level, a, s) {
+  const out = [], b = s.boss, pb = a.boss;
+  if (!a.tick && a.tick !== 0) return out;
+  if (s.powered && !a.powered) out.push(['powered', null]);
+  if (s.doorFraction > 0 && !(a.doorFraction > 0)) out.push(['exit_door', null]);
+  if (s.swingFraction > 0 && !(a.swingFraction > 0)) out.push(['swing_arm', null]);
+  if ((s.padDepth > 0) !== (a.padDepth > 0)) out.push(['plate_press', null]);
+  if ((s.lit?.length ?? 0) > (a.lit?.length ?? 0)) out.push(['receiver_charge', null]);
+  if (s.slots?.every(Boolean) && !a.slots?.every(Boolean)) out.push(['portal_link', null]);
+  if (s.dispenser?.state === 'ready' && a.dispenser?.state !== 'ready') out.push(['shutter', s.dispenser.position ?? null]);
+  if (s.lifts?.arrival?.phase === 'open' && a.lifts?.arrival?.phase === 'arriving') out.push(['lift_stop', null]);
+  if (a.held && !s.held && s.cell?.velocity && Math.hypot(...s.cell.velocity) > 4) out.push(['cell_throw', s.cell.position]);
+  if (s.cell?.grounded && a.cell && !a.cell.grounded && a.cell.velocity?.[1] < -4) out.push(['cell_impact', s.cell.position]);
+  (s.robots ?? []).forEach((r, i) => {
+    const o = a.robots?.[i];
+    if (!o) return;
+    if (r.lock > 0 && !(o.lock > 0)) out.push(['robot_lock', r.sensor ?? r.position]);
+    if (r.knocked && !o.knocked) out.push(['robot_hit', r.position]);
+  });
+  if (b && pb) {
+    if (pb.phase === 'idle' && b.phase === 'aim' && b.hp === 3) out.push(['core_wake', null]);
+    if ((b.strikes?.length ?? 0) > (pb.strikes?.length ?? 0)) { const k = b.strikes.at(-1); out.push(['strike_warn', [k.x, k.y, k.z]]); }
+    if (b.hp === 0 && pb.hp > 0) out.push(['dome_shatter', null, 0.4], ['secondary_blast', null, 1.1], ['secondary_blast', null, 2.3]);
+    if (b.failed && !pb.failed) out.push(['ui_failed', null]);
+  }
+  if (s.won && !a.won) out.push(['ui_complete', null, 1.5]);
+  return out;
+}
+
 // Which loops the moment wants, and how loud.
 export function loops(level, s) {
   const out = { [AMB[level.id] ?? 'amb_lab']: 0.5 }, b = s.boss, L = s.lifts;
@@ -29,30 +59,57 @@ export function loops(level, s) {
   if (b?.escape != null && !s.won) { out.escape_alarm = 0.5; out.collapse = 0.6; }
   if (L?.arrival?.phase === 'arriving' || L?.exit?.phase === 'departing') out.lift_ride = 0.6;
   if (s.held) out.cell_carry = 0.35;
+  if (s.holding) out.device_idle = 0.25;
+  if (b && b.hp > 0) { out.turbines = 0.3; out.gantry = 0.25; if (b.phase === 'fire') out.laser_beam = 0.6; }
+  if (s.beams?.length) out.beam = 0.3;
+  if (s.contact > 0) out.beam_burn = 0.6;
+  if (s.blobs?.length) out.gel_pour = 0.4;
+  if (s.slots?.some(Boolean)) out.portal_hum = 0.2;
+  if (s.shock > 0) out.zapped = 0.6;
+  if (s.shock > 0.3 || b?.scorch > 0.3) out.heartbeat = 0.7;
+  if (level.triggers?.some((t) => t.kind === 'hazard')) out.water = 0.3;
+  if (level.fields?.length && !s.boss?.escape) out.field_hum = 0.25;
+  if (level.launchers?.length) out.launch_idle = 0.2;
+  const bots = (s.robots ?? []).filter((r) => r.alive);
+  if (bots.some((r) => r.active)) out.robot_gyro = 0.25;
+  if (bots.some((r) => r.seen)) out.robot_scan = 0.3;
+  if (bots.some((r) => r.held)) out.robot_panic = 0.5;
+  const p = s.player, v = p?.velocity;
+  if (p?.grounded && v && Math.hypot(v[0], v[2]) > 6.5) out.slide = 0.5; // faster than a run: on speed paint
   return out;
 }
 
 export function createSfx(level, { base = 'assets/relay/sfx/' } = {}) {
   const AC = globalThis.AudioContext ?? globalThis.webkitAudioContext;
   if (!AC || typeof fetch === 'undefined') return { update() {}, listen() {}, pause() {} };
-  const ctx = new AC(), out = new GainNode(ctx, { gain: 0.8 });
-  out.connect(ctx.destination);
+  const ctx = new AC(), main = new GainNode(ctx, { gain: 0.8 }), out = new GainNode(ctx, { gain: 0 }), ui = new GainNode(ctx, { gain: 0.6 });
+  main.connect(ctx.destination); out.connect(main); ui.connect(main); // out: the game (muted while paused); ui: menus
+  let crashed = false, prev = {}, clock = 0, nextAmb = 8, nextDebris = 0, active = false;
+  const later = []; // [time, id, position]
+  const DEATH = new Set(['burned', 'shocked', 'fall', 'crushed']);
+  const FAULTS = level.id === 'relay-spillway' ? [] : ['light_buzz', 'sparks', 'servo_strain'];
   const bufs = new Map(), last = new Map(), live = new Map();
   let paused = true, stride = 0, wasGrounded = true;
-  const wake = () => { if (ctx.state === 'suspended' && !paused) ctx.resume(); };
+  const wake = () => { if (ctx.state === 'suspended') ctx.resume(); };
   for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, wake, { capture: true });
   fetch(`${base}manifest.json`).then((r) => r.json()).then((ids) => Promise.all(ids.map((id) =>
     fetch(`${base}${id}.mp3`).then((r) => r.arrayBuffer()).then((a) => ctx.decodeAudioData(a)).then((b) => bufs.set(id, b)).catch(() => {})))).catch(() => {});
 
-  function play(id, at, rate = 1, gain = 1) {
+  const BTN = 'button,a,[role=button]';
+  addEventListener('click', (e) => { if (e.target.closest?.(BTN)) play('ui_click', null, 1, 1, ui); }, { capture: true });
+  addEventListener('pointerover', (e) => { // a soft, higher tick as you move onto a button
+    const b = e.target.closest?.(BTN);
+    if (b && !b.contains(e.relatedTarget)) play('ui_click', null, 1.5, 0.35, ui);
+  }, { capture: true });
+  function play(id, at, rate = 1, gain = 1, bus = out, when = 0) {
     const buf = bufs.get(id), now = ctx.currentTime;
-    if (!buf || paused || now - (last.get(id) ?? -1) < 0.06) return; // the same sound twice in a frame is one sound
+    if (!buf || (paused && bus === out) || (!when && now - (last.get(id) ?? -1) < 0.06)) return; // the same sound twice in a frame is one sound
     last.set(id, now);
     const src = new AudioBufferSourceNode(ctx, { buffer: buf, playbackRate: rate });
     let node = src.connect(new GainNode(ctx, { gain }));
     if (at) node = node.connect(new PannerNode(ctx, { panningModel: 'equalpower', distanceModel: 'inverse', refDistance: 3, rolloffFactor: 1, positionX: at[0], positionY: at[1], positionZ: at[2] }));
-    node.connect(out);
-    src.start();
+    node.connect(bus);
+    src.start(now + when);
   }
   function loop(id, level) {
     let l = live.get(id);
@@ -70,8 +127,29 @@ export function createSfx(level, { base = 'assets/relay/sfx/' } = {}) {
 
   return {
     update(state, frame = {}) {
+      // Spillway's exit ride crashes after the run is over (the game has paused itself), so it plays past the pause
+      if (state.crash && !crashed) { crashed = true; play('crash', null, 1, 1, ui); play('rumble', null, 1, 0.8, ui, 0.3); play('crash', null, 0.85, 0.6, ui, 1.1); play('crash_alarm', null, 1, 0.5, ui, 1.6); }
+      if (!state.crash) crashed = false;
       if (paused) return;
-      for (const e of frame.events ?? []) { const id = typeof ON[e.kind] === 'function' ? ON[e.kind](e) : ON[e.kind]; if (id) play(id, e.position); }
+      clock += frame.dt ?? 0;
+      for (const e of frame.events ?? []) {
+        const id = typeof ON[e.kind] === 'function' ? ON[e.kind](e) : ON[e.kind];
+        if (id) play(id, e.position);
+        if (DEATH.has(e.kind)) later.push([clock + 0.9, 'respawn', null]);
+        if (e.kind === 'checkpoint') play('ui_notice', null, 1, 1, ui);
+      }
+      for (const [id, at, delay] of edges(level, prev, state)) delay ? later.push([clock + delay, id, at]) : play(id, at);
+      for (let i = later.length - 1; i >= 0; i--) if (later[i][0] <= clock) { play(later[i][1], later[i][2]); later.splice(i, 1); }
+      prev = state;
+      const eye = state.eye?.position;
+      if (eye && FAULTS.length && clock > nextAmb) { // the ship creaks: a fault somewhere near you every so often
+        nextAmb = clock + 10 + Math.random() * 15;
+        play(FAULTS[(Math.random() * FAULTS.length) | 0], [eye[0] + (Math.random() - 0.5) * 16, eye[1] + 3, eye[2] + (Math.random() - 0.5) * 16], 0.9 + Math.random() * 0.2, 0.5);
+      }
+      if (eye && state.boss?.escape != null && !state.won && clock > nextDebris) { // the dome coming down around you
+        nextDebris = clock + 0.5 + Math.random();
+        play('debris_land', [eye[0] + (Math.random() - 0.5) * 12, eye[1], eye[2] + (Math.random() - 0.5) * 12], 0.85 + Math.random() * 0.3, 0.7);
+      }
       const want = loops(level, state);
       for (const id of new Set([...Object.keys(want), ...live.keys()])) loop(id, want[id] ?? 0);
       // footsteps and jumps from the player's own motion
@@ -93,7 +171,9 @@ export function createSfx(level, { base = 'assets/relay/sfx/' } = {}) {
     pause(on) {
       if (on === paused) return;
       paused = on;
-      if (on) ctx.suspend(); else ctx.resume();
+      out.gain.setTargetAtTime(on ? 0 : 1, ctx.currentTime, 0.05);
+      if (on && active) play('ui_pause', null, 1, 1, ui);
+      if (!on) { active = true; if (ctx.state === 'suspended') ctx.resume(); }
     },
   };
 }

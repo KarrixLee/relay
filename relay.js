@@ -433,7 +433,7 @@ function frame(now) {
   }
   camera.updateMatrixWorld();
   music.update(state);
-  sfx.update(state, frameInfo);
+  sfx.update(story.crashing ? { ...state, crash: true } : state, frameInfo);
   sfx.listen(camera);
   voice.listen(camera); // the speakers are placed in the room: your ears follow the camera
   chamber.fx?.(state, preview ? { ...frameInfo, dt: elapsed } : frameInfo, camera); // chamber 3: zone culling, bolts
