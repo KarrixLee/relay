@@ -27,7 +27,11 @@ export function createOverload(scene,level,opts={}) {
   // boss.base is collision only: as a drawn solid it would hide the square of deck under the round drum.
   const solids=level.solids.filter(s=>!panels.has(s.id)&&!s.id.startsWith('baffle.')&&!s.id.startsWith('shield.')&&s.id!=='boss.base')
     .flatMap(turbineOpenings)
-    .map(s=>s.id==='ceiling'?{...s,surface:'prop'}:s);
+    .map(s=>s.id==='ceiling'?{...s,surface:'prop'}:s)
+    // The curved arena stands in for the flat north wall, so the exit lobby's walls and roof run on
+    // through its thickness to the door's socket plate; stopping at the wall's back left a slot to space.
+    .map(s=>/^vestibule\.(west|east|roof)$/.test(s.id)?{...s,min:s.id==='vestibule.roof'?[-1.5,s.min[1],s.min[2]]:s.min,
+      max:[s.id==='vestibule.roof'?1.5:s.max[0],s.max[1],level.door.position[2]+level.door.depth/2-.03]}:s);
   const base=createBlockout(scene,{...level,solids,hosts:level.hosts.filter(h=>!feeds.has(h.id))},opts);
   const {root,materials:m}=base, low=opts.low||false;
   addObservatory(root,m,level,low);
