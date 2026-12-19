@@ -1,6 +1,232 @@
 {
   "project": "karrix-leee/relay",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "channel": "public",
-  "files": "game"
+  "files": "game",
+  "recipe": {
+    "credits": [
+      {
+        "files": "assets/relay/imports/**",
+        "license": "LicenseRef-Proprietary",
+        "author": "Valve: the original Portal and Portal 2 ideas and designs",
+        "source": "https://store.steampowered.com/app/620/Portal_2/"
+      },
+      {
+        "files": "assets/relay/imports/gun.glb",
+        "license": "CC-BY-4.0",
+        "author": "Sam54123 on Sketchfab (model after Portal 2)",
+        "source": "https://sketchfab.com/3d-models/hd-portal-gun-0dca649f7ffc4e4f9cd1d9d239e7c42d"
+      },
+      {
+        "files": "assets/relay/imports/cube.glb",
+        "license": "CC-BY-4.0",
+        "author": "Kostr on Sketchfab (model after Portal 2)",
+        "source": "https://sketchfab.com/3d-models/weighted-storage-cube-portal-2-52414e8b5c854076a305f52173372c0e"
+      },
+      {
+        "files": "assets/relay/imports/door.glb",
+        "license": "LicenseRef-Sketchfab-Standard",
+        "author": "7093 on Sketchfab (model after Portal 2)",
+        "source": "https://sketchfab.com/3d-models/door-from-portal-2-original-e0fa18a874dc4a5bbc391f9bf876d2f5"
+      },
+      {
+        "files": "assets/relay/imports/elevator.glb",
+        "license": "CC-BY-NC-4.0",
+        "author": "David & 3D on Sketchfab (model after Portal 2)",
+        "source": "https://sketchfab.com/3d-models/elevator-from-portal-2-original-322c3ba1df8c4ce0b4e89482ca91fae6"
+      },
+      {
+        "files": "assets/relay/imports/arm.glb",
+        "license": "CC-BY-NC-4.0",
+        "author": "David & 3D on Sketchfab (model after Portal 2)",
+        "source": "https://sketchfab.com/3d-models/arm-interior-192-from-portal-2-original-7a60dcf3b6e247349a18a42899c06a3e"
+      },
+      {
+        "files": "assets/relay/imports/panel.glb",
+        "license": "CC-BY-NC-4.0",
+        "author": "David & 3D on Sketchfab (model after Portal 2)",
+        "source": "https://sketchfab.com/3d-models/panel-from-portal-2-original-6d55a26cbfd7438a8fa2f2dae62cd857"
+      },
+      {
+        "files": "assets/relay/voice/**",
+        "license": "LicenseRef-ElevenLabs",
+        "author": "AI-generated with ElevenLabs",
+        "source": "https://elevenlabs.io"
+      },
+      {
+        "files": "assets/relay/music/**",
+        "license": "LicenseRef-ElevenLabs",
+        "author": "AI-generated with ElevenLabs",
+        "source": "https://elevenlabs.io"
+      },
+      {
+        "files": "assets/relay/sfx/**",
+        "license": "LicenseRef-ElevenLabs",
+        "author": "AI-generated with ElevenLabs",
+        "source": "https://elevenlabs.io"
+      },
+      {
+        "files": "assets/relay/materials/concrete016/**",
+        "license": "CC0-1.0",
+        "author": "ambientCG",
+        "source": "https://ambientcg.com/a/Concrete016"
+      },
+      {
+        "files": "assets/relay/materials/concrete033/**",
+        "license": "CC0-1.0",
+        "author": "ambientCG",
+        "source": "https://ambientcg.com/a/Concrete033"
+      },
+      {
+        "files": "assets/relay/materials/concrete034/**",
+        "license": "CC0-1.0",
+        "author": "ambientCG",
+        "source": "https://ambientcg.com/a/Concrete034"
+      },
+      {
+        "files": "assets/relay/materials/diamondPlate008A/**",
+        "license": "CC0-1.0",
+        "author": "ambientCG",
+        "source": "https://ambientcg.com/a/DiamondPlate008A"
+      },
+      {
+        "files": "assets/relay/materials/metalPlates004/**",
+        "license": "CC0-1.0",
+        "author": "ambientCG",
+        "source": "https://ambientcg.com/a/MetalPlates004"
+      },
+      {
+        "files": "assets/relay/materials/metalWalkway013/**",
+        "license": "CC0-1.0",
+        "author": "ambientCG",
+        "source": "https://ambientcg.com/a/MetalWalkway013"
+      },
+      {
+        "files": "assets/relay/materials/officeCeiling001/**",
+        "license": "CC0-1.0",
+        "author": "ambientCG",
+        "source": "https://ambientcg.com/a/OfficeCeiling001"
+      },
+      {
+        "files": "assets/relay/materials/crackedConcreteWall/**",
+        "license": "CC0-1.0",
+        "author": "Dimitrios Savva and Rico Cilliers (Poly Haven)",
+        "source": "https://polyhaven.com/a/cracked_concrete_wall"
+      },
+      {
+        "files": "assets/relay/models/modularPipes/**",
+        "license": "CC0-1.0",
+        "author": "Kuutti Siitonen (Poly Haven)",
+        "source": "https://polyhaven.com/a/modular_pipes"
+      },
+      {
+        "files": "assets/relay/models/mountedFluorescentLights/**",
+        "license": "CC0-1.0",
+        "author": "Ulan Cabanilla (Poly Haven)",
+        "source": "https://polyhaven.com/a/mounted_fluorescent_lights"
+      },
+      {
+        "files": "assets/relay/models/modularAirductRectangular01/**",
+        "license": "CC0-1.0",
+        "author": "James Ray Cock (Poly Haven)",
+        "source": "https://polyhaven.com/a/modular_airduct_rectangular_01"
+      },
+      {
+        "files": "assets/relay/breach/hull/foil002_*",
+        "license": "CC0-1.0",
+        "author": "ambientCG",
+        "source": "https://ambientcg.com/a/Foil002"
+      },
+      {
+        "files": "assets/relay/breach/hull/metalplates001_*",
+        "license": "CC0-1.0",
+        "author": "ambientCG",
+        "source": "https://ambientcg.com/a/MetalPlates001"
+      },
+      {
+        "files": "assets/relay/breach/hull/metalplates013_*",
+        "license": "CC0-1.0",
+        "author": "ambientCG",
+        "source": "https://ambientcg.com/a/MetalPlates013"
+      },
+      {
+        "files": "assets/relay/breach/hull/paintedmetal016_*",
+        "license": "CC0-1.0",
+        "author": "ambientCG",
+        "source": "https://ambientcg.com/a/PaintedMetal016"
+      },
+      {
+        "files": "assets/relay/breach/props/metal011_*",
+        "license": "CC0-1.0",
+        "author": "ambientCG",
+        "source": "https://ambientcg.com/a/Metal011"
+      },
+      {
+        "files": "assets/relay/breach/props/paintedmetal001_*",
+        "license": "CC0-1.0",
+        "author": "ambientCG",
+        "source": "https://ambientcg.com/a/PaintedMetal001"
+      },
+      {
+        "files": "assets/relay/breach/props/modular_industrial_pipes_01.glb",
+        "license": "CC0-1.0",
+        "author": "Jorge Camacho (Poly Haven)",
+        "source": "https://polyhaven.com/a/modular_industrial_pipes_01"
+      },
+      {
+        "files": "assets/relay/breach/lab/fern_02.glb",
+        "license": "CC0-1.0",
+        "author": "Rob Tuytel and Rico Cilliers (Poly Haven)",
+        "source": "https://polyhaven.com/a/fern_02"
+      },
+      {
+        "files": "assets/relay/breach/lab/moss002_*",
+        "license": "CC0-1.0",
+        "author": "ambientCG",
+        "source": "https://ambientcg.com/a/Moss002"
+      },
+      {
+        "files": "assets/relay/hdri/white_studio_06_1k.hdr",
+        "license": "CC0-1.0",
+        "author": "Grzegorz Wronkowski (Poly Haven)",
+        "source": "https://polyhaven.com/a/white_studio_06"
+      },
+      {
+        "files": "assets/relay/breach/space/nebula_*",
+        "license": "CC0-1.0",
+        "author": "StumpyStrust (OpenGameArt)",
+        "source": "https://opengameart.org/content/space-skyboxes-0"
+      },
+      {
+        "files": "assets/relay/breach/space/planet_day.jpg",
+        "license": "LicenseRef-Public-Domain",
+        "author": "NASA Goddard Space Flight Center / NASA Visible Earth",
+        "source": "https://commons.wikimedia.org/wiki/File:Land_ocean_ice_cloud_hires.jpg"
+      },
+      {
+        "files": "assets/relay/breach/space/planet_night.jpg",
+        "license": "LicenseRef-Public-Domain",
+        "author": "NASA Earth Observatory",
+        "source": "https://commons.wikimedia.org/wiki/File:The_earth_at_night.jpg"
+      },
+      {
+        "files": "main.js",
+        "license": "MIT",
+        "author": "three.js authors",
+        "source": "https://threejs.org"
+      },
+      {
+        "files": "1audio.ogg",
+        "license": "CC0-1.0",
+        "author": "Kenney",
+        "source": "https://kenney.nl/assets/digital-audio"
+      },
+      {
+        "files": "4normal.jpg",
+        "license": "CC0-1.0",
+        "author": "ambientCG",
+        "source": "https://ambientcg.com/a/SurfaceImperfections001"
+      }
+    ]
+  }
 }
