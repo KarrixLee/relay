@@ -4,10 +4,12 @@ export function laserKick(camera, boss, reduced) {
   if (reduced || boss?.phase !== 'fire') return 0;
   const p = boss.progress;
   const impulse = Math.exp(-10 * p);
-  const power = (.34 + .66 * impulse) * Math.min(1, (1 - p) * 14);
-  camera.translateX(.033 * power * Math.sin(132 * p));
-  camera.translateY(.052 * power * Math.cos(165 * p));
-  camera.rotateZ(.021 * power * (.7 * Math.cos(109 * p) + .3 * Math.cos(47 * p)));
+  // Every shot shakes, hit or miss: at the moment it fires about 3/4 of a cover hit's shake
+  // (createBlastKick below: .079, .11, .042), then a rumble at under half that while the beam sweeps.
+  const power = (.45 + .55 * impulse) * Math.min(1, (1 - p) * 14);
+  camera.translateX(.06 * power * Math.sin(132 * p));
+  camera.translateY(.083 * power * Math.cos(165 * p));
+  camera.rotateZ(.031 * power * (.7 * Math.cos(109 * p) + .3 * Math.cos(47 * p)));
   return impulse > .03 ? impulse : 0;
 }
 
