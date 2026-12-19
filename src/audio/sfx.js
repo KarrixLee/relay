@@ -52,6 +52,34 @@ export function edges(level, a, s) {
   return out;
 }
 
+// Where a loop comes from: the nearest point of its source to the ear, or null (everywhere: the room, you).
+const clamp = (v, a, b) => Math.min(Math.max(v, a), b);
+const inBox = (b, e) => b.min.map((m, i) => clamp(e[i], m, b.max[i]));
+function onSegment(a, b, e) {
+  const d = b.map((v, i) => v - a[i]), L = d.reduce((t, v) => t + v * v, 0) || 1;
+  const k = clamp(d.reduce((t, v, i) => t + v * (e[i] - a[i]), 0) / L, 0, 1);
+  return a.map((v, i) => v + d[i] * k);
+}
+export function sourceOf(id, level, s, e) {
+  const pts = {
+    beam: () => (s.beams ?? []).map((b) => onSegment(b.from, b.to, e)),
+    gel_pour: () => (level.pourers ?? []).map((p) => p.position),
+    launch_idle: () => (level.launchers ?? []).map((l) => l.position),
+    water: () => (level.triggers ?? []).filter((t) => t.kind === 'hazard').map((t) => inBox(t, e)),
+    field_hum: () => (level.fields ?? []).map((f) => inBox(f, e)),
+    portal_hum: () => (s.slots ?? []).filter(Boolean).map((p) => p.pose?.position).filter(Boolean),
+    robot_gyro: () => (s.robots ?? []).filter((r) => r.alive && r.active).map((r) => r.position),
+    robot_scan: () => (s.robots ?? []).filter((r) => r.alive && r.seen).map((r) => r.position),
+    robot_panic: () => (s.robots ?? []).filter((r) => r.held).map((r) => r.position),
+  }[id]?.();
+  if (!pts?.length) return null;
+  const d = (p) => Math.hypot(p[0] - e[0], p[1] - e[1], p[2] - e[2]);
+  return pts.reduce((a, b) => (d(b) < d(a) ? b : a));
+}
+
+// Set-piece sounds: heard across the whole arena (they still pan), louder than the rest.
+export const BIG = { core_hit: 1.8, core_death: 1.8, core_shield: 1.3, core_open: 1.3, laser_fire: 1.3, strike: 1.4, wall_break: 1.3, pillar_down: 1.3, dome_shatter: 1.8, secondary_blast: 1.6 };
+
 // Which loops the moment wants, and how loud.
 export function loops(level, s) {
   const out = { [AMB[level.id] ?? 'amb_lab']: 0.35 }, b = s.boss, L = s.lifts;
@@ -61,15 +89,15 @@ export function loops(level, s) {
   if (s.held) out.cell_carry = 0.35;
   if (s.holding) out.device_idle = 0.25;
   if (b && b.hp > 0) { out.turbines = 0.3; out.gantry = 0.25; if (b.phase === 'fire') out.laser_beam = 0.6; }
-  if (s.beams?.length) out.beam = 0.15;
+  if (s.beams?.length) out.beam = 0.5;
   if (s.contact > 0) out.beam_burn = 0.6;
-  if (s.blobs?.length) out.gel_pour = 0.2;
-  if (s.slots?.some(Boolean)) out.portal_hum = 0.1;
+  if (s.blobs?.length) out.gel_pour = 0.5;
+  if (s.slots?.some(Boolean)) out.portal_hum = 0.35;
   if (s.shock > 0) out.zapped = 0.6;
   if (s.shock > 0.3 || b?.scorch > 0.3) out.heartbeat = 0.7;
-  if (level.triggers?.some((t) => t.kind === 'hazard')) out.water = 0.2;
-  if (level.fields?.length && !s.boss?.escape) out.field_hum = 0.25;
-  if (level.launchers?.length) out.launch_idle = 0.1;
+  if (level.triggers?.some((t) => t.kind === 'hazard')) out.water = 0.4;
+  if (level.fields?.length && !s.boss?.escape) out.field_hum = 0.45;
+  if (level.launchers?.length) out.launch_idle = 0.35;
   const bots = (s.robots ?? []).filter((r) => r.alive);
   if (bots.some((r) => r.active)) out.robot_gyro = 0.25;
   if (bots.some((r) => r.seen)) out.robot_scan = 0.3;
@@ -83,7 +111,7 @@ export function createSfx(level, { base = 'assets/relay/sfx/' } = {}) {
   const AC = globalThis.AudioContext ?? globalThis.webkitAudioContext;
   if (!AC || typeof fetch === 'undefined') return { update() {}, listen() {}, pause() {} };
   const ctx = new AC(), main = new GainNode(ctx, { gain: 0.8 }), out = new GainNode(ctx, { gain: 0 }), ui = new GainNode(ctx, { gain: 0.6 });
-  main.connect(ctx.destination); out.connect(main); ui.connect(main); // out: the game (muted while paused); ui: menus
+  main.connect(new DynamicsCompressorNode(ctx, { threshold: -6, knee: 4, ratio: 12, attack: 0.002, release: 0.15 })).connect(ctx.destination); // catches stacked set pieces before they clip out.connect(main); ui.connect(main); // out: the game (muted while paused); ui: menus
   let crashed = false, prev = {}, clock = 0, nextAmb = 8, nextDebris = 0, active = false;
   const later = []; // [time, id, position]
   const DEATH = new Set(['burned', 'shocked', 'fall', 'crushed']);
@@ -106,18 +134,23 @@ export function createSfx(level, { base = 'assets/relay/sfx/' } = {}) {
     if (!buf || (paused && bus === out) || (!when && now - (last.get(id) ?? -1) < 0.06)) return; // the same sound twice in a frame is one sound
     last.set(id, now);
     const src = new AudioBufferSourceNode(ctx, { buffer: buf, playbackRate: rate });
-    let node = src.connect(new GainNode(ctx, { gain }));
-    if (at) node = node.connect(new PannerNode(ctx, { panningModel: 'equalpower', distanceModel: 'inverse', refDistance: 3, rolloffFactor: 1, positionX: at[0], positionY: at[1], positionZ: at[2] }));
+    let node = src.connect(new GainNode(ctx, { gain: gain * (BIG[id] ?? 1) }));
+    if (at) node = node.connect(new PannerNode(ctx, { panningModel: 'equalpower', distanceModel: 'inverse', refDistance: BIG[id] ? 40 : 3, rolloffFactor: 1, positionX: at[0], positionY: at[1], positionZ: at[2] }));
     node.connect(bus);
     src.start(now + when);
   }
-  function loop(id, level) {
+  function loop(id, level, at) {
     let l = live.get(id);
     if (!l && level > 0 && bufs.has(id)) {
-      const src = new AudioBufferSourceNode(ctx, { buffer: bufs.get(id), loop: true }), g = new GainNode(ctx, { gain: 0 });
-      src.connect(g).connect(out); src.start();
-      live.set(id, (l = { src, g, level: 0 }));
+      const src = new AudioBufferSourceNode(ctx, { buffer: bufs.get(id), loop: true, loopEnd: bufs.get(id).duration }), g = new GainNode(ctx, { gain: 0 });
+      src.connect(g);
+      // a thing's hum sits on the thing and fades with distance; the room's and your own are everywhere
+      const pan = at && new PannerNode(ctx, { panningModel: 'equalpower', distanceModel: 'inverse', refDistance: 2, rolloffFactor: 1.6 });
+      (pan ? g.connect(pan) : g).connect(out);
+      src.start(0, Math.random() * src.buffer.duration); // start somewhere in the loop, so repeats never line up
+      live.set(id, (l = { src, g, pan, level: 0 }));
     }
+    if (l?.pan && at) { const t = ctx.currentTime; l.pan.positionX.setTargetAtTime(at[0], t, 0.05); l.pan.positionY.setTargetAtTime(at[1], t, 0.05); l.pan.positionZ.setTargetAtTime(at[2], t, 0.05); }
     if (!l || l.level === level) return;
     l.level = level;
     l.g.gain.setTargetAtTime(level, ctx.currentTime, 0.4);
@@ -135,6 +168,10 @@ export function createSfx(level, { base = 'assets/relay/sfx/' } = {}) {
       for (const e of frame.events ?? []) {
         const id = typeof ON[e.kind] === 'function' ? ON[e.kind](e) : ON[e.kind];
         if (id) play(id, e.position);
+        if (e.kind === 'bossHit' && e.hp) { // a hit on the core: electric thunderclap, explosion, the shriek, weight, then crackling
+          play('strike', e.position, 1.05, 1); play('secondary_blast', e.position, 0.9, 1.1, out, 0.04); play('rumble', null, 1, 1.2);
+          play('sparks', null, 1, 0.9, out, 0.45); play('sparks', null, 0.85, 0.8, out, 1.0);
+        }
         if (DEATH.has(e.kind)) later.push([clock + 0.9, 'respawn', null]);
         if (e.kind === 'checkpoint') play('ui_notice', null, 1, 1, ui);
       }
@@ -151,7 +188,8 @@ export function createSfx(level, { base = 'assets/relay/sfx/' } = {}) {
         play('debris_land', [eye[0] + (Math.random() - 0.5) * 12, eye[1], eye[2] + (Math.random() - 0.5) * 12], 0.85 + Math.random() * 0.3, 0.7);
       }
       const want = loops(level, state);
-      for (const id of new Set([...Object.keys(want), ...live.keys()])) loop(id, want[id] ?? 0);
+      const ear = state.eye?.position ?? [0, 0, 0];
+      for (const id of new Set([...Object.keys(want), ...live.keys()])) loop(id, want[id] ?? 0, want[id] ? sourceOf(id, level, state, ear) : null);
       // footsteps and jumps from the player's own motion
       const p = state.player;
       if (p) {

@@ -31,3 +31,12 @@ test('every sound in the list is used somewhere', async () => {
   const unused = [...ids].filter((id) => !src.includes(`'${id}'`) && !src.includes(`out.${id} `) && !['amb_lab', 'amb_hull', 'amb_security', 'amb_reactor'].includes(id));
   assert.deepEqual(unused, []);
 });
+import { sourceOf } from '../../src/audio/sfx.js';
+test('a hum sits at the nearest point of its source; room sounds are everywhere', () => {
+  const lv = { pourers: [{ position: [6, 4, 8] }, { position: [-6, 4, -16] }], fields: [{ min: [-2, 0, 50], max: [2, 4, 51] }] };
+  assert.deepEqual(sourceOf('gel_pour', lv, {}, [-5, 1, -10]), [-6, 4, -16]);
+  assert.deepEqual(sourceOf('beam', lv, { beams: [{ from: [0, 1, 0], to: [10, 1, 0] }] }, [4, 1, 3]), [4, 1, 0]);
+  assert.deepEqual(sourceOf('field_hum', lv, {}, [5, 1, 40]), [2, 1, 50]);
+  assert.equal(sourceOf('amb_hull', lv, {}, [0, 0, 0]), null);
+  assert.equal(sourceOf('beam', lv, { beams: [] }, [0, 0, 0]), null);
+});
