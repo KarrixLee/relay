@@ -194,6 +194,23 @@ export function createOverseer(root, level, materials={}, low=false) {
       }`
   }));
   mesh(eye,new THREE.PlaneGeometry(4.8,4.8).translate(0,0,2.125),bloom);
+  // A soft halo hugging the shell's outline, always facing the camera: one quad at the centre, so
+  // the shell's near side hides its middle and only the rim bloom shows. It takes the lamp colour.
+  const halo = own(new THREE.ShaderMaterial({
+    uniforms:{tint:{value:new THREE.Color()},energy:{value:.4}},
+    transparent:true, depthWrite:false, blending:THREE.AdditiveBlending,
+    vertexShader:`varying vec2 p;
+      void main(){p=position.xy;vec4 c=modelViewMatrix*vec4(0.,0.,0.,1.);c.xy+=position.xy;gl_Position=projectionMatrix*c;}`,
+    fragmentShader:`varying vec2 p;uniform vec3 tint;uniform float energy;
+      void main(){
+        float d=length(p), out_=max(d-2.15,0.);
+        float a=(exp(-out_*2.4)*.75+exp(-out_*.8)*.25)*smoothstep(1.3,2.15,d)*(1.-smoothstep(3.6,4.2,d));
+        gl_FragColor=vec4(tint*a*energy,1.);
+      }`
+  }));
+  const haloMesh=mesh(group,new THREE.PlaneGeometry(8.4,8.4),halo);
+  haloMesh.frustumCulled=false;
+  haloMesh.renderOrder=2;
 
   const front=new THREE.Vector3(0,0,1), dir=new THREE.Vector3();
   const aim=new THREE.Quaternion();
@@ -253,6 +270,8 @@ export function createOverseer(root, level, materials={}, low=false) {
       hot.color.copy(white);
       bloom.uniforms.tint.value.copy(lamp.color);
       bloom.uniforms.energy.value=.69+power*1.65;
+      halo.uniforms.tint.value.copy(lamp.color);
+      halo.uniforms.energy.value=.9+1.2*power+.6*opening+flash;
       coreMat.uniforms.t.value=time;
       coreMat.uniforms.tint.value.copy(lamp.color);
       coreMat.uniforms.energy.value=.22+.78*opening;

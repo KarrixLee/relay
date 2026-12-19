@@ -5,10 +5,11 @@ import * as THREE from 'three';
 // The plane is a child of `host`, so it rides anything host does (a turning dial, a stripe that
 // moves between stations). `color` is the live Color the markings use; `power()` is read each
 // draw, so pulsing markings pulse their glow. No post pass: one draw and one small texture each.
-// spread scales the blur (metres: .08, .25 and .6 at 1).
+// spread scales the blur (metres: .08, .25 and .6 at 1); y puts the plane at a height in host space
+// (default: just over the markings), e.g. on the floor under raised lights.
 const STRENGTH = '0.75'; // one knob for every floor glow (was 1.6: too strong)
 
-export function floorGlow(host, meshes, color, { power = () => 1, spread = 1, size = 256 } = {}) {
+export function floorGlow(host, meshes, color, { power = () => 1, spread = 1, size = 256, y = null } = {}) {
   meshes = meshes.filter(Boolean);
   if (!host || !meshes.length || typeof document === 'undefined') return null;
   host.updateWorldMatrix(true, true);
@@ -66,7 +67,7 @@ export function floorGlow(host, meshes, color, { power = () => 1, spread = 1, si
       float g=texture2D(map,vUv).a;
       gl_FragColor=vec4(color*g*g*power*STRENGTH,1.);}`,
   });
-  const plane = new THREE.Mesh(new THREE.PlaneGeometry(2 * half, 2 * half).rotateX(-Math.PI / 2).translate(cx, top + 0.02, cz), material);
+  const plane = new THREE.Mesh(new THREE.PlaneGeometry(2 * half, 2 * half).rotateX(-Math.PI / 2).translate(cx, y ?? top + 0.02, cz), material);
   plane.name = (meshes[0].name || host.name) + '.glow';
   plane.renderOrder = 2;
   plane.onBeforeRender = () => { uniforms.power.value = power(); };

@@ -17,7 +17,7 @@ const vertexShader = /* glsl */`
       float y=uv.y;
       float j=fract(sin(floor(y*64.+.5)*78.21+floor(-remaining*24.))*3642.);
       float bend=(j-.5)*.14+sin(y*29.)*.055;
-      p.xz*=remaining>0. ? .045 : .48*smoothstep(-.24,-.04,remaining);
+      p.xz*=remaining>0. ? .11 : 1.05*smoothstep(-.24,-.04,remaining); // wide planes: room for a soft glow round the core
       if(remaining<=0.) p.xz+=vec2(bend,-bend*.65)*smoothstep(0.,.1,y);
     }
     vec4 mvPosition=modelViewMatrix*vec4(p,1.);
@@ -57,8 +57,10 @@ const fragmentShader = /* glsl */`
       c*=1.-smoothstep(.19,.31,st.y);
     }else{
       float d=abs(st.x*2.-1.);
-      c=remaining>0. ? red*(1.-d)*(.25+.55*heat)
-        : (red*exp(-d*3.)+gold*exp(-d*7.)+vec3(1.,.93,.79)*(1.-smoothstep(.04,.12,d)));
+      // the same core as before (in half the width), wrapped in a blurred glow that fades to nothing at the edges
+      c=remaining>0. ? red*(exp(-d*d*26.)*.9+exp(-d*4.)*.3)*(.25+.55*heat)
+        : (red*(exp(-d*6.2)+.3*exp(-d*2.2))+gold*exp(-d*14.5)+vec3(1.,.93,.79)*(1.-smoothstep(.02,.06,d)));
+      c*=smoothstep(1.,.75,d);
     }
     gl_FragColor=vec4(c,fade);
     #include <colorspace_fragment>

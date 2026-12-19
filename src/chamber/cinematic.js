@@ -717,6 +717,9 @@ export function createCinematic(root,m,{low=false,calm=false}={}){
   // the reactor's floor rings, chevrons and dial bloom on the deck (the dial's glow turns with it)
   const glows=['reactor.markers','reactor.dial'].map(n=>root.getObjectByName(n)).filter(Boolean)
     .map(o=>floorGlow(o,[o],o.material.color,{spread:2,size:512})).filter(Boolean);
+  // the base's orange underglow pools on the floor round the drum
+  const under=root.getObjectByName('reactor.underglow');
+  if(under) glows.push(...[floorGlow(under,[under],under.material.color,{spread:1.6,size:256,y:.028})].filter(Boolean));
   for(const o of [shaft,motes,debris.mesh,rain.mesh,shell,lamps.group,fall.group])if(o)root.add(o);
   const bars=letterbox(), haze=heat();
   const player=new THREE.Vector3();
