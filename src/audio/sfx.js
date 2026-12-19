@@ -5,7 +5,7 @@ const AMB = { 'relay-spillway': 'amb_lab', 'relay-breach': 'amb_hull', 'relay-lo
 // event kind → sound id (or a function of the event; null = nothing)
 export const ON = {
   shot: 'portal_fire', fire: 'portal_open', blocked: 'portal_blocked', transfer: 'portal_through',
-  invalid: (e) => (e.field ? 'portal_fail' : 'portal_blocked'),
+  invalid: 'portal_fail', // a shot at a surface that takes no portal: a small dull fizzle where it lands
   closed: (e) => (e.death ? null : 'portal_close'),
   land: (e) => (e.speed > 3 ? 'land' : null), coatJump: 'bounce',
   pickup: 'cell_grab', drop: 'cell_drop', refused: 'cell_short', dissolve: 'cell_dissolve',
@@ -82,10 +82,12 @@ export function sourceOf(id, level, s, e) {
 }
 
 // Set-piece sounds: heard across the whole arena (they still pan), louder than the rest.
-export const BIG = { debris_land: 1.3, shield_open: 1.5, shield_close: 1.6, core_hit: 1.8, core_death: 1.8, core_shield: 1.3, core_open: 1.3, laser_fire: 1.5, strike: 1.5, wall_break: 1.3, pillar_down: 1.3, dome_shatter: 1.8, secondary_blast: 1.6 };
+export const BIG = { debris_land: 1.3, shield_open: 1.5, shield_close: 1.6, core_hit: 1.8, core_death: 1.8, core_shield: 1.3, core_open: 1.3, laser_fire: 2, strike: 2, wall_break: 1.3, pillar_down: 1.3, dome_shatter: 1.8, secondary_blast: 1.6 };
 
-// Rapid-fire sounds: a new shot cuts the last one short instead of piling on top of it.
-export const MONO = new Set(['robot_fire', 'laser_fire', 'strike', 'strike_warn', 'laser_lock']);
+// Per-sound trims on top of the levelled files.
+export const GAIN = { portal_fail: 0.5, portal_blocked: 0.45, portal_fire: 0.7 };
+// The gun's own sounds: a new shot cuts the last one short instead of piling on top of it.
+export const MONO = new Set(['portal_fire', 'portal_fail', 'portal_blocked']);
 
 // Which loops the moment wants, and how loud.
 export function loops(level, s) {
@@ -144,7 +146,7 @@ export function createSfx(level, { base = 'assets/relay/sfx/' } = {}) {
     if (!buf || (paused && bus === out) || (!when && now - (last.get(id) ?? -1) < (id === 'gel_splash' ? 1.2 : 0.06))) return; // the same sound twice in a frame is one sound
     last.set(id, now);
     const src = new AudioBufferSourceNode(ctx, { buffer: buf, playbackRate: rate });
-    const g = new GainNode(ctx, { gain: gain * (BIG[id] ?? 1) * (id === 'robot_fire' ? 0.45 : 1) });
+    const g = new GainNode(ctx, { gain: gain * (BIG[id] ?? 1) * (GAIN[id] ?? 1) });
     let node = src.connect(g);
     if (MONO.has(id)) {
       const old = mono.get(id);
