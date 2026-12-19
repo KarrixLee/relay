@@ -6,6 +6,8 @@ import * as THREE from 'three';
 // moves between stations). `color` is the live Color the markings use; `power()` is read each
 // draw, so pulsing markings pulse their glow. No post pass: one draw and one small texture each.
 // spread scales the blur (metres: .08, .25 and .6 at 1).
+const STRENGTH = '0.75'; // one knob for every floor glow (was 1.6: too strong)
+
 export function floorGlow(host, meshes, color, { power = () => 1, spread = 1, size = 256 } = {}) {
   meshes = meshes.filter(Boolean);
   if (!host || !meshes.length || typeof document === 'undefined') return null;
@@ -56,12 +58,13 @@ export function floorGlow(host, meshes, color, { power = () => 1, spread = 1, si
       void main(){vUv=uv;vec4 mvPosition=modelViewMatrix*vec4(position,1.);
       #include <clipping_planes_vertex>
       gl_Position=projectionMatrix*mvPosition;}`,
-    fragmentShader: `uniform sampler2D map; uniform vec3 color; uniform float power; varying vec2 vUv;
+    fragmentShader: `#define STRENGTH ${STRENGTH}
+      uniform sampler2D map; uniform vec3 color; uniform float power; varying vec2 vUv;
       #include <clipping_planes_pars_fragment>
       void main(){
       #include <clipping_planes_fragment>
       float g=texture2D(map,vUv).a;
-      gl_FragColor=vec4(color*g*g*power*1.6,1.);}`,
+      gl_FragColor=vec4(color*g*g*power*STRENGTH,1.);}`,
   });
   const plane = new THREE.Mesh(new THREE.PlaneGeometry(2 * half, 2 * half).rotateX(-Math.PI / 2).translate(cx, top + 0.02, cz), material);
   plane.name = (meshes[0].name || host.name) + '.glow';
