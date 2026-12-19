@@ -116,9 +116,9 @@ export const STORY = {
     barks: [
       // the escape (state.boss.escape: 10 s once the explosion has played out): the voice comes apart
       { id: 'ov.e1.fail', cut: true, glitch: .5, who: 'Relay · SYSTEM FAILURE', cue: (s) => s.boss?.escape != null, text: 'SYSTEM FAILURE. Sys— system fail— EMERGENCY!' },
-      { id: 'ov.e2.restart', cut: true, glitch: .7, who: 'Relay · SYSTEM FAILURE', cue: (s) => s.boss?.escape != null && s.boss.escape <= 7.3, text: 'Restarting system. Re— re— restarting. Hold still.' },
-      { id: 'ov.e3.lift', cut: true, glitch: .85, who: 'Relay · SYSTEM FAILURE', cue: (s) => s.boss?.escape != null && s.boss.escape <= 4.6, text: 'Evacuation lift... d-d-deleted. STAY!' },
-      { id: 'ov.e4.bye', cut: true, glitch: 1, who: 'Relay · SYSTEM FAILURE', cue: (s) => s.boss?.escape != null && s.boss.escape <= 1.9, text: 'Good— good— goodbye. G—' },
+      { id: 'ov.e2.restart', cut: true, glitch: .7, who: 'Relay · SYSTEM FAILURE', cue: (s) => s.boss?.escape != null && s.boss.escape <= 7.5, text: 'Restarting system. Re— re— restarting. Hold still.' },
+      { id: 'ov.e3.lift', cut: true, glitch: .85, who: 'Relay · SYSTEM FAILURE', cue: (s) => s.boss?.escape != null && s.boss.escape <= 4.4, text: 'Evacuation lift... d-d-deleted. STAY!' },
+      { id: 'ov.e4.bye', cut: true, glitch: 1, who: 'Relay · SYSTEM FAILURE', cue: (s) => s.boss?.escape != null && s.boss.escape <= 1.8, text: 'Good— good— goodbye. G—' },
       { id: 'ov.b1.hint', cue: (s) => s.boss?.phase === 'recharge' && s.boss.hp === 3, text: 'Do NOT send a cell in a low panel and out a raised one. Into me. Forget that.' },
       { id: 'ov.b2.file', cue: (s) => s.boss?.hp === 2 && s.boss.phase === 'aim', text: 'You are enjoying this. I can tell. It is going in your file. In red.' },
       { id: 'ov.b3.why', cue: (s) => s.boss?.hp === 1 && s.boss.phase === 'aim', text: 'Why... won\'t... you... DIE?! I gave you LASERS! I gave you a CRASH!' },
