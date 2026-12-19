@@ -54,22 +54,22 @@ export function edges(level, a, s) {
 
 // Which loops the moment wants, and how loud.
 export function loops(level, s) {
-  const out = { [AMB[level.id] ?? 'amb_lab']: 0.5 }, b = s.boss, L = s.lifts;
+  const out = { [AMB[level.id] ?? 'amb_lab']: 0.35 }, b = s.boss, L = s.lifts;
   if (b && b.hp > 0) { out.core_hum = 0.45; if (b.phase === 'aim') out.laser_charge = 0.5; }
   if (b?.escape != null && !s.won) { out.escape_alarm = 0.5; out.collapse = 0.6; }
   if (L?.arrival?.phase === 'arriving' || L?.exit?.phase === 'departing') out.lift_ride = 0.6;
   if (s.held) out.cell_carry = 0.35;
   if (s.holding) out.device_idle = 0.25;
   if (b && b.hp > 0) { out.turbines = 0.3; out.gantry = 0.25; if (b.phase === 'fire') out.laser_beam = 0.6; }
-  if (s.beams?.length) out.beam = 0.3;
+  if (s.beams?.length) out.beam = 0.15;
   if (s.contact > 0) out.beam_burn = 0.6;
-  if (s.blobs?.length) out.gel_pour = 0.4;
-  if (s.slots?.some(Boolean)) out.portal_hum = 0.2;
+  if (s.blobs?.length) out.gel_pour = 0.2;
+  if (s.slots?.some(Boolean)) out.portal_hum = 0.1;
   if (s.shock > 0) out.zapped = 0.6;
   if (s.shock > 0.3 || b?.scorch > 0.3) out.heartbeat = 0.7;
-  if (level.triggers?.some((t) => t.kind === 'hazard')) out.water = 0.3;
+  if (level.triggers?.some((t) => t.kind === 'hazard')) out.water = 0.2;
   if (level.fields?.length && !s.boss?.escape) out.field_hum = 0.25;
-  if (level.launchers?.length) out.launch_idle = 0.2;
+  if (level.launchers?.length) out.launch_idle = 0.1;
   const bots = (s.robots ?? []).filter((r) => r.alive);
   if (bots.some((r) => r.active)) out.robot_gyro = 0.25;
   if (bots.some((r) => r.seen)) out.robot_scan = 0.3;
