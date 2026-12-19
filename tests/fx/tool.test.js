@@ -1,7 +1,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { springStep } from '../../src/fx/common.js';
-import { createTool, createToolMotion } from '../../src/tool.js';
+import { PerspectiveCamera, Vector3 } from 'three';
+import { createTool, createToolMotion, muzzleWorld } from '../../src/tool.js';
+
+test('calibrated muzzle tracks the resting and held poses across screen sizes', () => {
+  // Screen fractions from the top left, projected independently from the final tuner pose.
+  for (const [aspect, rest, held] of [
+    [4 / 3,   [0.56660, 0.79197], [0.56678, 0.94275]],
+    [16 / 10, [0.59269, 0.78279], [0.59294, 0.93349]],
+    [16 / 9,  [0.60835, 0.78279], [0.60865, 0.93349]],
+    [21 / 9,  [0.64192, 0.78279], [0.64231, 0.93349]],
+  ]) {
+    const camera = new PerspectiveCamera(70, aspect, 0.025, 100);
+    for (const [dip, [expectedX, expectedY]] of [rest, held].entries()) {
+      const point = muzzleWorld(camera, dip, new Vector3()).project(camera);
+      const x = (1 + point.x) / 2, y = (1 - point.y) / 2;
+      assert.ok(Math.abs(x - expectedX) < 0.0001 && Math.abs(y - expectedY) < 0.0001,
+        `aspect ${aspect}, dip ${dip} projected muzzle to ${x}, ${y}`);
+    }
+  }
+});
 
 const snap = (over = {}) => ({
   player: { position: [0, 0.9, 9], velocity: [0, 0, 0], grounded: true, yaw: 0, pitch: 0, ...over.player },

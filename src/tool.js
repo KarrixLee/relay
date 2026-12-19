@@ -9,11 +9,13 @@ const FOV = 48;
 // Muzzle tip in instrument space (local -Z points down the barrel).
 const MUZZLE = new THREE.Vector3(0, 0, -0.39);
 
-// Rest pose of the instrument in the overlay camera. Motion layers are added on top.
+// Calibrated relative to the original overlay pose. The firing ray stays centered.
+const pitch = 0.184 - THREE.MathUtils.degToRad(10);
+const yaw = 0.44 - THREE.MathUtils.degToRad(18);
 function basePose(object, aspect, dip) {
-  object.scale.setScalar(Math.min(1, aspect / 1.45));
-  object.position.set(0.258 * aspect, -0.296 - 0.096 * dip, -0.85);
-  object.rotation.set(0.165 - dip * 0.13, 0.405, -0.07);
+  object.scale.setScalar(1.11 * Math.min(1, aspect / 1.45));
+  object.position.set(0.253 * aspect - 0.20, -0.291 - 0.096 * dip, -0.71);
+  object.rotation.set(pitch - dip * 0.13, yaw, -0.07);
 }
 
 // World point that sits on screen where the viewmodel muzzle is drawn, `depth` metres in front of
@@ -44,6 +46,7 @@ export function muzzleWorld(camera, dip, out, depth = 0.5) {
 export function createToolMotion(opts = {}) {
   const reduced = opts.reducedMotion ?? !!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   const sway = reduced ? 0.08 : 1, heavy = reduced ? 0.5 : 1;
+  const jumpGain = reduced ? 1 : 1.65;
   const S = () => ({x: 0, v: 0});
   const body = {x: S(), y: S(), z: S()}, look = {x: S(), y: S()};
   const land = S(), recoil = S(), dip = S(), walk = S();
@@ -78,7 +81,7 @@ export function createToolMotion(opts = {}) {
     out.shots++;
   }
   function landing(speed) {
-    land.v -= Math.min(speed, 11) * 0.05 * heavy;
+    land.v -= Math.min(speed, 11) * 0.05 * heavy * jumpGain;
     shroud.v += Math.min(speed, 11) * 0.35 * sway;
     out.lands++;
   }
@@ -91,9 +94,10 @@ export function createToolMotion(opts = {}) {
     // Integrate over the elapsed interval with the previous frame's inputs (zero-order hold),
     // then apply this frame's impulses. Impulses therefore land at the same time at any frame rate.
     springStep(walk, grounded ? Math.min(speed / 5, 1) : 0, 8, 1, dt);
-    phase += speed * dt * Math.PI / 0.75; // one half-cycle per 0.75 m footstep
+    // Cap at two sway cycles per second, even on speed gel.
+    phase += Math.min(speed, 5) * dt * Math.PI / 1.25;
     springStep(body.x, 0, 9, 0.75, dt);
-    springStep(body.y, grounded ? 0 : clamp(-vy * 0.002, -0.012, 0.012) * sway, 6, 0.8, dt);
+    springStep(body.y, grounded ? 0 : clamp(-vy * 0.002, -0.012, 0.012) * sway * jumpGain, 6, 0.8, dt);
     springStep(body.z, 0, 9, 0.75, dt);
     springStep(look.x, 0, 11, 0.7, dt);
     springStep(look.y, 0, 11, 0.7, dt);
@@ -138,7 +142,7 @@ export function createToolMotion(opts = {}) {
       // Inertia: velocity changes push the instrument the other way.
       body.x.v -= (nvr - vr) * 0.025 * sway;
       body.z.v += (nvf - vf) * 0.025 * sway;
-      if (grounded && !ngrounded && v[1] > 1) body.y.v -= 0.1 * sway; // takeoff lag
+      if (grounded && !ngrounded && v[1] > 1) body.y.v -= 0.1 * sway * jumpGain; // takeoff lag
       // Landing: the sim event wins; the grounded edge is only a fallback until the sim sends 'land'.
       if (landSpeed > 0) landing(landSpeed);
       else if (!sawLand && !grounded && ngrounded && vy < -2) landing(-vy);
@@ -149,8 +153,9 @@ export function createToolMotion(opts = {}) {
     speed = Math.hypot(v[0], v[2]);
     held = snapshot.held || snapshot.holding || snapshot.won ? 1 : 0;
 
-    const a = clamp(walk.x, 0, 1) * sway, s = Math.sin(phase);
-    const breath = Math.sin(time * Math.PI * 2 / 4.5) * sway * (1 - a);
+    const stride = clamp(walk.x, 0, 1) * sway, s = Math.sin(phase);
+    const a = stride * 0.6;
+    const breath = Math.sin(time * Math.PI * 2 / 4.5) * sway * (1 - stride);
     const r = recoil.x;
     out.position.set(
       clamp(body.x.x + a * 0.008 * s + stutter.x * 0.004, -0.05, 0.05),
