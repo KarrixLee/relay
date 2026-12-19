@@ -155,8 +155,8 @@ const chamber = level.boss ? createOverload(scene,level,{renderer,low}) : isSpil
 const space = isSpillway || isLockdown || level.boss ? IDLE : createSpace(scene, level, { renderer, low });
 const breachProps = isSpillway || isLockdown || level.boss ? IDLE : createBreachProps(scene, level, { renderer, low, materials: chamber.materials, chamber });
 const swing = level.swing ? createSwing(scene, level, { materials: chamber.materials, low }) : IDLE;
-const launchPads = level.launchers ? createLaunchPads(scene, level, { materials: chamber.materials, low }) : IDLE;
-const dispenser = level.dispenser ? createDispenser(level, { low, materials: chamber.materials }) : IDLE;
+const launchPads = level.launchers ? createLaunchPads(scene, level, { materials: chamber.materials, low, glow: !!level.boss }) : IDLE;
+const dispenser = level.dispenser ? createDispenser(level, { low, materials: chamber.materials, glow: !!level.boss }) : IDLE;
 const lifts = hasLifts ? createLifts(level, { low, materials: chamber.materials }) : IDLE;
 // Every chamber shows the level board (src/chamber/signage.js SIGNS); Spillway's chamber builds its own.
 const signage = isSpillway ? IDLE : createSignage(level, { low });

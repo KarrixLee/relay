@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { floorGlow } from '../fx/floorGlow.js';
 
 // Launch pads (level.launchers, Breach: one on the landing that throws you back over the pit).
 // The dish is four concentric steel tiers set flush in the deck: lens core, two coil rings and the
@@ -60,7 +61,7 @@ const columnTexture = () => canvasTexture(64, 256, (g, w, h) => {
   for (let i = 0; i < 18; i++) { g.fillStyle = `rgba(0,0,0,${0.2 + Math.random() * 0.4})`; g.fillRect(Math.random() * w, 0, 1 + Math.random() * 3, h); }
 });
 
-export function createLaunchPads(scene, level, { materials = {}, low = false } = {}) {
+export function createLaunchPads(scene, level, { materials = {}, low = false, glow: bloom = false } = {}) {
   const root = new THREE.Group();
   root.name = 'launchPads';
   const defs = level.launchers ?? [];
@@ -173,6 +174,14 @@ export function createLaunchPads(scene, level, { materials = {}, low = false } =
     pad.column.name = 'launch.column';
     pad.column.renderOrder = 2;
     g.add(pad.column);
+    if (bloom) { // Overload: the seam rings and the chevrons bloom on the deck, pulsing with them
+      const seams = [];
+      rig.traverse((o) => { if (o.isMesh && (o.material === tipMat || tiers.some((t) => t.seam && o.material === t.seam))) seams.push(o); });
+      for (const fx of [
+        floorGlow(rig, seams, tipMat.emissive, { power: () => tipMat.emissiveIntensity / 2.2 }),
+        floorGlow(rig, rig.children.filter((o) => o.name.startsWith('launch.chevron')), pad.chevs[0].emissive, { power: () => Math.max(...pad.chevs.map((m) => m.emissiveIntensity)) / 1.6 }),
+      ]) if (fx) owned.push(fx);
+    }
     return pad;
   });
 

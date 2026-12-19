@@ -18,6 +18,7 @@ import {createContainment} from './containment.js';
 import {createFracture} from './fracture.js';
 import {createOverloadFX} from '../fx/overload.js';
 import {createCinematic} from './cinematic.js';
+import {floorGlow} from '../fx/floorGlow.js';
 
 export function createOverload(scene,level,opts={}) {
   // Replace only the visual boxes. The simulation keeps their cover volumes.
@@ -130,6 +131,7 @@ export function createOverload(scene,level,opts={}) {
   const stripeMesh=new THREE.Mesh(mergeGeometries(stripe).translate(0,0,-12),new THREE.MeshBasicMaterial({color:0x80e8ef,toneMapped:false}));
   stripeMesh.name='overload.throwStripe';
   root.add(stripeMesh);
+  const stripeGlow=floorGlow(stripeMesh,[stripeMesh],stripeMesh.material.color);
   for(const g of [...stripe,...struts])g.dispose();
   m.host.emissive.setHex(0x676f78);
   const sun=root.getObjectByName('light.sun');
@@ -186,7 +188,7 @@ export function createOverload(scene,level,opts={}) {
       for(const e of frame.events)if(e.kind==='fieldPass'||e.kind==='fieldCleared'||e.reason==='field')fields.impact(null,e.position,1);
     },
     dispose(){
-      targetLight.dispose();cine.dispose();turbines.dispose();rubble.dispose();craters.dispose();trail.dispose();
+      targetLight.dispose();cine.dispose();stripeGlow?.dispose();turbines.dispose();rubble.dispose();craters.dispose();trail.dispose();
       fields.dispose();blast.dispose();strike.dispose();laser.dispose();breach.dispose();gantry.dispose();boss.dispose();base.dispose();
     }};
 }

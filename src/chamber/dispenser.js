@@ -6,6 +6,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createMaterials } from './materials.js';
 import { boxUV } from './index.js';
 import { createGlassMaterial, GLASS_RENDER_ORDER } from './glass.js';
+import { floorGlow } from '../fx/floorGlow.js';
 
 // Ceiling cell dispenser, its push button and the flush link between them. Original design:
 // a square steel chassis (corner posts, square collars with round throats) around a round
@@ -259,7 +260,8 @@ export function createDispenser(level, opts = {}) {
   const floorY = ped.min[1]; // the floor the pedestal stands on (chamber 3's lab is at -2)
   const bar = (w, h, [x0, z0, x1, z1]) => box(Math.abs(x1 - x0) + w, h, Math.abs(z1 - z0) + w, (x0 + x1) / 2, floorY, (z0 + z1) / 2);
   mesh(merged(runs.map((r) => bar(0.07, 0.002, r))), inset, 'link.inset', link, false).receiveShadow = true;
-  mesh(merged(runs.map((r) => bar(0.032, 0.004, r))), status, 'link.lights', link, false);
+  const lights = mesh(merged(runs.map((r) => bar(0.032, 0.004, r))), status, 'link.lights', link, false);
+  const linkGlow = opts.glow ? floorGlow(link, [lights], status.emissive, { power: () => status.emissiveIntensity / 2 }) : null; // Overload: the link blooms
 
   // ---------------- per-frame ----------------
   const colors = Object.fromEntries(Object.entries(STATUS_COLORS).map(([k, v]) => [k, new THREE.Color(v)]));
@@ -415,6 +417,7 @@ export function createDispenser(level, opts = {}) {
       assembly.removeFromParent();
       faults?.dispose();
       glow?.dispose();
+      linkGlow?.dispose();
       for (const g of geometries) g.dispose();
       for (const m of materials) m.dispose();
       if (ownMats) {
