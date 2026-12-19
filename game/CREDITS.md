@@ -68,6 +68,8 @@ The four chambers and their puzzles, the story, the security robots, the reactor
 
 ## Code
 
+Relay's own code is under the MIT licence. The models, textures, pictures and audio keep the licences listed above.
+
 Relay is built with three.js (https://threejs.org), used under the MIT licence:
 
 ```
