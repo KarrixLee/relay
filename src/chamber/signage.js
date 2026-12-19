@@ -139,13 +139,39 @@ export const SIGNS = {
       };
     },
   },
+  // Broken: the core's fight has wrecked it. Hung off one bracket on the observation lab's west
+  // glass, beside the arrival lift; the cover glass is starred round an impact, the LEDs round it
+  // are dead, and it glitches far more often. No spill light (it is half dead, and it saves a light).
+  'relay-overload': {
+    number: 4, name: 'OVERLOAD', code: 'OVL', broken: true, tilt: 0.045,
+    objectives: [['BREAK THE', 'CORE SHIELD'], ['STRIKE THE', 'CORE AGAIN'], ['ONE MORE', 'STRIKE'], ['EVACUATE', 'NOW'], ['TEST', 'COMPLETE']],
+    distant: ['CORE', 'AGAIN', 'LAST', 'EXIT', 'DONE'],
+    ticker: 'TEST CELL 04 \u00b7 CORE CONTAINMENT FAILURE \u00b7 THROW CELLS WHEN THE CORE TURNS CYAN \u00b7 DO NOT CROSS THE LASER \u00b7 CEILING UNSTABLE \u00b7 EVACUATION LIFT NORTH \u00b7 ',
+    picto: [1, 1, 1, 3, 4], steps: [1, 2, 3, 4, 5],
+    objectiveFor: (s) => s?.won ? 4 : Math.min(3, Math.max(0, 3 - (s?.boss?.hp ?? 3))),
+    cautions: [
+      ['CORE LASER', 'HZ-01  DO NOT CROSS', 'amber', 'beam'],
+      ['ENERGY CELL', 'EQ-02  THROW AT CORE', 'teal', 'cell'],
+      ['LAUNCH PAD', 'EQ-03  FLIGHT NORTH', 'blue', 'bounce'],
+      ['ION FIELD', 'HZ-04  NO CELLS NO SHOTS', 'amber', 'field'],
+      ['PORTAL DEVICE', 'EQ-05  WHITE PANELS', 'teal', 'portal'],
+    ],
+    place(level) {
+      const pane = level.solids.find((s) => s.id === 'lab.glass.-1'), north = level.solids.find((s) => s.id === 'north.e');
+      const { door } = level;
+      return {
+        board: { position: [pane.max[0], 2.0, 17.3], rotY: Math.PI / 2, ceiling: level.solids.find((s) => s.id === 'lab.roof').min[1] },
+        sign: [door.position[0] + door.width / 2 + 1.5, door.position[1] + 1.75, north.max[2]],
+      };
+    },
+  },
 };
 
 // ---------- glitch schedule: seeded bursts, pure function of the effect clock ----------
 
 export const GLITCH = { flicker: 0, roll: 1, tear: 2, blackout: 3 };
 
-export function glitchSchedule(seed = 0x5eed, n = 48) {
+export function glitchSchedule(seed = 0x5eed, n = 48, gap = 1) {
   let a = seed >>> 0;
   const rnd = () => { // mulberry32
     a = (a + 0x6d2b79f5) >>> 0;
@@ -156,7 +182,7 @@ export function glitchSchedule(seed = 0x5eed, n = 48) {
   const start = new Float64Array(n), dur = new Float32Array(n), kind = new Uint8Array(n), seeds = new Float32Array(n);
   let t = 1.2;
   for (let i = 0; i < n; i++) {
-    t += 2 + 5 * rnd();
+    t += (2 + 5 * rnd()) * gap;
     const r = rnd();
     kind[i] = r < 0.34 ? GLITCH.flicker : r < 0.6 ? GLITCH.roll : r < 0.87 ? GLITCH.tear : GLITCH.blackout;
     // blackout = 0.22 s dark + strike flutter; the rest are 60-300 ms bursts
@@ -670,6 +696,23 @@ void main() {
     col = mix(col, led, mi);
   }
   if (mt > 0.0) col = mix(col, screen(p, true), mt);
+#ifdef BROKEN
+  // Struck low on the screen: a dead patch of LEDs round the impact, one dead column, the bottom
+  // tube gone dim, and the cover glass starred with radial and ring cracks (face metres, y down).
+  vec2 d = p - vec2(1.5, 2.12);
+  float r = length(d), a = atan(d.y, d.x) + 0.22 * sin(r * 11.0 + atan(d.y, d.x) * 3.0);
+  float dead = 1.0 - smoothstep(0.24, 0.44, r + 0.12 * hash(floor(p * 44.0)));
+  dead = max(dead, mi * step(abs(p.x - 0.78), 0.025));
+  col *= 1.0 - 0.94 * dead;
+  col *= mix(0.45, 1.0, smoothstep(2.95, 2.3, p.y));
+  float id = floor(a / 6.2832 * 11.0 + 0.5), arm = abs(a - id * 6.2832 / 11.0) * r;
+  float crack = (1.0 - smoothstep(0.0015, 0.0045, arm)) * step(r, 0.3 + 1.2 * hash(vec2(id, 4.0)));
+  crack = max(crack, (1.0 - smoothstep(0.0015, 0.0045, abs(r - 0.11))) * step(0.35, hash(vec2(floor(a * 1.6), 9.0))));
+  crack = max(crack, (1.0 - smoothstep(0.0015, 0.0045, abs(r - 0.27 - 0.02 * sin(a * 5.0)))) * step(0.55, hash(vec2(floor(a * 2.1), 2.0))));
+  crack *= step(0.025, r);
+  col = mix(col, vec3(0.5, 0.56, 0.6) * (0.4 + 0.6 * uBright), crack * 0.85); // fractured glass catches the light
+  col *= mix(0.15, 1.0, smoothstep(0.02, 0.05, r)); // the hole
+#endif
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -794,7 +837,7 @@ export function createSignage(level, { low = false, sign = SIGNS[level.id] ?? SI
   const mount = new THREE.Object3D();
   mount.name = 'signage.mount';
   mount.position.set(bx, 0, bz - wz);
-  mount.rotation.y = at.board.rotY;
+  mount.rotation.set(0, at.board.rotY, sign.tilt ?? 0); // a broken board hangs askew
   mount.updateMatrix();
   const board = { x: 0, y: by };
   const plate = { x: at.sign[0], y: at.sign[1], w: 3 * TILE + 4 * TILE_GAP, h: TILE + 2 * TILE_GAP };
@@ -855,7 +898,7 @@ export function createSignage(level, { low = false, sign = SIGNS[level.id] ?? SI
     uFace: { value: new THREE.Vector2(FACE.w, FACE.h) }, uPitch: { value: new THREE.Vector2(PITCH, TICK_PITCH) },
     uTeal: { value: TEAL.clone() }, uAmber: { value: AMBER.clone() },
   };
-  const faceMat = new THREE.ShaderMaterial({ name: 'signage.face', uniforms: fu, vertexShader: VERT, fragmentShader: FACE_FRAG, defines: low ? { LOW: 1 } : {} });
+  const faceMat = new THREE.ShaderMaterial({ name: 'signage.face', uniforms: fu, vertexShader: VERT, fragmentShader: FACE_FRAG, defines: { ...(low ? { LOW: 1 } : {}), ...(sign.broken ? { BROKEN: 1 } : {}) } });
   const faceGeo = new THREE.PlaneGeometry(FACE.w, FACE.h).translate(board.x, board.y, PROUD.face).applyMatrix4(mount.matrix);
   add(new THREE.Mesh(faceGeo, faceMat), 'signage.board');
   disposables.push(faceMat, faceGeo);
@@ -916,9 +959,11 @@ export function createSignage(level, { low = false, sign = SIGNS[level.id] ?? SI
     });
     add(new THREE.Mesh(haloGeo, haloMat), 'signage.halo').renderOrder = GLASS_RENDER_ORDER;
     disposables.push(haloGeo, haloMat);
-    light = add(new THREE.PointLight(0xe4f1ff, LIGHT, 10, 2), 'signage.light');
-    light.position.set(board.x, board.y - 0.5, 1.6);
-    mount.add(light);
+    if (!sign.broken) {
+      light = add(new THREE.PointLight(0xe4f1ff, LIGHT, 10, 2), 'signage.light');
+      light.position.set(board.x, board.y - 0.5, 1.6);
+      mount.add(light);
+    }
   }
 
   // sparks at the conduit junction on a blackout
@@ -940,7 +985,7 @@ export function createSignage(level, { low = false, sign = SIGNS[level.id] ?? SI
   disposables.push(sparkGeo, sparkMat);
 
   // ---------- per-frame ----------
-  const schedule = glitchSchedule();
+  const schedule = sign.broken ? glitchSchedule(0xb40c, 96, 0.45) : glitchSchedule();
   const g = { active: false, kind: -1, phase: 0, age: Infinity, seed: 0 };
   // calm: no scheduled glitches (forced ones still play); the story lets the board go late in a run
   const state = { clock: 0, ticker: 0, objective: -1, from: 0, mix: 1, bright: 1, open: 0, glitch: g, calm: !!sign.calm };

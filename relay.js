@@ -159,7 +159,7 @@ const launchPads = level.launchers ? createLaunchPads(scene, level, { materials:
 const dispenser = level.dispenser ? createDispenser(level, { low, materials: chamber.materials }) : IDLE;
 const lifts = hasLifts ? createLifts(level, { low, materials: chamber.materials }) : IDLE;
 // Every chamber shows the level board (src/chamber/signage.js SIGNS); Spillway's chamber builds its own.
-const signage = isSpillway || level.boss ? IDLE : createSignage(level, { low });
+const signage = isSpillway ? IDLE : createSignage(level, { low });
 for (const part of [dispenser, lifts, signage]) if (part.group) scene.add(part.group);
 const updateAccents = isSpillway ? addAccents(chamber, level) : () => {};
 const sim = createSimulation(level, { arrival: hasLifts });
