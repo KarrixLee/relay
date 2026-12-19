@@ -102,6 +102,7 @@ export const STORY = {
   // 4: the core is the Concierge. Every hit cracks the politeness; the last one cracks the dome.
   'relay-overload': {
     speaker: 'Relay · CORE',
+    exposure: 0.72, // a dark reactor hall (0.72 × the unease dim = 0.62)
     unease: () => 1,
     lines: [
       { id: 'ov.01.arrive', cue: (s, m) => m.t > 1.5 && s.lifts?.arrival?.phase !== 'arriving', text: 'There you are. Welcome to the core. My core. Please, come in. Closer.' },

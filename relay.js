@@ -419,6 +419,7 @@ function frame(now) {
   }
   // captions, the slow dimming and, leaving chamber 1, the crash (camera jolt and lights)
   if (!preview) renderer.toneMappingExposure = story.update(state, frameInfo, camera, active).exposure;
+  else if (level.id === 'relay-overload') renderer.toneMappingExposure = 0.62; // the title shows the hall as dark as the fight (src/story.js)
   if (active && !dying && state.boss) {
     const calm = motionPreference.matches;
     frameInfo.kick = Math.max(laserKick(camera, state.boss, calm), blastKick(camera, frameInfo, calm));
