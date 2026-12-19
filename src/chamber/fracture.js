@@ -40,10 +40,10 @@ const skyFragment = /* glsl */`
       vec2 st=vec2(.5+spin+atan(n.z,n.x)*.159155,.5+asin(clamp(n.y,-1.,1.))*.31831);
       vec3 terrain=texture2D(surface,st).rgb;
       float sun=smoothstep(-.15,.73,dot(n,normalize(vec3(.03,.84,-.5))));
-      c=(terrain*vec3(.68,1.,1.45)+vec3(.008,.05,.16))*(.08+sun*1.3);
+      c=(terrain*vec3(.68,1.,1.45)+vec3(.008,.05,.16))*(.05+sun*.75);
       c=mix(c,blue*1.35,pow(1.-max(0.,dot(-rd,n)),3.));
     }
-    if(b>0.) c+=blue*(exp(-abs(alt)*72.)*1.7+.24*exp(-abs(alt)*11.));
+    if(b>0.) c+=blue*(exp(-abs(alt)*72.)*1.+.14*exp(-abs(alt)*11.));
     gl_FragColor=vec4(c,1.);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>

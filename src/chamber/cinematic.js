@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {floorGlow} from '../fx/floorGlow.js';
+import {flickerLevel} from './labKit.js';
 
 // Overload's film layer: glass that reads as glass, sunlight through the
 // breach, dust, drifting wreckage, and the core's death as a set piece: a
@@ -190,7 +191,7 @@ function shafts(sunDir,low){
         #include <clipping_planes_fragment>
         float along=smoothstep(0.,.25,vUv.y)*smoothstep(1.,.8,vUv.y)*mix(.3,1.,vUv.y);
         float streak=.55+.45*noise(vec2(vUv.x*26.,vUv.y*2.-time*.05));
-        float a=pow(facing,1.5)*along*streak*.22*power;
+        float a=pow(facing,1.5)*along*streak*.12*power; // not tone mapped: kept low for the dark hall
         gl_FragColor=vec4(tint*a,1.);
       }`,
   });
@@ -728,7 +729,7 @@ export function createCinematic(root,m,{low=false,calm=false}={}){
   let hit=0, lastScorch=0, burnTime=0;
   // Every point light in the room turns emergency red and pulses; nothing is added.
   const points=[];
-  root.traverse(o=>{if(o.isPointLight)points.push({light:o,color:o.color.clone(),intensity:o.intensity});});
+  root.traverse(o=>{if(o.isPointLight)points.push({light:o,color:o.color.clone(),intensity:o.intensity,room:/^light\./.test(o.name)});});
   const hemi=root.getObjectByName('light.hemi')??root.children.find(o=>o.isHemisphereLight), hemiColor=hemi?.color.clone(), hemiBase=hemi?.intensity;
   let envBase=null;
   // The gallery's cyan guide strips (src/chamber/curvedArena.js) switch to emergency red.
@@ -769,7 +770,12 @@ export function createCinematic(root,m,{low=false,calm=false}={}){
       const dead=snapshot?.boss?.phase==='dead';
       if(!dead && age>=0)reset();
       for(const e of events)if(e.kind==='bossHit'&&e.hp===0&&age<0)age=0;
-      if(age<0){lamps.update(time,0,calm,realDt);return;}
+      if(age<0){
+        lamps.update(time,0,calm,realDt);
+        // A wrecked hall: every room lamp stutters on its own clock (flickerLevel: under 2 dips a second).
+        for(let i=0;i<points.length;i++)if(points[i].room)points[i].light.intensity=points[i].intensity*(.3+.7*flickerLevel(time,i*2.3+1,calm));
+        return;
+      }
       age+=dt;
       // The escape starts once the explosion has played out (state.boss.escape turns from null to seconds).
       const escape=snapshot.boss.escape??null, won=!!snapshot.won;

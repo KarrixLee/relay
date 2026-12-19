@@ -55,7 +55,7 @@ test('the core dying shatters the dome, rains shards and the ceiling, turns the 
   cine.update(alive, [], 1 / 60);
   assert.equal(glass.material.uniforms.shatter.value, 0);
   assert.equal(shards.visible, false);
-  assert.equal(start.intensity, 48);
+  assert.ok(start.intensity <= 48 && start.intensity >= 48 * .3, 'start light back to its (flickering) level');
   assert.ok(Math.abs(start.color.r - start.color.b) < .15, 'start light back to white');
   assert.equal(sun.intensity, 2);
   cine.dispose();
